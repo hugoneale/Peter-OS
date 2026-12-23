@@ -23,6 +23,12 @@ pub enum Icon {
     /// The normal desktop: the Windows sign there, a screen elsewhere.
     Desktop,
     Microphone,
+    Mail,
+    Lock,
+    Orb,
+    Eye,
+    Speaker,
+    Palette,
 }
 
 impl Icon {
@@ -126,6 +132,36 @@ impl Icon {
                 line(&[(0.5, 0.7), (0.5, 0.9)]);
                 line(&[(0.28, 0.9), (0.72, 0.9)]);
             }
+            Self::Mail => {
+                frame(0.06, 0.18, 0.88, 0.64);
+                line(&[(0.08, 0.22), (0.5, 0.56), (0.92, 0.22)]);
+            }
+            Self::Lock => {
+                let body = Rect::from_min_size(at(0.18, 0.46), vec2(0.64, 0.46) * size);
+                painter.rect_filled(body, 0.08 * size, colour);
+                line(&[(0.3, 0.48), (0.3, 0.3), (0.38, 0.14), (0.5, 0.1), (0.62, 0.14), (0.7, 0.3), (0.7, 0.48)]);
+            }
+            Self::Orb => {
+                circle(0.5, 0.5, 0.4);
+                dot(0.38, 0.36, 0.1);
+                line(&[(0.36, 0.7), (0.5, 0.76), (0.64, 0.7)]);
+            }
+            Self::Eye => {
+                line(&[(0.04, 0.5), (0.24, 0.28), (0.5, 0.2), (0.76, 0.28), (0.96, 0.5), (0.76, 0.72), (0.5, 0.8), (0.24, 0.72), (0.04, 0.5)]);
+                dot(0.5, 0.5, 0.15);
+            }
+            Self::Speaker => {
+                line(&[(0.08, 0.36), (0.26, 0.36), (0.5, 0.14), (0.5, 0.86), (0.26, 0.64), (0.08, 0.64), (0.08, 0.36)]);
+                line(&[(0.64, 0.34), (0.71, 0.5), (0.64, 0.66)]);
+                line(&[(0.78, 0.2), (0.9, 0.5), (0.78, 0.8)]);
+            }
+            Self::Palette => {
+                circle(0.5, 0.5, 0.42);
+                dot(0.34, 0.36, 0.08);
+                dot(0.62, 0.32, 0.08);
+                dot(0.7, 0.58, 0.08);
+                dot(0.36, 0.64, 0.08);
+            }
             Self::Microphone => {
                 let body = Rect::from_min_size(at(0.35, 0.06), vec2(0.3, 0.5) * size);
                 painter.rect_filled(body, 0.15 * size, colour);
@@ -151,6 +187,8 @@ pub enum Style {
     /// For use on the dark background.
     Outline,
     Danger,
+    /// The first choice on a coloured warning.
+    Bold,
 }
 
 fn colours(look: &Look, style: Style) -> (Color32, Color32) {
@@ -159,6 +197,7 @@ fn colours(look: &Look, style: Style) -> (Color32, Color32) {
         Style::Plain => (look.surface, look.ink),
         Style::Outline => (look.navigation, look.on_dark),
         Style::Danger => (look.danger, Color32::WHITE),
+        Style::Bold => (Color32::BLACK, Color32::WHITE),
     }
 }
 
@@ -230,19 +269,34 @@ pub fn card(ui: &mut Ui, look: &Look, icon: Icon, title: &str, about: &str, widt
     response
 }
 
-/// One place in the permanent list on the left.
-pub fn navigation(ui: &mut Ui, look: &Look, icon: Icon, label: &str, here: bool, height: f32) -> Response {
+/// One place in the permanent list on the left. `colour` is its own colour. The
+/// place being shown also has bold words, a thick edge and an arrow.
+pub fn navigation(ui: &mut Ui, look: &Look, icon: Icon, label: &str, colour: Option<Color32>, here: bool, height: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, here, label));
-    let ink = if here { look.ink } else { look.on_dark };
-    let fill = if here { look.accent } else { look.navigation };
+    let fill = colour.unwrap_or(if here { look.accent } else { look.navigation });
+    let ink = if fill.intensity() > 0.5 { look.ink } else { Color32::WHITE };
     ui.painter().rect_filled(rect, 10.0, shade(fill, &response));
+    if here {
+        ui.painter().rect_stroke(rect, 10.0, Stroke::new(4.0, look.ink), StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, 10.0, Stroke::new(2.0, look.on_dark), StrokeKind::Outside);
+        let tip = pos2(rect.right() - 13.0, rect.center().y);
+        let arrow = vec![tip, tip + vec2(-9.0, -8.0), tip + vec2(-9.0, 8.0)];
+        ui.painter().add(Shape::convex_polygon(arrow, ink, Stroke::NONE));
+    } else if look.outline > 0.0 {
+        ui.painter().rect_stroke(rect, 10.0, Stroke::new(1.0, look.on_dark), StrokeKind::Inside);
+    }
     let size = 24.0 * look.scale.min(1.3);
     let at = pos2(rect.left() + 16.0, rect.center().y - size / 2.0);
     icon.paint(ui.painter(), Rect::from_min_size(at, Vec2::splat(size)), ink);
-    let font = if here { look.bold(20.0) } else { look.text(20.0) };
-    let words = ui.painter().layout_no_wrap(label.to_owned(), font, ink);
+    let font = if here || colour.is_some() { look.bold(20.0) } else { look.text(20.0) };
     let left = at.x + size + 14.0;
+    let mut words = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), ink);
+    let room = rect.right() - left - if here { 26.0 } else { 10.0 };
+    if words.size().x > room {
+        let smaller = egui::FontId { size: font.size * room / words.size().x, ..font };
+        words = ui.painter().layout_no_wrap(label.to_owned(), smaller, ink);
+    }
     ui.painter().galley(pos2(left, rect.center().y - words.size().y / 2.0), words, ink);
     focus_ring(ui, look, &response, 10.0);
     response
@@ -285,11 +339,21 @@ pub fn choice(ui: &mut Ui, look: &Look, label: &str, about: &str, on: bool, one_
 
 /// A labelled box to type in. The label stays visible while typing.
 pub fn field(ui: &mut Ui, look: &Look, label: &str, text: &mut String, width: f32, dark: bool) -> Response {
+    any_field(ui, look, label, text, width, dark, false)
+}
+
+/// For keys. The letters are hidden, and screen readers are told so.
+pub fn secret(ui: &mut Ui, look: &Look, label: &str, text: &mut String, width: f32) -> Response {
+    any_field(ui, look, label, text, width, true, true)
+}
+
+fn any_field(ui: &mut Ui, look: &Look, label: &str, text: &mut String, width: f32, dark: bool, hidden: bool) -> Response {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
         let ink = if dark { look.on_dark } else { look.ink };
         let name = ui.label(RichText::new(label).font(look.bold(18.0)).color(ink));
         let edit = TextEdit::singleline(text)
+            .password(hidden)
             .font(look.text(22.0))
             .text_color(look.ink)
             .margin(Margin::symmetric(16, 14))
@@ -341,4 +405,16 @@ pub fn crop(picture: Vec2, frame: Vec2) -> Rect {
     let scale = (frame.x / picture.x).max(frame.y / picture.y);
     let part = frame / (picture * scale);
     Rect::from_center_size(pos2(0.5, 0.5), part)
+}
+
+/// A square key, such as a number on the PIN pad.
+pub fn key(ui: &mut Ui, look: &Look, label: &str, size: Vec2, main: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+    let fill = if main { look.accent } else { Color32::from_rgb(232, 236, 242) };
+    ui.painter().rect(rect, 10.0, shade(fill, &response), Stroke::new(1.5, look.ink_soft), StrokeKind::Inside);
+    let font = if label.len() > 2 { look.bold(18.0) } else { look.bold(26.0) };
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font, look.ink);
+    focus_ring(ui, look, &response, 10.0);
+    response
 }

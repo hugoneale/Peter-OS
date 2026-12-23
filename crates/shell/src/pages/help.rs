@@ -29,7 +29,7 @@ const LESSONS: [Lesson; 4] = [
         about: "Three short steps",
         icon: Icon::Photo,
         steps: &[
-            "Press Photos in the list on the left. It is the seventh button.",
+            "Press Pictures in the list on the left. It is the fifth button.",
             "Press Older photographs to go back in time.",
             "Press a photograph to see it larger. Press Closer to look at a small part.",
         ],
@@ -39,7 +39,7 @@ const LESSONS: [Lesson; 4] = [
         about: "Two short steps",
         icon: Icon::Settings,
         steps: &[
-            "Press Settings in the list on the left.",
+            "Press Settings in the list on the left. Then press Size and reading.",
             "Under Size of the writing, press the size that is easiest to read. It changes straight away.",
         ],
     },
@@ -81,7 +81,7 @@ impl App {
         }
         widgets::subheading(ui, &look, "Things you can ask me");
         widgets::panel(ui, &look, |ui| {
-            for example in ["Show my photos", "Find the letter I wrote last Tuesday", "How much have I spent this month?", "Make the writing bigger", "Go back to the normal desktop"] {
+            for example in ["Show my pictures", "Find the letter I wrote last Tuesday", "How much have I spent this month?", "Make the writing bigger", "Go back to the normal desktop"] {
                 widgets::ink(ui, &look, &format!("“{example}”"), 20.0, false);
             }
         });
@@ -128,6 +128,7 @@ impl App {
             Page::Documents => ("These are your letters and documents.", "Press Write a letter, or press Open beside one."),
             Page::Spreadsheets | Page::Presentations => ("These are the ones saved on this computer.", "Press Open beside the one you want."),
             Page::Photos => ("These are your photographs.", "Press a photograph to see it larger."),
+            Page::Email => ("You can open your email from here.", "Press the company your email is with."),
             Page::Files => ("This is everything you have saved.", "Type a word from its name, then press Open."),
             Page::Help => ("This is where you get help.", "Press What was I doing, or choose something to learn."),
             Page::Settings => ("You can change how things look and sound.", "Press a choice to try it. You can always change it back."),

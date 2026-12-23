@@ -6,6 +6,8 @@
 //! user always ends up at a working desktop if that one closes or fails.
 
 mod app;
+mod assistant;
+mod context;
 mod orb;
 mod pages;
 mod theme;

@@ -13,6 +13,8 @@ path = "src/main.rs"
 [dependencies]
 companion_core.workspace = true
 companion_platform.workspace = true
+companion_ai.workspace = true
+companion_voice.workspace = true
 chrono.workspace = true
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "glow", "wgpu", "default_fonts", "x11", "wayland"] }
 egui_extras = { version = "0.38", default-features = false }

@@ -1,6 +1,7 @@
 use crate::{
+    assistant::{Brain, Talk},
     orb::Mood,
-    pages::{files::FileList, letter::Letter, money::MoneyForm, photos::Photos},
+    pages::{files::FileList, letter::Letter, money::MoneyForm, photos::{self, Photos}, privacy::PinForm, settings::Part},
     theme::{Look, install_fonts},
     widgets::{self, Icon, Style},
 };
@@ -10,15 +11,17 @@ use companion_core::{
     files::{self, Item},
     intent::{self, Intent, Page},
     letters,
-    money::{Ledger, pounds},
-    settings::{Settings, StartMode},
+    money::{Direction, Ledger, pounds},
+    settings::{Background, Settings, StartMode, Theme},
     storage::{Loaded, Store},
+    vault::Vault,
     web,
 };
-use companion_platform::{self as platform, Battery, Folders, Heard, Listener, OfficeApp, Power, Voice};
+use companion_platform::{self as platform, Battery, Folders, Listener, OfficeApp, Power, Voice};
+use companion_voice::{Speech, download::Download};
 use eframe::egui::{self, Align, Color32, Frame, Layout, Margin, Panel, RichText, ScrollArea, Stroke, Ui, ViewportCommand, vec2};
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -32,6 +35,18 @@ pub enum Dialog {
     TurnOff,
     RemoveEntry { id: u64, what: String },
     ReplaceWindows,
+    AddMoney { what: String, pence: i64, money_in: bool },
+    /// May this private part be sent to the AI service?
+    Share { part: &'static str, name: &'static str },
+    RemovePin,
+}
+
+/// Warnings about leaving are large and coloured, as well as worded.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tone {
+    Calm,
+    Yellow,
+    Red,
 }
 
 pub struct App {
@@ -42,7 +57,8 @@ pub struct App {
     pub recent: Recent,
     pub files: Vec<Item>,
     pub folders: Folders,
-    background: egui::TextureHandle,
+    background: Option<egui::TextureHandle>,
+    background_of: Option<(Background, bool, Option<PathBuf>)>,
     pub dialog: Option<Dialog>,
     pub ask: String,
     pub web: String,
@@ -53,12 +69,20 @@ pub struct App {
     /// The lesson being shown and the step it has reached.
     pub lesson: Option<(usize, usize)>,
     pub setup_step: usize,
-    store: Store,
+    pub settings_part: Option<Part>,
+    pub pin: PinForm,
+    pub vault: Vault,
+    vault_used: Instant,
+    ledger_open: bool,
+    pub brain: Brain,
+    pub store: Store,
     caption: String,
-    said_at: Instant,
     voice: Voice,
-    listener: Option<Listener>,
-    can_hear: bool,
+    pub speech: Speech,
+    pub voice_folder: PathBuf,
+    pub download: Option<Download>,
+    pub talk: Option<Talk>,
+    pub listener: Option<Listener>,
     scan: Option<Receiver<Vec<Item>>>,
     scanned_at: Option<Instant>,
     battery: Option<Battery>,
@@ -71,22 +95,24 @@ pub struct App {
 
 impl App {
     pub fn new(ctx: &egui::Context, data: &Path, folders: Folders) -> Self {
-        install_fonts(ctx);
         let store = Store::new(data);
         let (settings, _) = store.load::<Settings>("settings");
         let settings = settings.cleaned();
-        let (ledger, money_state) = store.load::<Ledger>("money");
+        install_fonts(ctx, settings.lettering);
+        let (services, _) = store.load("assistant");
+        let voice_folder = data.join("voice");
         let (recent, _) = store.load::<Recent>("recent");
         let look = Look::new(&settings);
         look.apply(ctx);
         let mut app = Self {
             look,
             page: Page::Home,
-            ledger,
+            ledger: Ledger::default(),
             recent,
             files: Vec::new(),
             folders,
-            background: load_background(ctx),
+            background: None,
+            background_of: None,
             dialog: None,
             ask: String::new(),
             web: String::new(),
@@ -96,12 +122,20 @@ impl App {
             letter: None,
             lesson: None,
             setup_step: 0,
+            settings_part: None,
+            pin: PinForm::default(),
+            vault: Vault::open(data),
+            vault_used: Instant::now(),
+            ledger_open: false,
+            brain: Brain::new(services, data.to_owned(), ctx),
             store,
             caption: String::new(),
-            said_at: Instant::now(),
             voice: Voice::new(),
+            speech: Speech::new(voice_folder.clone()),
+            voice_folder,
+            download: None,
+            talk: None,
             listener: None,
-            can_hear: false,
             scan: None,
             scanned_at: None,
             battery: None,
@@ -111,11 +145,11 @@ impl App {
             leaving: false,
             settings,
         };
-        match money_state {
-            Loaded::FromBackup => app.say("Your money records were damaged, so I have used the last good copy. Please check the newest entries."),
-            Loaded::Damaged => app.say("I could not read your money records. I have kept the damaged file. Please ask someone you trust to help."),
-            Loaded::Normal | Loaded::New => app.say("I'm here to help. Choose something, or tell me what you need."),
+        app.load_background(ctx);
+        if app.settings.speak {
+            app.speech.warm();
         }
+        app.say("I'm here to help. Choose something, or tell me what you need.");
         app.look_for_files(ctx);
         // Opening Companion again brings back the copy that is already running.
         let (pressed, ctx) = (app.home_pressed.clone(), ctx.clone());
@@ -128,72 +162,45 @@ impl App {
 
     // ---- Speaking and listening -------------------------------------------
 
+    /// Shows words without speaking them.
+    pub fn show(&mut self, text: impl Into<String>) {
+        self.caption = text.into();
+    }
+
     /// Everything the assistant says is always written down, and also spoken
-    /// when the user has asked for that.
+    /// when the user has asked for that or is talking with it.
     pub fn say(&mut self, text: impl Into<String>) {
         self.caption = text.into();
-        self.said_at = Instant::now();
         // The tests press every button, which would otherwise be read out.
-        if self.settings.speak && !cfg!(test) {
-            self.voice.say(&self.caption, self.settings.speech_rate);
+        if (self.settings.speak || self.is_talking()) && !cfg!(test) {
+            self.read_aloud(&self.caption);
         }
     }
 
     pub fn read_aloud(&self, text: &str) {
-        self.voice.say(text, self.settings.speech_rate);
-    }
-
-    pub fn is_speaking(&self) -> bool {
-        self.voice.is_speaking()
-    }
-
-    pub fn stop_speaking(&self) {
-        self.voice.stop();
-    }
-
-    pub fn is_listening(&self) -> bool {
-        self.listener.is_some()
-    }
-
-    pub fn listen(&mut self, ctx: &egui::Context) {
-        self.voice.stop();
-        self.can_hear = false;
-        let ctx = ctx.clone();
-        self.listener = Some(Listener::start(move || ctx.request_repaint()));
-        self.caption = "One moment. I am getting the microphone ready.".into();
-    }
-
-    pub fn stop_listening(&mut self) {
-        self.listener = None;
-        self.say("I have stopped listening.");
-    }
-
-    fn hear(&mut self, ctx: &egui::Context) {
-        while let Some(heard) = self.listener.as_ref().and_then(Listener::poll) {
-            match heard {
-                Heard::Ready => {
-                    self.can_hear = true;
-                    self.caption = "I am listening. Tell me what you need.".into();
-                    continue;
-                }
-                Heard::Words(words) => {
-                    self.ask = words.clone();
-                    self.request(&words, ctx);
-                }
-                Heard::Nothing => self.say("I did not hear anything. Press the button to try again, or type instead."),
-                Heard::Unavailable(why) => self.say(why),
-            }
-            self.listener = None;
+        if self.speech.is_ready() {
+            self.speech.say(text, &self.settings.voice, self.settings.speech_rate);
+        } else {
+            self.voice.say(text, self.settings.speech_rate);
         }
     }
 
+    pub fn is_speaking(&self) -> bool {
+        self.speech.is_speaking() || self.voice.is_speaking()
+    }
+
+    pub fn stop_speaking(&self) {
+        self.speech.stop();
+        self.voice.stop();
+    }
+
     pub fn mood(&self) -> Mood {
-        if self.listener.is_some() && self.can_hear {
-            Mood::Listening
-        } else if self.scan.is_some() || self.listener.is_some() {
-            Mood::Working
-        } else if self.voice.is_speaking() {
+        if self.is_speaking() {
             Mood::Speaking
+        } else if self.brain.is_thinking() || self.scan.is_some() || self.talk.as_ref().is_some_and(|talk| !talk.ready) {
+            Mood::Working
+        } else if self.is_talking() {
+            Mood::Listening
         } else {
             Mood::Ready
         }
@@ -201,8 +208,14 @@ impl App {
 
     // ---- Doing what was asked ---------------------------------------------
 
-    pub fn request(&mut self, text: &str, ctx: &egui::Context) {
-        match intent::understand(text, intent::today()) {
+    /// Opens a question on the screen, and says that it is there.
+    pub fn ask_first(&mut self, dialog: Dialog) {
+        self.dialog = Some(dialog);
+        self.say("Please look at the question on the screen, and press the button you want.");
+    }
+
+    pub fn carry_out(&mut self, intent: Intent, ctx: &egui::Context) {
+        match intent {
             Intent::Go(page) => {
                 self.go(page, ctx);
                 self.say(format!("Here is {}.", page_name(page)));
@@ -231,6 +244,9 @@ impl App {
             }
             Intent::SpentThisMonth => {
                 self.go(Page::Money, ctx);
+                if !self.ledger_open {
+                    return self.say("Please type your PIN first. Then I can show you.");
+                }
                 let spent = self.ledger.month(intent::today()).money_out;
                 self.say(format!("You have written down {} of spending this month. I can only count what has been entered here.", pounds(spent)));
             }
@@ -248,9 +264,9 @@ impl App {
             Intent::WhatTime => {
                 self.say(Local::now().format("It is %-I:%M %p on %A, %-d %B.").to_string());
             }
-            Intent::ReturnToWindows => self.dialog = Some(Dialog::ReturnToWindows),
-            Intent::TurnOff => self.dialog = Some(Dialog::TurnOff),
-            Intent::Unknown => self.say("I did not understand that yet. Try “write a letter”, “show my photos” or “find my electricity bill”."),
+            Intent::ReturnToWindows => self.ask_first(Dialog::ReturnToWindows),
+            Intent::TurnOff => self.ask_first(Dialog::TurnOff),
+            Intent::Unknown => self.say("I did not understand that yet. Try “write a letter”, “show my pictures” or “find my electricity bill”."),
         }
     }
 
@@ -263,7 +279,10 @@ impl App {
         self.lesson = None;
         self.money.clear();
         self.list = FileList::default();
+        self.settings_part = None;
+        self.pin = PinForm::default();
         self.page = page;
+        if page == Page::Money { self.open_money() } else { self.close_money() }
         let stale = self.scanned_at.is_none_or(|at| at.elapsed() > Duration::from_secs(20));
         let shows_files = matches!(
             page,
@@ -383,6 +402,48 @@ impl App {
         self.say(text);
     }
 
+    // ---- Private records ---------------------------------------------------
+
+    pub fn money_is_open(&self) -> bool {
+        self.ledger_open
+    }
+
+    /// Money records are decrypted only while My Money is on the screen.
+    pub fn open_money(&mut self) {
+        self.vault_used = Instant::now();
+        if self.ledger_open {
+            return;
+        }
+        let Some((ledger, state)) = self.vault.load::<Ledger>("money") else { return };
+        self.ledger = ledger;
+        self.ledger_open = true;
+        match state {
+            Loaded::FromBackup => self.say("Your money records were damaged, so I have used the last good copy. Please check the newest entries."),
+            Loaded::Damaged => self.say("I could not read your money records. I have kept the damaged file. Please ask someone you trust to help."),
+            Loaded::Normal | Loaded::New => {}
+        }
+    }
+
+    fn close_money(&mut self) {
+        self.ledger = Ledger::default();
+        self.ledger_open = false;
+    }
+
+    /// With a PIN, private records close by themselves after five quiet minutes.
+    fn lock_when_idle(&mut self, ctx: &egui::Context) {
+        if !self.vault.has_pin() || self.vault.is_locked() {
+            return;
+        }
+        let busy = ctx.input(|i| !i.events.is_empty()) && (self.page == Page::Money || self.page == Page::Settings);
+        if busy {
+            self.vault_used = Instant::now();
+        } else if self.vault_used.elapsed() > Duration::from_secs(300) && self.settings.setup_done {
+            self.vault.lock();
+            self.close_money();
+            self.money.clear();
+        }
+    }
+
     // ---- Saving -----------------------------------------------------------
 
     fn note(&mut self, task: Task, doing: String) {
@@ -393,7 +454,7 @@ impl App {
     /// Returns false, and says so, when the change could not be written down.
     pub fn money_changed(&mut self) -> bool {
         self.note(Task::Money, "looking after your money records".into());
-        let saved = self.store.save("money", &self.ledger).is_ok();
+        let saved = self.ledger_open && self.vault.save("money", &self.ledger).is_ok();
         if !saved {
             self.say("I could not save that. The disk may be full. Please ask for help before closing.");
         }
@@ -403,6 +464,7 @@ impl App {
     pub fn settings_changed(&mut self, ctx: &egui::Context) {
         self.look = Look::new(&self.settings);
         self.look.apply(ctx);
+        self.load_background(ctx);
         if self.store.save("settings", &self.settings).is_err() {
             self.say("I could not save your settings, so they may change back next time.");
         }
@@ -429,7 +491,7 @@ impl App {
 
     fn leave(&mut self, ctx: &egui::Context) {
         self.save_letter();
-        self.voice.stop();
+        self.stop_speaking();
         self.leaving = true;
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
@@ -437,7 +499,8 @@ impl App {
     // ---- Each frame -------------------------------------------------------
 
     fn background_work(&mut self, ctx: &egui::Context) {
-        self.hear(ctx);
+        self.assistant_work(ctx);
+        self.lock_when_idle(ctx);
         if let Some(files) = self.scan.as_ref().and_then(|scan| scan.try_recv().ok()) {
             self.files = files;
             self.scan = None;
@@ -508,7 +571,7 @@ impl App {
                 let mut look = look;
                 look.navigation = look.accent;
                 look.on_dark = look.ink;
-                if widgets::navigation(ui, &look, Icon::Home, "Home", true, height).clicked() {
+                if widgets::navigation(ui, &look, Icon::Home, "Home", Some(look.accent), false, height).clicked() {
                     pressed.store(true, Ordering::Relaxed);
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
@@ -516,16 +579,42 @@ impl App {
         });
     }
 
-    /// The picture fills the window without being stretched. Its gradient is part
-    /// of the picture, and was checked to leave every word readable.
+    /// The picture fills the window without being stretched. The farm pictures
+    /// have their gradient built in, checked to leave every word readable. Any
+    /// other picture is covered by enough colour to be safe behind words.
     fn paint_background(&self, ui: &Ui) {
         let whole = ui.ctx().content_rect();
         ui.painter().rect_filled(whole, 0.0, self.look.background);
-        if self.settings.high_contrast || !self.settings.picture {
+        let Some(picture) = &self.background else { return };
+        let part = widgets::crop(picture.resolution_vec2(), whole.size());
+        ui.painter().image(picture.id(), whole, part, Color32::WHITE);
+        if self.settings.background == Background::Own {
+            ui.painter().rect_filled(whole, 0.0, self.look.background.gamma_multiply(0.8));
+        }
+    }
+
+    fn load_background(&mut self, ctx: &egui::Context) {
+        let settings = &self.settings;
+        let wanted = (settings.background, settings.theme == Theme::Daylight, settings.own_picture.clone());
+        if settings.theme == Theme::Strong || settings.background == Background::Plain {
+            self.background = None;
+            self.background_of = None;
             return;
         }
-        let part = widgets::crop(self.background.resolution_vec2(), whole.size());
-        ui.painter().image(self.background.id(), whole, part, Color32::WHITE);
+        if self.background_of.as_ref() == Some(&wanted) {
+            return;
+        }
+        let farm = |bytes: &[u8]| {
+            let picture = image::load_from_memory(bytes).expect("the picture is part of the program").into_rgba8();
+            egui::ColorImage::from_rgba_unmultiplied([picture.width() as usize, picture.height() as usize], &picture)
+        };
+        let picture = match (&wanted.0, &wanted.2) {
+            (Background::Own, Some(path)) => photos::read(path, 1920),
+            _ if wanted.1 => Some(farm(include_bytes!("../../../assets/background-day.jpg"))),
+            _ => Some(farm(include_bytes!("../../../assets/background.jpg"))),
+        };
+        self.background = picture.map(|picture| ctx.load_texture("background", picture, egui::TextureOptions::LINEAR));
+        self.background_of = Some(wanted);
     }
 
     /// Makes the whole layout fit any screen. Text size is separate from this.
@@ -543,7 +632,7 @@ impl App {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui) {
+    pub fn draw(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         Self::fit_screen(&ctx);
         self.background_work(&ctx);
@@ -562,10 +651,17 @@ impl App {
                 .show_separator_line(false)
                 .frame(Frame::new().fill(look.navigation.gamma_multiply(look.panel_strength)).inner_margin(Margin::symmetric(24, 12)))
                 .show(ui, |ui| self.assistant_bar(ui));
+        } else {
+            Panel::bottom("setup")
+                .exact_size(84.0 * look.scale)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(Frame::new().fill(look.navigation.gamma_multiply(look.panel_strength)).inner_margin(Margin::symmetric(36, 12)))
+                .show(ui, |ui| self.setup_bar(ui));
         }
         egui::CentralPanel::default().frame(Frame::new().inner_margin(Margin { left: 36, right: 12, top: 24, bottom: 8 })).show(ui, |ui| {
             // Each page keeps its own scroll position, starting at the top.
-            ScrollArea::vertical().id_salt((self.page as u8, self.setup_step)).auto_shrink(false).show(ui, |ui| {
+            ScrollArea::vertical().id_salt((self.page as u8, self.setup_step, self.settings_part)).auto_shrink(false).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 24.0);
                 if !self.settings.setup_done {
                     return self.setup_page(ui);
@@ -581,6 +677,7 @@ impl App {
                     Page::Spreadsheets => self.office_page(ui, OfficeApp::Excel),
                     Page::Presentations => self.office_page(ui, OfficeApp::PowerPoint),
                     Page::Photos => self.photos_page(ui),
+                    Page::Email => self.email_page(ui),
                     Page::Files => self.files_page(ui),
                     Page::Help => self.help_page(ui),
                     Page::Settings => self.settings_page(ui),
@@ -597,15 +694,15 @@ impl App {
             (Icon::Globe, Page::Internet),
             (Icon::Money, Page::Money),
             (Icon::Document, Page::Documents),
-            (Icon::Grid, Page::Spreadsheets),
-            (Icon::Slides, Page::Presentations),
             (Icon::Photo, Page::Photos),
+            (Icon::Mail, Page::Email),
             (Icon::Folder, Page::Files),
             (Icon::Help, Page::Help),
+            (Icon::Settings, Page::Settings),
         ];
         let look = self.look;
         ui.spacing_mut().item_spacing.y = 5.0;
-        let height = ((ui.available_height() - 16.0) / 12.0 - 5.0).clamp(36.0, 58.0);
+        let height = ((ui.available_height() - 16.0) / 11.0 - 5.0).clamp(36.0, 58.0);
         for (icon, page) in PLACES {
             self.place(ui, icon, page, height);
         }
@@ -613,18 +710,19 @@ impl App {
         let line = ui.available_rect_before_wrap();
         ui.painter().hline(line.x_range(), line.top(), Stroke::new(1.0, look.accent_soft));
         ui.add_space(5.0);
-        self.place(ui, Icon::Settings, Page::Settings, height);
-        if widgets::navigation(ui, &look, Icon::Power, "Turn off", false, height).clicked() {
+        if widgets::navigation(ui, &look, Icon::Power, "Turn off", Some(look.danger), false, height).clicked() {
             self.dialog = Some(Dialog::TurnOff);
         }
-        if widgets::navigation(ui, &look, Icon::Desktop, platform::LEAVE_BUTTON, false, height).clicked() {
+        if widgets::navigation(ui, &look, Icon::Desktop, platform::LEAVE_BUTTON, Some(YELLOW), false, height).clicked() {
             self.dialog = Some(Dialog::ReturnToWindows);
         }
     }
 
     fn place(&mut self, ui: &mut Ui, icon: Icon, page: Page, height: f32) {
         let (look, ctx) = (self.look, ui.ctx().clone());
-        if widgets::navigation(ui, &look, icon, page_name(page), self.page == page, height).clicked() {
+        // Spreadsheets and slides live inside Documents.
+        let here = self.page == page || page == Page::Documents && matches!(self.page, Page::Spreadsheets | Page::Presentations);
+        if widgets::navigation(ui, &look, icon, page_name(page), look.menu_colour(page), here, height).clicked() {
             self.go(page, &ctx);
             self.say(format!("This is {}.", page_name(page)));
         }
@@ -634,16 +732,17 @@ impl App {
         let look = self.look;
         let mood = self.mood();
         // Fixed columns, so long messages never push the button or clock away.
-        let (button, clock) = (170.0 * look.scale, 104.0 * look.scale);
+        let (button, clock) = (188.0 * look.scale, 104.0 * look.scale);
+        let talk = if self.can_talk() { 128.0 * look.scale } else { 0.0 };
         let height = ui.available_height();
-        let text = ui.available_width() - button - clock - 2.0 * ui.spacing().item_spacing.x;
+        let text = ui.available_width() - button - talk - clock - 3.0 * ui.spacing().item_spacing.x;
         let column = Layout::top_down(Align::Min);
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(vec2(text, height), column, |ui| {
                 ui.set_min_size(vec2(text, height));
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let state = format!("Your assistant: {}", mood.label());
-                ui.label(RichText::new(state).font(look.bold(17.0)).color(look.accent));
+                ui.label(RichText::new(state).font(look.bold(17.0)).color(look.accent_words));
                 let words = ui.label(RichText::new(&self.caption).font(look.text(19.0)).color(look.on_dark));
                 // Screen readers announce each new message by themselves.
                 ui.ctx().accesskit_node_builder(words.id, |node| node.set_live(egui::accesskit::Live::Polite));
@@ -651,11 +750,24 @@ impl App {
             ui.allocate_ui_with_layout(vec2(button, height), Layout::top_down(Align::Max), |ui| {
                 ui.set_min_size(vec2(button, height));
                 if self.is_speaking() {
-                    if widgets::button(ui, &look, None, "Stop talking", Style::Outline).clicked() {
-                        self.voice.stop();
+                    if widgets::button(ui, &look, None, "Stop speaking", Style::Outline).clicked() {
+                        self.stop_speaking();
                     }
                 } else if widgets::button(ui, &look, None, "Say it again", Style::Outline).clicked() {
                     self.read_aloud(&self.caption);
+                }
+            });
+            ui.allocate_ui_with_layout(vec2(talk, height), Layout::top_down(Align::Max), |ui| {
+                ui.set_min_size(vec2(talk, height));
+                let ctx = ui.ctx().clone();
+                if !self.can_talk() {
+                    // Nothing goes here.
+                } else if self.is_talking() {
+                    if widgets::button(ui, &look, None, "End talk", Style::Main).clicked() {
+                        self.end_talking("Goodbye. Press Talk whenever you need me.");
+                    }
+                } else if widgets::button(ui, &look, None, "Talk", Style::Main).clicked() {
+                    self.start_talking(&ctx);
                 }
             });
             ui.allocate_ui_with_layout(vec2(clock, height), column, |ui| {
@@ -680,7 +792,32 @@ impl App {
         let Some(dialog) = &self.dialog else { return };
         let look = self.look;
         let leave_title = format!("Go back to {}?", platform::NORMAL_DESKTOP);
+        let service = self.brain.name();
+        let share_title = match dialog {
+            Dialog::Share { name, .. } => format!("May I send {name} to {service}?"),
+            _ => String::new(),
+        };
+        let tone = match dialog {
+            Dialog::TurnOff => Tone::Red,
+            Dialog::ReturnToWindows | Dialog::ReplaceWindows => Tone::Yellow,
+            _ => Tone::Calm,
+        };
         let (title, text, choices): (&str, String, Vec<(&str, Style)>) = match dialog {
+            Dialog::AddMoney { what, pence, money_in } => (
+                "Shall I write this down?",
+                format!("“{what}”, {} {} today.", pounds(*pence), if *money_in { "received" } else { "spent" }),
+                vec![("Yes, write it down", Style::Main), ("No", Style::Plain)],
+            ),
+            Dialog::Share { .. } => (
+                &share_title,
+                format!("I need it to answer your question. {service} is on the internet, so this would leave your computer. I will ask again next time."),
+                vec![("Yes, this once", Style::Main), ("No, keep it private", Style::Plain)],
+            ),
+            Dialog::RemovePin => (
+                "Stop using a PIN?",
+                "Anyone who uses this computer will then be able to open your money records.".into(),
+                vec![("Yes, stop using it", Style::Danger), ("Keep my PIN", Style::Plain)],
+            ),
             Dialog::ReturnToWindows if platform::starts_with_computer() => (
                 &leave_title,
                 "Your work here is saved. To come back, open Companion Desktop like any other app.".into(),
@@ -698,7 +835,7 @@ impl App {
             Dialog::TurnOff => (
                 "Turn off the computer?",
                 "Other open apps will close. If you were working in one of them, save that work first.".into(),
-                vec![("Turn off", Style::Danger), ("Restart", Style::Plain), ("Stay here", Style::Plain)],
+                vec![("Yes, turn off", Style::Main), ("Restart", Style::Plain), ("Stay here", Style::Plain)],
             ),
             Dialog::RemoveEntry { what, .. } => (
                 "Take this out of your records?",
@@ -715,19 +852,33 @@ impl App {
             ),
         };
         let mut picked = None;
-        let frame = Frame::new()
-            .fill(look.surface)
-            .stroke(Stroke::new(3.0, look.accent))
-            .corner_radius(18)
-            .inner_margin(Margin::same(30));
-        let modal = egui::Modal::new(egui::Id::unique("question")).frame(frame).backdrop_color(Color32::from_black_alpha(190)).show(ctx, |ui| {
-            ui.set_width(560.0);
-            widgets::ink(ui, &look, title, 28.0, true);
-            widgets::ink(ui, &look, &text, 20.0, false);
+        let (fill, ink, icon) = match tone {
+            Tone::Calm => (look.surface, look.ink, None),
+            Tone::Yellow => (YELLOW, Color32::BLACK, Some(Icon::Desktop)),
+            Tone::Red => (look.danger, Color32::WHITE, Some(Icon::Power)),
+        };
+        let frame = Frame::new().fill(fill).stroke(Stroke::new(5.0, ink)).corner_radius(18).inner_margin(Margin::same(34));
+        let big = tone != Tone::Calm;
+        let modal = egui::Modal::new(egui::Id::unique("question")).frame(frame).backdrop_color(Color32::from_black_alpha(200)).show(ctx, |ui| {
+            ui.set_width(if big { 760.0 } else { 560.0 });
+            ui.horizontal(|ui| {
+                if let Some(icon) = icon {
+                    let (area, _) = ui.allocate_exact_size(egui::Vec2::splat(72.0), egui::Sense::hover());
+                    icon.paint(ui.painter(), area, ink);
+                }
+                let size = if big { 38.0 } else { 28.0 };
+                ui.add(egui::Label::new(RichText::new(title).font(look.bold(size)).color(ink)).wrap());
+            });
+            ui.label(RichText::new(&text).font(look.text(if big { 24.0 } else { 20.0 })).color(ink));
             ui.add_space(8.0);
             for (index, (label, style)) in choices.iter().enumerate() {
-                // White on white would hide the button, so plain ones are outlined.
-                let style = if *style == Style::Plain { Style::Outline } else { *style };
+                let style = match (tone, style) {
+                    // White on white would hide the button, so plain ones are outlined.
+                    (Tone::Calm, Style::Plain) => Style::Outline,
+                    (Tone::Calm, style) => *style,
+                    (Tone::Yellow, Style::Main) => Style::Bold,
+                    _ => Style::Plain,
+                };
                 if widgets::button(ui, &look, None, label, style).clicked() {
                     picked = Some(index);
                 }
@@ -739,6 +890,9 @@ impl App {
         let last = choices.len() - 1;
         let Some(picked) = picked else { return };
         let Some(dialog) = self.dialog.take() else { return };
+        if let Dialog::Share { part, .. } = dialog {
+            return self.shared(part, picked == 0, ctx);
+        }
         if picked == last {
             return;
         }
@@ -763,6 +917,21 @@ impl App {
                     self.say(format!("I have taken out “{what}”. Press Undo to put it back."));
                 }
             }
+            Dialog::AddMoney { what, pence, money_in } => {
+                self.go(Page::Money, ctx);
+                if !self.ledger_open {
+                    return self.say("Please type your PIN, then ask me again.");
+                }
+                self.ledger.add(intent::today(), &what, pence, if money_in { Direction::In } else { Direction::Out });
+                if self.money_changed() {
+                    self.say(format!("I have written down {} for “{what}”.", pounds(pence)));
+                }
+            }
+            Dialog::Share { .. } => {}
+            Dialog::RemovePin => {
+                let done = self.vault.remove_pin().is_ok();
+                self.say(if done { "Your PIN has been taken away." } else { "Please type your PIN in My Money first." });
+            }
             Dialog::ReplaceWindows => {
                 if self.set_start(true, StartMode::InsteadOfWindows, ctx) {
                     self.say("Done. Next time you sign in, Companion will start instead of the normal desktop.");
@@ -774,7 +943,7 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        self.show(ui);
+        self.draw(ui);
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
@@ -782,13 +951,8 @@ impl eframe::App for App {
     }
 }
 
-fn load_background(ctx: &egui::Context) -> egui::TextureHandle {
-    let picture = image::load_from_memory(include_bytes!("../../../assets/background.jpg")).expect("the picture is part of the program");
-    let picture = picture.into_rgba8();
-    let size = [picture.width() as usize, picture.height() as usize];
-    let picture = egui::ColorImage::from_rgba_unmultiplied(size, &picture);
-    ctx.load_texture("background", picture, egui::TextureOptions::LINEAR)
-}
+/// Strong enough for a warning, and dark words on it stay above 12 to 1.
+const YELLOW: Color32 = Color32::from_rgb(255, 214, 72);
 
 pub fn page_name(page: Page) -> &'static str {
     match page {
@@ -797,8 +961,9 @@ pub fn page_name(page: Page) -> &'static str {
         Page::Money => "My Money",
         Page::Documents => "Documents",
         Page::Spreadsheets => "Spreadsheets",
-        Page::Presentations => "Presentations",
-        Page::Photos => "Photos",
+        Page::Presentations => "Slides",
+        Page::Photos => "Pictures",
+        Page::Email => "Email",
         Page::Files => "My Files",
         Page::Help => "Help",
         Page::Settings => "Settings",

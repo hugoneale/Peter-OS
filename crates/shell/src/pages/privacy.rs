@@ -1,0 +1,221 @@
+use crate::{
+    app::{App, Dialog},
+    widgets::{self, Icon, Style},
+};
+use companion_core::vault::{Unlock, Vault};
+use companion_platform as platform;
+use eframe::egui::{Event, Sense, Stroke, Ui, vec2};
+
+#[derive(Default)]
+pub struct PinForm {
+    digits: String,
+    /// The first typing of a new PIN, waiting to be typed again.
+    first: Option<String>,
+    choosing: bool,
+    /// Shown once, straight after the PIN is set.
+    code: Option<String>,
+    forgotten: bool,
+    typed_code: String,
+}
+
+impl PinForm {
+    pub fn is_showing_code(&self) -> bool {
+        self.code.is_some()
+    }
+}
+
+impl App {
+    /// Large number buttons. Returns the number once OK is pressed.
+    fn number_pad(&mut self, ui: &mut Ui, question: &str) -> Option<String> {
+        let look = self.look;
+        let mut done = false;
+        // The keyboard works too, unless somebody is typing in a box.
+        if ui.memory(|m| m.focused().is_none()) {
+            let events = ui.input(|i| i.events.clone());
+            for event in events {
+                match event {
+                    Event::Text(text) => self.pin.digits.extend(text.chars().filter(char::is_ascii_digit)),
+                    Event::Key { key: eframe::egui::Key::Backspace, pressed: true, .. } => {
+                        self.pin.digits.pop();
+                    }
+                    Event::Key { key: eframe::egui::Key::Enter, pressed: true, .. } => done = true,
+                    _ => {}
+                }
+            }
+        }
+        widgets::panel(ui, &look, |ui| {
+            widgets::ink(ui, &look, question, 24.0, true);
+            let (row, _) = ui.allocate_exact_size(vec2(320.0, 34.0), Sense::hover());
+            for i in 0..8 {
+                let at = row.left_center() + vec2(16.0 + 38.0 * i as f32, 0.0);
+                if i < self.pin.digits.len() {
+                    ui.painter().circle_filled(at, 12.0, look.ink);
+                } else {
+                    ui.painter().circle_stroke(at, 11.0, Stroke::new(1.5, look.ink_soft));
+                }
+            }
+            let count = self.pin.digits.len();
+            widgets::ink(ui, &look, &format!("{count} {} typed", if count == 1 { "number" } else { "numbers" }), 18.0, false);
+            let size = vec2(104.0, 58.0 * look.scale.min(1.2));
+            for row in ["123", "456", "789"] {
+                ui.horizontal(|ui| {
+                    for digit in row.chars() {
+                        if widgets::key(ui, &look, &digit.to_string(), size, false).clicked() {
+                            self.pin.digits.push(digit);
+                        }
+                    }
+                });
+            }
+            ui.horizontal(|ui| {
+                if widgets::key(ui, &look, "Rub out", size, false).clicked() {
+                    self.pin.digits.pop();
+                }
+                if widgets::key(ui, &look, "0", size, false).clicked() {
+                    self.pin.digits.push('0');
+                }
+                done |= widgets::key(ui, &look, "OK", size, true).clicked();
+            });
+        });
+        self.pin.digits.truncate(8);
+        (done && !self.pin.digits.is_empty()).then(|| std::mem::take(&mut self.pin.digits))
+    }
+
+    /// Shown in place of private records until the PIN is typed.
+    pub fn locked_page(&mut self, ui: &mut Ui, title: &str) {
+        let look = self.look;
+        widgets::heading(ui, &look, title);
+        if self.pin.forgotten {
+            widgets::words(ui, &look, "Type the recovery code you wrote down or printed when you chose your PIN.");
+            widgets::field(ui, &look, "Recovery code", &mut self.pin.typed_code, 520.0, true);
+            ui.horizontal_wrapped(|ui| {
+                if widgets::button(ui, &look, None, "Open my records", Style::Main).clicked() {
+                    let code = std::mem::take(&mut self.pin.typed_code);
+                    let result = self.vault.recover(&code);
+                    self.unlocked(result, "That code did not match. Please check each letter.");
+                }
+                if widgets::button(ui, &look, None, "Go back", Style::Outline).clicked() {
+                    self.pin = PinForm::default();
+                }
+            });
+            return;
+        }
+        widgets::words(ui, &look, "This is private, so it needs your PIN.");
+        if let Some(pin) = self.number_pad(ui, "Type your PIN, then press OK") {
+            let result = self.vault.unlock(&pin);
+            self.unlocked(result, "That PIN did not match. Please try again.");
+        }
+        if widgets::button(ui, &look, None, "I have forgotten my PIN", Style::Outline).clicked() {
+            self.pin = PinForm { forgotten: true, ..PinForm::default() };
+        }
+    }
+
+    fn unlocked(&mut self, result: Unlock, wrong: &str) {
+        match result {
+            Unlock::Open => {
+                let forgotten = self.pin.forgotten;
+                self.pin = PinForm::default();
+                self.open_money();
+                self.say(if forgotten { "Your records are open. You can choose a new PIN in Settings, under Privacy and PIN." } else { "Thank you. Here it is." });
+            }
+            Unlock::Wrong => self.say(wrong),
+            Unlock::Wait(1) => self.say("That did not match. Please wait one minute, then try again."),
+            Unlock::Wait(minutes) => self.say(format!("There have been too many tries. Please wait {minutes} minutes.")),
+        }
+    }
+
+    /// Choosing, changing or removing the PIN. Used in setup and in Settings.
+    pub fn pin_section(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        if let Some(code) = self.pin.code.clone() {
+            return self.recovery_code(ui, &code);
+        }
+        if self.vault.has_pin() && self.vault.is_locked() {
+            return self.locked_page(ui, "Privacy and PIN");
+        }
+        if !self.pin.choosing {
+            widgets::panel(ui, &look, |ui| {
+                widgets::ink(ui, &look, if self.vault.has_pin() { "Your PIN is on" } else { "Would you like a PIN?" }, 24.0, true);
+                for line in [
+                    "A PIN keeps your money records private from anyone else who uses this computer.",
+                    "They are always stored in secret code. With a PIN, they also need your number to open.",
+                    "If you forget it, a recovery code will let you back in.",
+                ] {
+                    widgets::ink(ui, &look, line, 20.0, false);
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                let label = if self.vault.has_pin() { "Change my PIN" } else { "Yes, choose a PIN" };
+                if widgets::button(ui, &look, Some(Icon::Lock), label, Style::Main).clicked() {
+                    self.pin = PinForm { choosing: true, ..PinForm::default() };
+                }
+                if self.vault.has_pin() && widgets::button(ui, &look, None, "Stop using a PIN", Style::Outline).clicked() {
+                    self.dialog = Some(Dialog::RemovePin);
+                }
+            });
+            return;
+        }
+        let question = if self.pin.first.is_some() { "Type the same PIN again" } else { "Choose a PIN of 4 to 8 numbers" };
+        if let Some(pin) = self.number_pad(ui, question) {
+            match self.pin.first.take() {
+                None => match Vault::is_good_pin(&pin) {
+                    Ok(()) => {
+                        self.pin.first = Some(pin);
+                        self.say("Good. Now type it once more, so we know it is right.");
+                    }
+                    Err(why) => self.say(why),
+                },
+                Some(first) if first == pin => match self.vault.set_pin(&pin) {
+                    Ok(code) => {
+                        self.pin = PinForm { code: Some(code), ..PinForm::default() };
+                        self.say("Your PIN is set. Please write down the recovery code now. It is only shown once.");
+                    }
+                    Err(_) => self.say("I could not save your PIN, so nothing has changed. The disk may be full."),
+                },
+                Some(_) => self.say("Those two did not match. Please choose your PIN again."),
+            }
+        }
+        if widgets::button(ui, &look, None, "Cancel", Style::Outline).clicked() {
+            self.pin = PinForm::default();
+        }
+    }
+
+    fn recovery_code(&mut self, ui: &mut Ui, code: &str) {
+        let look = self.look;
+        widgets::panel(ui, &look, |ui| {
+            widgets::ink(ui, &look, "Your recovery code", 24.0, true);
+            widgets::ink(ui, &look, code, 34.0, true);
+            for line in [
+                "Write this down, or print it, and keep it somewhere safe away from the computer.",
+                "It opens your records if you forget your PIN. It will not be shown again.",
+            ] {
+                widgets::ink(ui, &look, line, 20.0, false);
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            if widgets::button(ui, &look, None, "Print it", Style::Plain).clicked() {
+                self.print_code(code);
+            }
+            if widgets::button(ui, &look, None, "I have it safely", Style::Main).clicked() {
+                self.pin = PinForm::default();
+                self.say("Good. Your records are now protected by your PIN.");
+            }
+        });
+    }
+
+    fn print_code(&mut self, code: &str) {
+        let path = self.store.dir().join("recovery code.txt");
+        let text = format!("Companion Desktop recovery code\n\n{code}\n\nKeep this somewhere safe. It opens your private records if you forget your PIN.\n");
+        if std::fs::write(&path, text).is_err() {
+            return self.say("I could not print it. Please write it down instead.");
+        }
+        match platform::print_file(&path) {
+            Ok(()) => self.say("I have sent it to the printer. Please check it has come out before you carry on."),
+            Err(why) => self.say(why),
+        }
+        // The printer needs a moment to take its own copy.
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(20));
+            let _ = std::fs::remove_file(path);
+        });
+    }
+}

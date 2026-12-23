@@ -89,7 +89,7 @@ impl Photos {
     }
 }
 
-fn read(path: &Path, size: u32) -> Option<ColorImage> {
+pub fn read(path: &Path, size: u32) -> Option<ColorImage> {
     let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
     let mut limits = Limits::default();
     limits.max_alloc = Some(1024 * 1024 * 1024);
@@ -114,7 +114,7 @@ impl App {
         if let Some(at) = self.photos.showing.as_ref().and_then(|path| photos.iter().position(|p| p.path == *path)) {
             return self.one_photo(ui, &photos, at);
         }
-        widgets::heading(ui, &look, "Photos");
+        widgets::heading(ui, &look, "Pictures");
         if photos.is_empty() {
             let text = if self.is_looking_for_files() { "Looking for your photographs…" } else { "I could not find any photographs on this computer." };
             widgets::words(ui, &look, text);
@@ -191,6 +191,13 @@ impl App {
             }
             if self.photos.zoom > 1.0 && widgets::button(ui, &look, None, "Whole picture", Style::Outline).clicked() {
                 self.photos.zoom = 1.0;
+            }
+            if widgets::button(ui, &look, None, "Use as my background", Style::Outline).clicked() {
+                let ctx = ui.ctx().clone();
+                self.settings.own_picture = Some(item.path.clone());
+                self.settings.background = companion_core::settings::Background::Own;
+                self.settings_changed(&ctx);
+                self.say("That is your background now. You can change it in Settings, under Colours and pictures.");
             }
         });
         widgets::words(ui, &look, &format!("{}, {}", item.name, day(item.changed)));

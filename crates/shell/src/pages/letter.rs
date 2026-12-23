@@ -33,6 +33,10 @@ impl Letter {
         if self.title.trim().is_empty() { "Letter" } else { self.title.trim() }
     }
 
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
     pub fn needs_saving(&self) -> bool {
         self.changed.is_some()
     }

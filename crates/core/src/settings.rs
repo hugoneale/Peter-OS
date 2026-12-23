@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 /// Starting points for the accessibility settings. Every setting can still be
 /// changed on its own afterwards.
@@ -42,6 +43,43 @@ pub enum StartMode {
     InsteadOfWindows,
 }
 
+/// The colours of the whole program.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Theme {
+    #[default]
+    Evening,
+    Daylight,
+    Strong,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Background {
+    #[default]
+    Farm,
+    Plain,
+    /// A picture chosen by the user, kept in `own_picture`.
+    Own,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Lettering {
+    /// Atkinson Hyperlegible, made for people with low vision.
+    #[default]
+    Clear,
+    Familiar,
+    Dyslexia,
+}
+
+/// How the list on the left is coloured. Pictures and words are always there too.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum MenuColours {
+    #[default]
+    Pastel,
+    /// Only blues and yellows, which look different with every kind of colour blindness.
+    ColourBlind,
+    Plain,
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Settings {
@@ -49,12 +87,17 @@ pub struct Settings {
     pub name: String,
     pub profile: Profile,
     pub text_scale: f32,
-    pub high_contrast: bool,
+    pub theme: Theme,
+    pub background: Background,
+    pub own_picture: Option<PathBuf>,
+    pub lettering: Lettering,
+    pub menu: MenuColours,
     pub animations: bool,
-    pub picture: bool,
     pub speak: bool,
     /// -10 (slowest) to 10 (fastest).
     pub speech_rate: i32,
+    /// The name of the realistic voice.
+    pub voice: String,
     pub guided: bool,
     pub start_mode: StartMode,
 }
@@ -66,11 +109,15 @@ impl Default for Settings {
             name: String::new(),
             profile: Profile::Standard,
             text_scale: 1.0,
-            high_contrast: false,
+            theme: Theme::Evening,
+            background: Background::Farm,
+            own_picture: None,
+            lettering: Lettering::Clear,
+            menu: MenuColours::Pastel,
             animations: true,
-            picture: true,
             speak: false,
             speech_rate: -2,
+            voice: "Emma".into(),
             guided: false,
             start_mode: StartMode::OverWindows,
         }
@@ -88,14 +135,14 @@ impl Settings {
     pub fn apply_profile(&mut self, profile: Profile) {
         self.profile = profile;
         self.text_scale = 1.0;
-        self.high_contrast = false;
+        self.theme = Theme::Evening;
         self.speak = false;
         self.guided = false;
         match profile {
             Profile::Standard => {}
             Profile::LowVision => {
                 self.text_scale = 1.3;
-                self.high_contrast = true;
+                self.theme = Theme::Strong;
                 self.speak = true;
             }
             Profile::Hearing => self.text_scale = 1.15,

@@ -5,7 +5,6 @@ use crate::{
 };
 use chrono::Local;
 use companion_core::intent::Page;
-use companion_platform as platform;
 use eframe::egui::{Key, RichText, Sense, Ui, vec2};
 
 impl App {
@@ -24,20 +23,18 @@ impl App {
                 ui.add_space(8.0);
                 widgets::heading(ui, &look, "What would you like to do?");
                 ui.add_space(4.0);
-                if !platform::CAN_LISTEN {
-                    // Typing below is the only way to ask here.
-                } else if self.is_listening() {
-                    if widgets::button(ui, &look, Some(Icon::Microphone), "Stop listening", Style::Plain).clicked() {
-                        self.stop_listening();
+                if self.is_talking() {
+                    if widgets::button(ui, &look, Some(Icon::Microphone), "End our talk", Style::Plain).clicked() {
+                        self.end_talking("Goodbye. Press Talk whenever you need me.");
                     }
-                } else if widgets::button(ui, &look, Some(Icon::Microphone), "Press here, then speak", Style::Main).clicked() {
-                    self.listen(&ctx);
+                } else if self.can_talk() && widgets::button(ui, &look, Some(Icon::Microphone), "Talk to me", Style::Main).clicked() {
+                    self.start_talking(&ctx);
                 }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     let button_room = 130.0 * look.scale;
                     let width = ui.available_width() - button_room;
-                    let typed = widgets::field(ui, &look, if platform::CAN_LISTEN { "Or type what you need" } else { "Tell me what you need" }, &mut self.ask, width, true);
+                    let typed = widgets::field(ui, &look, if self.can_talk() { "Or type what you need" } else { "Tell me what you need" }, &mut self.ask, width, true);
                     let entered = typed.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                     let pressed = ui
                         .vertical(|ui| {
@@ -57,14 +54,14 @@ impl App {
             });
             let (area, _) = ui.allocate_exact_size(vec2(orb_size, 270.0), Sense::hover());
             let time = if self.settings.animations { ui.input(|i| i.time) as f32 } else { 0.0 };
-            orb::paint(ui.painter(), area, &look, self.mood(), time, 0.0);
+            orb::paint(ui.painter(), area, &look, self.mood(), time, self.speech.level());
         });
         ui.add_space(8.0);
         let cards = [
             (Icon::Globe, "Look on the internet", "Search or visit a website", Page::Internet),
             (Icon::Money, "Look after my money", "See this month and add spending", Page::Money),
             (Icon::Document, "Write a letter", "I will help you start", Page::Documents),
-            (Icon::Photo, "See my photographs", "Look through your pictures", Page::Photos),
+            (Icon::Photo, "See my pictures", "Look through your pictures", Page::Photos),
         ];
         let width = (ui.available_width() - 14.0) / 2.0;
         for row in cards.chunks(2) {

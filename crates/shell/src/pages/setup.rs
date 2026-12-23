@@ -1,50 +1,78 @@
 use crate::{
     app::App,
     orb::{self, Mood},
+    pages::settings::Part,
     widgets::{self, Icon, Style},
 };
-use companion_core::settings::{Profile, StartMode};
+use companion_core::settings::StartMode;
 use companion_platform as platform;
-use eframe::egui::{Context, Rect, Ui, vec2};
+use eframe::egui::{Align, Layout, Rect, RichText, Ui, vec2};
+
+/// The same screens as Settings, one at a time.
+const STEPS: [Option<Part>; 7] =
+    [None, Some(Part::Reading), Some(Part::Looks), Some(Part::Voice), Some(Part::Assistant), Some(Part::Privacy), Some(Part::Starting)];
 
 impl App {
     /// Shown once, the first time Companion is opened.
     pub fn setup_page(&mut self, ui: &mut Ui) {
         let look = self.look;
-        let ctx = ui.ctx().clone();
-        let time = if self.settings.animations { ui.input(|i| i.time) as f32 } else { 0.0 };
-        let area = ui.max_rect();
-        let orb_area = Rect::from_min_size(area.right_top() - vec2(330.0, 0.0), vec2(320.0, 320.0));
-        orb::paint(ui.painter(), orb_area, &look, Mood::Ready, time, 0.0);
-        let width = (ui.available_width() - 350.0).max(400.0);
-        ui.vertical(|ui| {
-            ui.set_max_width(width);
-            self.setup_steps(ui, &ctx);
-        });
+        let Some(part) = STEPS[self.setup_step.min(STEPS.len() - 1)] else {
+            let time = if self.settings.animations { ui.input(|i| i.time) as f32 } else { 0.0 };
+            let area = ui.max_rect();
+            let orb_area = Rect::from_min_size(area.right_top() - vec2(330.0, 0.0), vec2(320.0, 320.0));
+            orb::paint(ui.painter(), orb_area, &look, Mood::Ready, time, 0.0);
+            let width = (ui.available_width() - 350.0).max(400.0);
+            ui.vertical(|ui| {
+                ui.set_max_width(width);
+                widgets::heading(ui, &look, "Welcome to Companion Desktop");
+                widgets::words(ui, &look, "Let us set this up together. There are a few short questions, and you can change every answer later in Settings.");
+                widgets::words(ui, &look, "If you are not sure about one, just press Next.");
+                ui.add_space(10.0);
+                widgets::field(ui, &look, "What should I call you? You can leave this empty.", &mut self.settings.name, 460.0, true);
+            });
+            return;
+        };
+        self.settings_part_page(ui, part);
     }
 
-    fn setup_steps(&mut self, ui: &mut Ui, ctx: &Context) {
+    /// Always in the same place, so nobody has to scroll to carry on.
+    pub fn setup_bar(&mut self, ui: &mut Ui) {
         let look = self.look;
-        if self.setup_step == 0 {
-            widgets::heading(ui, &look, "Welcome to Companion Desktop");
-            widgets::words(ui, &look, "How would you like it to look and sound? You can change this at any time.");
-            for profile in Profile::ALL {
-                let on = self.settings.profile == profile;
-                if widgets::choice(ui, &look, profile.name(), profile.description(), on, true).clicked() {
-                    self.settings.apply_profile(profile);
-                    self.settings_changed(ctx);
-                    self.say(format!("{}. {}.", profile.name(), profile.description()));
+        let ctx = ui.ctx().clone();
+        let last = self.setup_step + 1 == STEPS.len();
+        let mut step = self.setup_step;
+        ui.horizontal(|ui| {
+            let text = format!("Step {} of {}", step + 1, STEPS.len());
+            ui.label(RichText::new(text).font(look.bold(20.0)).color(look.on_dark));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                // The recovery code is only shown once, so it can't be skipped past.
+                if self.pin.is_showing_code() {
+                    widgets::words(ui, &look, "Press “I have it safely” first");
+                    return;
                 }
-            }
-            widgets::field(ui, &look, "What should I call you? You can leave this empty.", &mut self.settings.name, 460.0, true);
-            ui.add_space(6.0);
-            if widgets::button(ui, &look, None, "Next", Style::Main).clicked() {
-                self.settings_changed(ctx);
-                self.setup_step = 1;
-            }
-            return;
+                if last {
+                    if widgets::button(ui, &look, Some(Icon::Home), "Finish", Style::Main).clicked() {
+                        self.finish_setup(&ctx);
+                        self.say("All done. Choose something, or tell me what you need.");
+                    }
+                } else if widgets::button(ui, &look, None, "Next", Style::Main).clicked() {
+                    step += 1;
+                }
+                if step > 0 && self.setup_step > 0 && widgets::button(ui, &look, None, "Back", Style::Outline).clicked() {
+                    step = self.setup_step - 1;
+                }
+            });
+        });
+        if step != self.setup_step {
+            self.settings_changed(&ctx);
+            self.pin = Default::default();
+            self.setup_step = step;
         }
-        widgets::heading(ui, &look, "Start with the computer?");
+    }
+
+    pub fn starting_section(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        let ctx = ui.ctx().clone();
         widgets::panel(ui, &look, |ui| {
             for line in [
                 "Companion can open by itself each time you sign in to this computer.",
@@ -54,23 +82,15 @@ impl App {
                 widgets::ink(ui, &look, line, 20.0, false);
             }
         });
-        ui.add_space(6.0);
-        if widgets::button(ui, &look, Some(Icon::Power), "Yes, start with the computer", Style::Main).clicked() {
-            if self.set_start(true, StartMode::OverWindows, ctx) {
-                self.finish_setup(ctx);
-                self.say("All done. Companion will start when the computer is switched on.");
-            } else {
-                self.setup_step = 2;
+        let starts = self.starts_with_computer(ui);
+        if widgets::choice(ui, &look, "Start with the computer", "Companion opens by itself when you sign in", starts, false).clicked() {
+            if self.set_start(!starts, StartMode::OverWindows, &ctx) {
+                self.say(if starts { "Companion will no longer start by itself." } else { "Companion will start when the computer is switched on." });
             }
+            self.check_start_again(ui);
         }
-        if self.setup_step == 2 {
-            widgets::words(ui, &look, "I could not set that up. You can carry on, and try again later in Settings.");
-        }
-        if widgets::button(ui, &look, None, "Not now, just show me", Style::Plain).clicked() {
-            self.finish_setup(ctx);
-        }
-        if widgets::button(ui, &look, None, "Back", Style::Outline).clicked() {
-            self.setup_step = 0;
+        if platform::CAN_REPLACE_DESKTOP {
+            self.replace_desktop_choice(ui, starts);
         }
     }
 }

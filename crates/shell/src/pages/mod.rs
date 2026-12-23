@@ -1,3 +1,4 @@
+pub mod email;
 pub mod files;
 pub mod help;
 pub mod home;
@@ -5,5 +6,6 @@ pub mod internet;
 pub mod letter;
 pub mod money;
 pub mod photos;
+pub mod privacy;
 pub mod settings;
 pub mod setup;

@@ -10,3 +10,4 @@ pub mod settings;
 pub mod storage;
 pub mod supervise;
 pub mod web;
+pub mod vault;

@@ -1,4 +1,4 @@
-use companion_core::settings::Settings;
+use companion_core::{intent::Page, settings::{Lettering, MenuColours, Settings, Theme}};
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId, Stroke, vec2};
 use std::sync::Arc;
 
@@ -14,6 +14,8 @@ pub struct Look {
     pub on_dark: Color32,
     pub on_dark_soft: Color32,
     pub accent: Color32,
+    /// The accent as words on the background.
+    pub accent_words: Color32,
     pub accent_soft: Color32,
     pub good: Color32,
     pub warning: Color32,
@@ -22,6 +24,7 @@ pub struct Look {
     pub panel_strength: f32,
     pub outline: f32,
     pub scale: f32,
+    menu: MenuColours,
 }
 
 impl Look {
@@ -35,6 +38,7 @@ impl Look {
             on_dark: Color32::from_rgb(250, 248, 243),
             on_dark_soft: Color32::from_rgb(200, 212, 230),
             accent: Color32::from_rgb(98, 208, 197),
+            accent_words: Color32::from_rgb(98, 208, 197),
             accent_soft: Color32::from_rgb(91, 127, 168),
             good: Color32::from_rgb(24, 92, 58),
             warning: Color32::from_rgb(244, 187, 78),
@@ -42,24 +46,69 @@ impl Look {
             panel_strength: 0.86,
             outline: 0.0,
             scale: settings.text_scale,
+            menu: settings.menu,
         };
-        if !settings.high_contrast {
-            return normal;
+        match settings.theme {
+            Theme::Evening => normal,
+            Theme::Daylight => Self {
+                background: Color32::from_rgb(244, 239, 229),
+                navigation: Color32::from_rgb(252, 249, 243),
+                surface: Color32::WHITE,
+                on_dark: Color32::from_rgb(20, 29, 43),
+                on_dark_soft: Color32::from_rgb(44, 54, 68),
+                accent_words: Color32::from_rgb(6, 78, 74),
+                accent_soft: Color32::from_rgb(70, 96, 122),
+                warning: Color32::from_rgb(176, 84, 0),
+                ..normal
+            },
+            Theme::Strong => Self {
+                background: Color32::BLACK,
+                navigation: Color32::BLACK,
+                surface: Color32::WHITE,
+                ink: Color32::BLACK,
+                ink_soft: Color32::BLACK,
+                on_dark: Color32::WHITE,
+                on_dark_soft: Color32::WHITE,
+                accent: Color32::from_rgb(120, 240, 225),
+                accent_words: Color32::from_rgb(120, 240, 225),
+                accent_soft: Color32::WHITE,
+                panel_strength: 1.0,
+                outline: 2.0,
+                menu: MenuColours::Plain,
+                ..normal
+            },
         }
-        Self {
-            background: Color32::BLACK,
-            navigation: Color32::BLACK,
-            surface: Color32::WHITE,
-            ink: Color32::BLACK,
-            ink_soft: Color32::BLACK,
-            on_dark: Color32::WHITE,
-            on_dark_soft: Color32::WHITE,
-            accent: Color32::from_rgb(120, 240, 225),
-            accent_soft: Color32::WHITE,
-            panel_strength: 1.0,
-            outline: 2.0,
-            ..normal
-        }
+    }
+
+    /// The colour of one item in the list on the left. Each was checked to keep
+    /// dark words at 7 to 1 or better, and to differ from its neighbours with
+    /// red, green and blue colour blindness.
+    pub fn menu_colour(&self, page: Page) -> Option<Color32> {
+        let index = match page {
+            Page::Home => 0,
+            Page::Internet => 1,
+            Page::Money => 2,
+            Page::Documents | Page::Spreadsheets | Page::Presentations => 3,
+            Page::Photos => 4,
+            Page::Email => 5,
+            Page::Files => 6,
+            Page::Help => 7,
+            Page::Settings => 8,
+        };
+        const PASTEL: [[u8; 3]; 9] = [
+            [255, 214, 165], [168, 218, 240], [190, 230, 190], [203, 196, 245], [255, 240, 170],
+            [150, 225, 215], [238, 214, 190], [248, 196, 222], [184, 198, 214],
+        ];
+        const BLUE_AND_YELLOW: [[u8; 3]; 9] = [
+            [255, 226, 130], [160, 200, 245], [255, 240, 190], [120, 175, 235], [255, 214, 90],
+            [195, 220, 250], [255, 232, 160], [140, 190, 240], [222, 232, 245],
+        ];
+        let [r, g, b] = match self.menu {
+            MenuColours::Pastel => PASTEL[index],
+            MenuColours::ColourBlind => BLUE_AND_YELLOW[index],
+            MenuColours::Plain => return None,
+        };
+        Some(Color32::from_rgb(r, g, b))
     }
 
     pub fn text(&self, size: f32) -> FontId {
@@ -72,7 +121,8 @@ impl Look {
 
     pub fn apply(&self, ctx: &egui::Context) {
         let look = *self;
-        ctx.set_theme(egui::Theme::Dark);
+        let light = look.background.intensity() > 0.5;
+        ctx.set_theme(if light { egui::Theme::Light } else { egui::Theme::Dark });
         ctx.all_styles_mut(|style| {
             style.spacing.item_spacing = vec2(14.0, 12.0);
             style.spacing.scroll.bar_width = 16.0;
@@ -89,12 +139,30 @@ impl Look {
     }
 }
 
-pub fn install_fonts(ctx: &egui::Context) {
+pub fn install_fonts(ctx: &egui::Context, lettering: Lettering) {
     let mut fonts = FontDefinitions::default();
-    let regular = include_bytes!("../../../assets/AtkinsonHyperlegible-Regular.ttf");
-    let bold = include_bytes!("../../../assets/AtkinsonHyperlegible-Bold.ttf");
-    fonts.font_data.insert("regular".into(), Arc::new(FontData::from_static(regular)));
-    fonts.font_data.insert("bold".into(), Arc::new(FontData::from_static(bold)));
+    // The dyslexia letters are drawn much larger than the others at the same size.
+    let (regular, bold, scale): (&'static [u8], &'static [u8], f32) = match lettering {
+        Lettering::Clear => (
+            include_bytes!("../../../assets/AtkinsonHyperlegible-Regular.ttf"),
+            include_bytes!("../../../assets/AtkinsonHyperlegible-Bold.ttf"),
+            1.0,
+        ),
+        Lettering::Familiar => (
+            include_bytes!("../../../assets/LiberationSans-Regular.ttf"),
+            include_bytes!("../../../assets/LiberationSans-Bold.ttf"),
+            0.97,
+        ),
+        Lettering::Dyslexia => (
+            include_bytes!("../../../assets/OpenDyslexic-Regular.otf"),
+            include_bytes!("../../../assets/OpenDyslexic-Bold.otf"),
+            0.8,
+        ),
+    };
+    for (name, data) in [("regular", regular), ("bold", bold)] {
+        let tweak = egui::FontTweak { scale, ..Default::default() };
+        fonts.font_data.insert(name.into(), Arc::new(FontData::from_static(data).tweak(tweak)));
+    }
     let mut fallbacks = fonts.families[&FontFamily::Proportional].clone();
     fallbacks.insert(0, "regular".into());
     let mut bold = fallbacks.clone();

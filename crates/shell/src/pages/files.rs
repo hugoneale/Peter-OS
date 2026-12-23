@@ -4,6 +4,7 @@ use crate::{
 };
 use chrono::{Local, TimeDelta};
 use companion_core::{
+    intent::Page,
     files::{Item, Kind, Search},
     letters,
 };
@@ -69,6 +70,7 @@ impl App {
         let look = self.look;
         let ctx = ui.ctx().clone();
         widgets::heading(ui, &look, "Documents");
+        self.document_kinds(ui);
         widgets::words(ui, &look, "Write something new, or open something you have already written.");
         ui.horizontal_wrapped(|ui| {
             if widgets::button(ui, &look, Some(Icon::Document), "Write a letter", Style::Main).clicked() {
@@ -79,13 +81,30 @@ impl App {
         self.file_rows(ui, Some(Kind::Document));
     }
 
+    /// Letters, spreadsheets and slides are all kinds of document.
+    fn document_kinds(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        let ctx = ui.ctx().clone();
+        ui.horizontal_wrapped(|ui| {
+            for (icon, name, page) in [(Icon::Document, "Letters", Page::Documents), (Icon::Grid, "Spreadsheets", Page::Spreadsheets), (Icon::Slides, "Slides", Page::Presentations)] {
+                let here = self.page == page;
+                let shown = widgets::button(ui, &look, Some(icon), name, if here { Style::Main } else { Style::Outline });
+                ui.ctx().accesskit_node_builder(shown.id, |node| node.set_selected(here));
+                if shown.clicked() && !here {
+                    self.go(page, &ctx);
+                }
+            }
+        });
+    }
+
     pub fn office_page(&mut self, ui: &mut Ui, app: OfficeApp) {
         let look = self.look;
         let (title, kind) = match app {
-            OfficeApp::PowerPoint => ("Presentations", Kind::Presentation),
+            OfficeApp::PowerPoint => ("Slides", Kind::Presentation),
             _ => ("Spreadsheets", Kind::Spreadsheet),
         };
         widgets::heading(ui, &look, title);
+        self.document_kinds(ui);
         widgets::words(ui, &look, "Open one you already have, or start a new one.");
         self.office_button(ui, app, Style::Main);
         self.file_rows(ui, Some(kind));

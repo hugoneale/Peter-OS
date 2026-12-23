@@ -12,9 +12,9 @@ use eframe::egui;
 use egui_kittest::{Harness, kittest::Queryable};
 use std::{fs, path::Path, time::Duration};
 
-const PLACES: [&str; 12] = [
-    "Home", "SafeSerf", "My Money", "Documents", "Spreadsheets", "Presentations", "Photos", "My Files", "Help",
-    "Settings", "Turn off", companion_platform::LEAVE_BUTTON,
+const PLACES: [&str; 11] = [
+    "Home", "SafeSerf", "My Money", "Documents", "Pictures", "Email", "My Files", "Help", "Settings",
+    "Turn off", companion_platform::LEAVE_BUTTON,
 ];
 
 struct Computer {
@@ -93,7 +93,7 @@ fn navigation_never_moves() {
         let at_first = places(&harness);
         assert!(at_first.iter().all(|rect| rect.bottom() <= 760.0 && rect.height() >= 36.0), "{profile:?}: {at_first:?}");
         assert!(at_first.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()));
-        for name in &PLACES[..10] {
+        for name in &PLACES[..9] {
             press(&mut harness, name);
             assert_eq!(places(&harness), at_first, "{profile:?} on {name}");
             // The assistant stays along the bottom, and the page keeps its room.
@@ -107,7 +107,7 @@ fn navigation_never_moves() {
 fn normal_windows_is_two_presses_from_every_screen() {
     let computer = Computer::new(ready());
     let mut harness = computer.open();
-    for name in &PLACES[..10] {
+    for name in &PLACES[..9] {
         press(&mut harness, name);
         press(&mut harness, companion_platform::LEAVE_BUTTON);
         press(&mut harness, "Stay here");
@@ -134,12 +134,14 @@ fn money_is_saved_and_can_be_undone() {
     harness.get_by_label("How much, in pounds?").type_text("42.50");
     settle(&mut harness);
     press(&mut harness, "Save");
-    let saved = fs::read_to_string(computer.data().join("money.json")).unwrap();
-    assert!(saved.contains("Groceries") && saved.contains("4250"), "{saved}");
+    let saved = fs::read_to_string(computer.data().join("money-locked.json")).unwrap();
+    assert!(!saved.contains("Groceries") && !saved.contains("4250"), "{saved}");
+    assert!(!computer.data().join("money.json").exists());
     drop(harness);
 
     let mut harness = computer.open();
     press(&mut harness, "My Money");
+    assert_eq!(harness.state().ledger.entries[0].pence, 4250);
     press(&mut harness, "Undo");
     assert!(harness.state().ledger.entries.is_empty());
 }
@@ -180,10 +182,115 @@ fn asking_in_words_finds_a_file_and_never_a_program() {
 }
 
 #[test]
+fn a_pin_protects_money_and_a_code_gets_back_in() {
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    press(&mut harness, "Settings");
+    let card = |h: &mut Harness<'_, App>, name: &str| {
+        h.get_by_label_contains(name).click();
+        settle(h);
+    };
+    card(&mut harness, "Privacy and PIN.");
+    press(&mut harness, "Yes, choose a PIN");
+    let pin = |h: &mut Harness<'_, App>, digits: &str| {
+        for digit in digits.chars() {
+            press(h, &digit.to_string());
+        }
+        press(h, "OK");
+    };
+    pin(&mut harness, "2580");
+    pin(&mut harness, "2580");
+    let code = harness.get_by(|node| node.role() == egui::accesskit::Role::Label && node.value().is_some_and(|text| text.len() == 24 && text.matches('-').count() == 4));
+    use egui_kittest::kittest::NodeT;
+    let code = code.accesskit_node().value().unwrap();
+    press(&mut harness, "I have it safely");
+    drop(harness);
+
+    let mut harness = computer.open();
+    press(&mut harness, "My Money");
+    assert!(!harness.state().money_is_open());
+    pin(&mut harness, "1357");
+    assert!(!harness.state().money_is_open());
+    pin(&mut harness, "2580");
+    assert!(harness.state().money_is_open());
+    // Nothing private stays loaded on other screens.
+    press(&mut harness, "Home");
+    assert!(!harness.state().money_is_open());
+    drop(harness);
+
+    let mut harness = computer.open();
+    press(&mut harness, "My Money");
+    press(&mut harness, "I have forgotten my PIN");
+    harness.get_by_label("Recovery code").focus();
+    harness.run_steps(2);
+    harness.get_by_label("Recovery code").type_text(&code);
+    harness.run_steps(2);
+    press(&mut harness, "Open my records");
+    assert!(harness.state().money_is_open());
+}
+
+/// A pretend AI service on another computer, as far as the program knows.
+#[test]
+fn the_ai_must_ask_before_it_reads_a_letter() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let look = r#"{"choices":[{"message":{"content":null,"tool_calls":[{"id":"1","type":"function","function":{"name":"look_closer","arguments":"{\"part\":\"letter\"}"}}]}}]}"#;
+    let done = r#"{"choices":[{"message":{"content":"It reads well."}}]}"#;
+    let server = std::thread::spawn(move || {
+        [look, done, look, done].map(|answer| {
+            let (mut stream, _) = listener.accept().unwrap();
+            let (mut got, mut buffer) = (String::new(), [0; 65536]);
+            while !got.ends_with('}') {
+                let count = stream.read(&mut buffer).unwrap();
+                got += &String::from_utf8_lossy(&buffer[..count]);
+            }
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).unwrap();
+            got
+        })
+    });
+    let mut settings = ready();
+    settings.name = "Margaret".into();
+    let computer = Computer::new(settings);
+    let mut harness = computer.open();
+    let ctx = harness.ctx.clone();
+    let services = &mut harness.state_mut().brain.services;
+    services.add("Test", &format!("http://127.0.0.1:{port}/v1")).unwrap();
+    services.on = true;
+    services.current_mut().unwrap().model = "m".into();
+    harness.state_mut().new_letter(&ctx);
+    let wait = |h: &mut Harness<'_, App>| {
+        for _ in 0..200 {
+            h.run_steps(1);
+            if !h.state().brain.is_thinking() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        h.run_steps(3);
+    };
+    // This one is on the same computer, so nothing leaves and no question is needed.
+    harness.state_mut().request("Is the letter I am writing polite enough to send?", &ctx);
+    wait(&mut harness);
+    wait(&mut harness);
+    harness.get_by_label("It reads well.");
+    harness.state_mut().brain.pretend_online = true;
+    harness.state_mut().request("Is the letter I am writing polite enough to send?", &ctx);
+    wait(&mut harness);
+    press(&mut harness, "No, keep it private");
+    wait(&mut harness);
+    drop(harness);
+    let sent = server.join().unwrap();
+    assert!(sent.iter().all(|text| !text.contains("Margaret, ") && !text.contains("name is")));
+    assert!(sent[1].contains("Dear") && !sent[2].contains("Dear") && !sent[3].contains("Dear"));
+    assert!(sent[3].contains("The user said no"));
+}
+
+#[test]
 fn every_button_has_a_name() {
     let computer = Computer::new(ready());
     let mut harness = computer.open();
-    for name in &PLACES[..10] {
+    for name in &PLACES[..9] {
         press(&mut harness, name);
         for node in harness.query_all_by(|node| node.role() == egui::accesskit::Role::Button) {
             use egui_kittest::kittest::NodeT;
@@ -238,12 +345,14 @@ fn pictures_of_every_screen() {
         let computer = Computer::new(settings);
         let mut harness = computer.open();
         let day = companion_core::intent::today();
+        press(&mut harness, "My Money");
         let ledger = &mut harness.state_mut().ledger;
         ledger.add(day, "Pension", 92_000, Direction::In);
         ledger.add(day, "Electricity", 8_640, Direction::Out);
         ledger.add(day, "Groceries", 5_215, Direction::Out);
         ledger.set_budget(Some(60_000));
-        for name in &PLACES[..10] {
+        assert!(harness.state_mut().money_changed());
+        for name in &PLACES[..9] {
             press(&mut harness, name);
             for _ in 0..30 {
                 std::thread::sleep(Duration::from_millis(10));
@@ -252,10 +361,30 @@ fn pictures_of_every_screen() {
             snap(&mut harness, &format!("{profile:?}-{name}"));
         }
         press(&mut harness, companion_platform::LEAVE_BUTTON);
-        snap(&mut harness, &format!("{profile:?}-dialog"));
+        snap(&mut harness, &format!("{profile:?}-dialog-yellow"));
+        press(&mut harness, "Stay here");
+        press(&mut harness, "Turn off");
+        snap(&mut harness, &format!("{profile:?}-dialog-red"));
         press(&mut harness, "Stay here");
         press(&mut harness, "Documents");
         press(&mut harness, "Write a letter");
         snap(&mut harness, &format!("{profile:?}-letter"));
+        use crate::pages::settings::Part;
+        let ctx = harness.ctx.clone();
+        for part in [Part::Reading, Part::Looks, Part::Voice, Part::Assistant, Part::Privacy, Part::Starting] {
+            harness.state_mut().open_settings(part, &ctx);
+            settle(&mut harness);
+            snap(&mut harness, &format!("{profile:?}-Settings-{part:?}"));
+        }
+    }
+    use companion_core::settings::{Lettering, MenuColours, Theme};
+    let looks = [
+        ("daylight", Theme::Daylight, MenuColours::Pastel, Lettering::Clear),
+        ("colour-blind", Theme::Evening, MenuColours::ColourBlind, Lettering::Familiar),
+        ("dyslexia", Theme::Evening, MenuColours::Pastel, Lettering::Dyslexia),
+    ];
+    for (name, theme, menu, lettering) in looks {
+        let computer = Computer::new(Settings { theme, menu, lettering, ..ready() });
+        snap(&mut computer.open(), &format!("look-{name}"));
     }
 }

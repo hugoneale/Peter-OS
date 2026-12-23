@@ -5,7 +5,7 @@ Name:           companion-desktop
 Version:        %{companion_version}
 Release:        1%{?dist}
 Summary:        A calm, simple desktop for people who find computers difficult
-License:        LicenseRef-Proprietary AND OFL-1.1-RFN
+License:        LicenseRef-Proprietary AND OFL-1.1-RFN AND CC-BY-3.0 AND Bitstream-Vera
 ExclusiveArch:  x86_64 aarch64
 
 # Loaded while running, so RPM cannot find these by itself.
@@ -13,6 +13,9 @@ Requires:       libX11 libX11-xcb libXcursor libXi libxkbcommon libxkbcommon-x11
 Requires:       libglvnd-egl libglvnd-glx
 Requires:       xdg-utils hicolor-icon-theme
 Recommends:     speech-dispatcher-utils
+# Lets the voice and microphone use whatever Fedora has chosen in Sound settings.
+Recommends:     (pipewire-alsa if pipewire)
+Recommends:     cups-client
 Recommends:     (xorg-x11-server-Xwayland if gnome-shell)
 Suggests:       libreoffice-writer libreoffice-calc libreoffice-impress
 
@@ -26,8 +29,12 @@ install -Dm644 %{companion_source}/packaging/companion-desktop.desktop %{buildro
 install -Dm644 %{companion_source}/assets/icon.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/companion-desktop.png
 install -Dm644 %{companion_source}/assets/AtkinsonHyperlegible-OFL.txt %{buildroot}%{_datadir}/licenses/companion-desktop/AtkinsonHyperlegible-OFL.txt
 
+for font in OpenDyslexic LiberationSans; do
+  install -Dm644 %{companion_source}/assets/$font-LICENSE.txt %{buildroot}%{_datadir}/licenses/companion-desktop/$font-LICENSE.txt
+done
+
 %files
 %{_bindir}/companion-desktop
 %{_datadir}/applications/companion-desktop.desktop
 %{_datadir}/icons/hicolor/256x256/apps/companion-desktop.png
-%license %{_datadir}/licenses/companion-desktop/AtkinsonHyperlegible-OFL.txt
+%license %{_datadir}/licenses/companion-desktop/

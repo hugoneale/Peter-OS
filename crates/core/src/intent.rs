@@ -15,6 +15,7 @@ pub enum Page {
     Spreadsheets,
     Presentations,
     Photos,
+    Email,
     Files,
     Help,
     Settings,
@@ -46,6 +47,15 @@ pub enum Intent {
     ReturnToWindows,
     TurnOff,
     Unknown,
+}
+
+/// Whether somebody wants to finish a spoken conversation. Only short, clear
+/// phrases count, so "stop my newspaper delivery" does not.
+pub fn ends_talk(text: &str) -> bool {
+    let said = words(text).into_iter().filter(|w| !["ok", "okay", "please", "thank", "thanks", "you", "now", "bye", "goodbye", "companion"].contains(&w.as_str()));
+    let left = said.collect::<Vec<_>>().join(" ");
+    let farewell = words(text).iter().any(|w| w == "bye" || w == "goodbye");
+    farewell && left.is_empty() || ["stop", "stop listening", "stop talking", "that's all", "that is all", "good night", "finish"].contains(&left.as_str())
 }
 
 pub fn words(text: &str) -> Vec<String> {
@@ -138,6 +148,7 @@ fn page_named(words: &[String]) -> Option<Page> {
         Some(match word.as_str() {
             "home" => Page::Home,
             "safeserf" => Page::Internet,
+            "email" | "emails" | "mail" | "inbox" => Page::Email,
             "money" | "budget" | "budgets" | "accounts" | "finances" => Page::Money,
             "file" | "files" | "folder" | "folders" => Page::Files,
             "help" | "stuck" | "confused" => Page::Help,
@@ -258,6 +269,17 @@ mod tests {
         assert_eq!(ask("go home"), Intent::Go(Page::Home));
         assert_eq!(ask("fzzt blorp"), Intent::Unknown);
         assert_eq!(ask("???"), Intent::Unknown);
+    }
+
+    #[test]
+    fn only_clear_farewells_end_a_talk() {
+        for yes in ["Goodbye.", "OK, thank you, bye bye", "Stop listening please.", "That's all, thanks"] {
+            assert!(ends_talk(yes), "{yes}");
+        }
+        for no in ["Thank you", "Stop my newspaper", "How do I say goodbye in French?", ""] {
+            assert!(!ends_talk(no), "{no}");
+        }
+        assert_eq!(ask("open my email"), Intent::Go(Page::Email));
     }
 
     #[test]

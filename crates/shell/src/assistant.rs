@@ -1,0 +1,521 @@
+//! The assistant: short, familiar requests are handled here on the computer.
+//! Everything else goes to the AI service the user chose, if they chose one.
+
+use crate::app::{App, Dialog};
+use chrono::Local;
+use companion_ai::{self as ai, Call, Conversation, Problem, Reply, Service, Services, login::Login, tools::Action};
+use companion_core::intent::{self, Intent};
+use companion_platform::{self as platform, Listener};
+use companion_voice::{Heard, Speech, download::Download};
+use eframe::egui::Context;
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    sync::mpsc::{Receiver, channel},
+    time::{Duration, Instant},
+};
+
+type Waiting<T> = Option<Receiver<T>>;
+
+pub struct Brain {
+    pub services: Services,
+    pub form: ServiceForm,
+    pub models: Vec<String>,
+    pub login: Option<Login>,
+    /// The result of the last check, in words.
+    pub checked: Option<Result<String, String>>,
+    folder: PathBuf,
+    key: Option<String>,
+    opening_key: Waiting<(String, Option<String>)>,
+    checking: Waiting<Result<Vec<String>, Problem>>,
+    said: Conversation,
+    question: String,
+    thinking: Waiting<Result<Reply, Problem>>,
+    calls: VecDeque<Call>,
+    /// Something was read, so the AI still has to answer.
+    read_something: bool,
+    rounds: u8,
+    /// Lets a test treat a service on this computer as if it were elsewhere.
+    #[cfg(test)]
+    pub pretend_online: bool,
+}
+
+#[derive(Default)]
+pub struct ServiceForm {
+    pub key: String,
+    pub name: String,
+    pub address: String,
+    pub model: String,
+    pub adding: bool,
+    pub all_models: bool,
+}
+
+/// Hands-free talking, until the user ends it.
+pub struct Talk {
+    pub ready: bool,
+    quiet_tries: u8,
+}
+
+impl Brain {
+    pub fn new(services: Services, folder: PathBuf, ctx: &Context) -> Self {
+        let mut brain = Self {
+            services,
+            form: ServiceForm::default(),
+            models: Vec::new(),
+            login: None,
+            checked: None,
+            folder,
+            key: None,
+            opening_key: None,
+            checking: None,
+            said: Conversation::default(),
+            question: String::new(),
+            thinking: None,
+            calls: VecDeque::new(),
+            read_something: false,
+            rounds: 0,
+            #[cfg(test)]
+            pretend_online: false,
+        };
+        if brain.services.on {
+            brain.fetch_key(ctx);
+        }
+        brain
+    }
+
+    fn fetch_key(&mut self, ctx: &Context) {
+        self.key = None;
+        let Some(service) = self.services.current().filter(|s| !s.is_local()) else { return };
+        let (id, folder, ctx) = (service.id.clone(), self.folder.clone(), ctx.clone());
+        let (send, receive) = channel();
+        std::thread::spawn(move || {
+            let key = ai::keys::load(&folder, &id);
+            let _ = send.send((id, key));
+            ctx.request_repaint();
+        });
+        self.opening_key = Some(receive);
+    }
+
+    pub fn has_key(&self) -> bool {
+        self.key.is_some()
+    }
+
+    pub fn is_checking(&self) -> bool {
+        self.checking.is_some() || self.opening_key.is_some()
+    }
+
+    pub fn is_thinking(&self) -> bool {
+        self.thinking.is_some()
+    }
+
+    /// Whether a question can be sent now.
+    pub fn is_connected(&self) -> bool {
+        let Some(service) = self.services.current() else { return false };
+        self.services.on && self.services.has_agreed() && !service.model.is_empty() && (self.key.is_some() || service.is_local())
+    }
+
+    pub fn name(&self) -> String {
+        self.services.current().map(|service| service.name.clone()).unwrap_or_default()
+    }
+
+    /// Whether what the AI reads never leaves this computer.
+    fn stays_here(&self) -> bool {
+        #[cfg(test)]
+        if self.pretend_online {
+            return false;
+        }
+        self.services.current().is_some_and(Service::is_local)
+    }
+
+    fn stop(&mut self) {
+        if self.thinking.take().is_some() || !self.calls.is_empty() {
+            self.said.undo_last();
+        }
+        self.calls.clear();
+    }
+
+    /// Ends the memory of this conversation.
+    pub fn forget(&mut self) {
+        self.stop();
+        self.said.clear();
+    }
+}
+
+impl App {
+    fn services_changed(&mut self) {
+        if self.store.save("assistant", &self.brain.services).is_err() {
+            self.say("I could not save that. The disk may be full.");
+        }
+    }
+
+    pub fn use_service(&mut self, id: Option<&str>, ctx: &Context) {
+        self.brain.forget();
+        self.brain.models.clear();
+        self.brain.checked = None;
+        self.brain.login = None;
+        self.brain.services.on = id.is_some();
+        if let Some(id) = id {
+            self.brain.services.current = id.into();
+            self.brain.fetch_key(ctx);
+        }
+        self.services_changed();
+    }
+
+    pub fn use_model(&mut self, model: &str) {
+        if let Some(service) = self.brain.services.current_mut() {
+            service.model = model.trim().into();
+            self.brain.forget();
+            self.services_changed();
+        }
+    }
+
+    pub fn agree(&mut self, agreed: bool) {
+        let id = self.brain.services.current.clone();
+        self.brain.services.agreed.retain(|other| *other != id);
+        if agreed {
+            self.brain.services.agreed.push(id);
+        }
+        self.services_changed();
+    }
+
+    pub fn add_service(&mut self, ctx: &Context) {
+        let form = &self.brain.form;
+        match self.brain.services.add(&form.name, &form.address) {
+            Ok(id) => {
+                self.brain.form = ServiceForm::default();
+                self.use_service(Some(&id), ctx);
+            }
+            Err(why) => self.say(why),
+        }
+    }
+
+    pub fn remove_service(&mut self, ctx: &Context) {
+        let id = self.brain.services.current.clone();
+        self.remove_key();
+        self.brain.services.remove(&id);
+        let next = self.brain.services.current.clone();
+        self.use_service(Some(&next), ctx);
+    }
+
+    pub fn use_key(&mut self, key: String, ctx: &Context) {
+        let key = key.trim().to_owned();
+        if key.is_empty() || key.chars().any(|c| c.is_whitespace() || c.is_control() || !c.is_ascii()) {
+            self.say("That does not look like a key. Please copy it again, without any spaces.");
+            return;
+        }
+        self.brain.form.key.clear();
+        self.brain.opening_key = None;
+        self.brain.key = Some(key.clone());
+        let (folder, id) = (self.brain.folder.clone(), self.brain.services.current.clone());
+        // This can wait for a password store to be unlocked.
+        std::thread::spawn(move || ai::keys::save(&folder, &id, &key));
+        self.check_service(ctx);
+    }
+
+    pub fn remove_key(&mut self) {
+        self.brain.forget();
+        self.brain.key = None;
+        self.brain.checked = None;
+        self.brain.models.clear();
+        let (folder, id) = (self.brain.folder.clone(), self.brain.services.current.clone());
+        std::thread::spawn(move || ai::keys::remove(&folder, &id));
+    }
+
+    pub fn sign_in(&mut self, ctx: &Context) {
+        let ctx = ctx.clone();
+        match ai::login::start(move || ctx.request_repaint()) {
+            Ok(login) => match platform::open_web(&login.page) {
+                Ok(()) => {
+                    self.brain.login = Some(login);
+                    self.say("I have opened the sign-in page. When you have finished there, press the Home button to come back.");
+                }
+                Err(why) => self.say(why),
+            },
+            Err(why) => self.say(why),
+        }
+    }
+
+    /// Asks the service which models it has. This also proves the key works.
+    pub fn check_service(&mut self, ctx: &Context) {
+        let Some(service) = self.brain.services.current().cloned() else { return };
+        let (key, ctx) = (self.brain.key.clone().unwrap_or_default(), ctx.clone());
+        let (send, receive) = channel();
+        std::thread::spawn(move || {
+            let _ = send.send(ai::models(&service, &key));
+            ctx.request_repaint();
+        });
+        self.brain.checked = None;
+        self.brain.checking = Some(receive);
+    }
+
+    // ---- Asking -----------------------------------------------------------
+
+    pub fn request(&mut self, text: &str, ctx: &Context) {
+        let known = intent::understand(text, intent::today());
+        // Quick, private and free, so it comes first when the request is simple.
+        let simple = known != Intent::Unknown && intent::words(text).len() <= 6;
+        self.brain.stop();
+        if simple || !self.brain.is_connected() {
+            if known == Intent::Unknown && !self.brain.services.on {
+                self.say("I did not understand that yet. Try “write a letter”, “show my pictures” or “find my electricity bill”.");
+            } else if known == Intent::Unknown {
+                self.say(format!("{} is not ready yet. Please finish connecting it in Settings, under AI assistant.", self.brain.name()));
+            } else {
+                self.carry_out(known, ctx);
+            }
+            return;
+        }
+        self.brain.question = text.trim().chars().take(4000).collect();
+        self.brain.said.person(&self.brain.question);
+        self.brain.rounds = 0;
+        self.brain.services.count(Local::now().format("%Y-%m").to_string());
+        self.services_changed();
+        self.show(format!("You said: {}", self.brain.question));
+        self.send(ctx);
+    }
+
+    fn send(&mut self, ctx: &Context) {
+        let Some(service) = self.brain.services.current().cloned() else { return };
+        self.brain.rounds += 1;
+        self.brain.read_something = false;
+        let key = self.brain.key.clone().unwrap_or_default();
+        let (instructions, said, ctx) = (self.instructions(), self.brain.said.clone(), ctx.clone());
+        let (send, receive) = channel();
+        std::thread::spawn(move || {
+            let _ = send.send(ai::ask(&service, &key, &instructions, &said));
+            ctx.request_repaint();
+        });
+        self.brain.thinking = Some(receive);
+    }
+
+    pub fn assistant_work(&mut self, ctx: &Context) {
+        self.hear(ctx);
+        if let Some((id, key)) = self.brain.opening_key.as_ref().and_then(|wait| wait.try_recv().ok()) {
+            self.brain.opening_key = None;
+            if id == self.brain.services.current && self.brain.key.is_none() {
+                self.brain.key = key;
+            }
+        }
+        if let Some(result) = self.brain.checking.as_ref().and_then(|wait| wait.try_recv().ok()) {
+            self.brain.checking = None;
+            let name = self.brain.name();
+            let result = result.map_err(|problem| problem.words(&name)).map(|models| {
+                // A model is chosen for the user when there isn't one yet.
+                if let Some(first) = models.first().filter(|_| self.brain.services.current().is_some_and(|s| s.model.is_empty())).cloned() {
+                    self.use_model(&first);
+                }
+                self.brain.models = models;
+                format!("{name} is connected.")
+            });
+            self.say(result.clone().unwrap_or_else(|why| why));
+            self.brain.checked = Some(result);
+        }
+        if let Some(result) = self.brain.login.as_ref().and_then(Login::finished) {
+            self.brain.login = None;
+            platform::bring_to_front();
+            match result {
+                Ok(key) => self.use_key(key, ctx),
+                Err(why) => self.say(why),
+            }
+        }
+        if let Some(result) = self.brain.thinking.as_ref().and_then(|wait| wait.try_recv().ok()) {
+            self.brain.thinking = None;
+            self.answered(result, ctx);
+        }
+        match self.download.as_ref().and_then(Download::finished) {
+            Some(Ok(())) => {
+                self.download = None;
+                self.settings.speak = true;
+                self.settings_changed(ctx);
+                self.say("My new voice is ready. This is how I sound.");
+            }
+            Some(Err(why)) => {
+                self.download = None;
+                self.say(why);
+            }
+            None => {}
+        }
+    }
+
+    fn answered(&mut self, result: Result<Reply, Problem>, ctx: &Context) {
+        match result {
+            Err(problem) => {
+                self.brain.said.undo_last();
+                let question = std::mem::take(&mut self.brain.question);
+                match intent::understand(&question, intent::today()) {
+                    Intent::Unknown => self.say(problem.words(&self.brain.name())),
+                    known => self.carry_out(known, ctx),
+                }
+            }
+            Ok(reply) => {
+                self.brain.said.assistant(&reply);
+                if reply.calls.is_empty() {
+                    self.brain.said.forget_private();
+                    self.say(reply.text);
+                } else {
+                    self.brain.calls = reply.calls.into();
+                    self.do_calls(ctx);
+                }
+            }
+        }
+    }
+
+    fn do_calls(&mut self, ctx: &Context) {
+        while let Some(call) = self.brain.calls.pop_front() {
+            let result = match ai::tools::action(&call) {
+                Some(Action::Do(intent)) => {
+                    self.carry_out(intent, ctx);
+                    "Done. The user has been told on the screen.".to_owned()
+                }
+                Some(Action::AddMoney { what, pence, money_in }) => {
+                    self.ask_first(Dialog::AddMoney { what, pence, money_in });
+                    "The user is being asked to check it.".to_owned()
+                }
+                Some(Action::LookCloser(id)) => {
+                    self.brain.read_something = true;
+                    let stays_here = self.brain.stays_here();
+                    match self.part(&id) {
+                        Some(part) if part.private && !stays_here => {
+                            // Waits here until the user answers.
+                            self.brain.calls.push_front(call);
+                            self.ask_first(Dialog::Share { part: part.id, name: part.name });
+                            return;
+                        }
+                        Some(_) => self.read_part(&id).unwrap_or_default(),
+                        None => "There is no such part at the moment.".into(),
+                    }
+                }
+                None => {
+                    self.brain.read_something = true;
+                    "That is not something this program can do.".into()
+                }
+            };
+            self.brain.said.result(&call, &result);
+        }
+        if !self.brain.read_something {
+            return self.brain.said.forget_private();
+        }
+        if self.brain.rounds < 4 {
+            self.send(ctx);
+        } else {
+            self.brain.said.undo_last();
+            self.say("I could not work that out. Please try asking in a different way.");
+        }
+    }
+
+    /// The user's answer about one private part, for this question only.
+    pub fn shared(&mut self, id: &str, yes: bool, ctx: &Context) {
+        let Some(call) = self.brain.calls.pop_front() else { return };
+        let text = if yes { self.read_part(id) } else { None };
+        self.brain.said.result(&call, &text.unwrap_or_else(|| "The user said no. Answer without it.".into()));
+        self.do_calls(ctx);
+    }
+
+    // ---- Talking ----------------------------------------------------------
+
+    pub fn can_talk(&self) -> bool {
+        Speech::POSSIBLE || platform::CAN_LISTEN
+    }
+
+    pub fn is_talking(&self) -> bool {
+        self.talk.is_some()
+    }
+
+    pub fn start_talking(&mut self, ctx: &Context) {
+        if Speech::POSSIBLE && !self.speech.is_ready() {
+            self.open_settings(crate::pages::settings::Part::Voice, ctx);
+            self.say("To talk with you I need my voice and hearing. Press Get the realistic voice. It only happens once.");
+            return;
+        }
+        self.stop_speaking();
+        self.show("One moment. I am getting the microphone ready.");
+        self.talk = Some(Talk { ready: false, quiet_tries: 0 });
+        if Speech::POSSIBLE {
+            let ctx = ctx.clone();
+            self.speech.warm();
+            self.speech.listen(move || ctx.request_repaint());
+        }
+    }
+
+    pub fn end_talking(&mut self, farewell: &str) {
+        self.say(farewell);
+        self.talk = None;
+        self.speech.stop_listening();
+        self.listener = None;
+        self.brain.forget();
+    }
+
+    fn hear(&mut self, ctx: &Context) {
+        if self.talk.is_none() {
+            return;
+        }
+        while let Some(heard) = self.speech.heard() {
+            self.heard(heard, ctx);
+        }
+        if Speech::POSSIBLE {
+            return;
+        }
+        // Here the computer's own recogniser hears one sentence at a time.
+        if self.listener.is_none() && !self.is_speaking() && !self.brain.is_thinking() && self.dialog.is_none() {
+            let ctx = ctx.clone();
+            self.listener = Some(Listener::start(move || ctx.request_repaint()));
+        }
+        let Some(heard) = self.listener.as_ref().and_then(Listener::poll) else { return };
+        let ready = heard == platform::Heard::Ready;
+        let heard = match heard {
+                platform::Heard::Ready => Heard::Ready,
+                platform::Heard::Words(words) => Heard::Words(words),
+                platform::Heard::Unavailable(why) => Heard::Trouble(why),
+                platform::Heard::Nothing => {
+                    let Some(talk) = &mut self.talk else { return };
+                    talk.quiet_tries += 1;
+                    if talk.quiet_tries < 6 {
+                        self.listener = None;
+                        return;
+                    }
+                    Heard::Silence
+                }
+            };
+        self.heard(heard, ctx);
+        if !ready {
+            self.listener = None;
+        }
+    }
+
+    fn heard(&mut self, heard: Heard, ctx: &Context) {
+        let Some(talk) = &mut self.talk else { return };
+        match heard {
+            Heard::Ready => {
+                if !talk.ready {
+                    talk.ready = true;
+                    self.say("Hello. What can I do for you?");
+                }
+            }
+            Heard::Words(words) if intent::ends_talk(&words) => self.end_talking("Goodbye. Press Talk whenever you need me."),
+            Heard::Words(_) if self.dialog.is_some() => self.say("Please press one of the buttons on the screen to answer."),
+            Heard::Words(words) => {
+                talk.quiet_tries = 0;
+                // Somebody who paused and then carried on is still asking one thing.
+                let whole = if self.brain.is_thinking() { format!("{} {words}", self.brain.question) } else { words };
+                self.request(&whole, ctx);
+            }
+            Heard::Silence => self.end_talking("I have stopped listening, because it has gone quiet. Press Talk whenever you need me."),
+            Heard::Trouble(why) => self.end_talking(&why),
+        }
+    }
+
+    // ---- The realistic voice ----------------------------------------------
+
+    pub fn get_voice(&mut self, ctx: &Context) {
+        let ctx = ctx.clone();
+        let shown = std::sync::Mutex::new(Instant::now());
+        self.download = Some(Download::start(self.voice_folder.clone(), move || {
+            let mut shown = shown.lock().unwrap();
+            if shown.elapsed() > Duration::from_millis(250) {
+                *shown = Instant::now();
+                ctx.request_repaint();
+            }
+        }));
+        self.say("I am fetching my new voice. You can carry on while it arrives.");
+    }
+}

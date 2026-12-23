@@ -13,7 +13,7 @@ use std::{
 };
 
 /// The button that leaves Companion, and the same thing inside a sentence.
-pub const LEAVE_BUTTON: &str = "Normal desktop";
+pub const LEAVE_BUTTON: &str = "Normal Desktop";
 pub const NORMAL_DESKTOP: &str = "the normal desktop";
 pub const BROWSER: &str = "your usual web browser";
 pub const HOW_TO_REMOVE: &str = "You can turn it off again in Settings.";

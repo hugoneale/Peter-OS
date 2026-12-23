@@ -1,0 +1,21 @@
+[package]
+name = "companion_voice"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ureq.workspace = true
+sha2.workspace = true
+
+# The speech library has no build for our Windows compiler yet.
+[target.'cfg(target_os = "linux")'.dependencies]
+bzip2 = "0.6"
+cpal = "0.18"
+loqui-g2p = "=0.4.0"
+sherpa-onnx = "=2.0.4"
+tar = "0.4"
+
+[dev-dependencies]
+tempfile = "3"

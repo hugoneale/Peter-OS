@@ -31,6 +31,9 @@ impl MoneyForm {
 
 impl App {
     pub fn money_page(&mut self, ui: &mut Ui) {
+        if !self.money_is_open() {
+            return self.locked_page(ui, "My Money");
+        }
         let look = self.look;
         let today = today();
         let month = self.ledger.month(today);
