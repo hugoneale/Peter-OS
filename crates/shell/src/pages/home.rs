@@ -1,5 +1,6 @@
 use crate::{
     app::{App, greeting},
+    orb,
     widgets::{self, Icon, Style},
 };
 use chrono::Local;
@@ -14,8 +15,8 @@ impl App {
         let name = self.settings.name.trim();
         let hello = if name.is_empty() { format!("{}.", greeting()) } else { format!("{}, {name}.", greeting()) };
         ui.horizontal_top(|ui| {
-            let sphere = 290.0;
-            let left = ui.available_width() - sphere - 14.0;
+            let orb_size = 290.0;
+            let left = ui.available_width() - orb_size - 14.0;
             ui.vertical(|ui| {
                 ui.set_width(left);
                 ui.label(RichText::new(hello).font(look.bold(38.0)).color(look.on_dark));
@@ -54,9 +55,9 @@ impl App {
                     }
                 });
             });
-            let (area, _) = ui.allocate_exact_size(vec2(sphere, 270.0), Sense::hover());
+            let (area, _) = ui.allocate_exact_size(vec2(orb_size, 270.0), Sense::hover());
             let time = if self.settings.animations { ui.input(|i| i.time) as f32 } else { 0.0 };
-            self.sphere.paint(ui.painter(), area, &look, self.mood(), time);
+            orb::paint(ui.painter(), area, &look, self.mood(), time, 0.0);
         });
         ui.add_space(8.0);
         let cards = [

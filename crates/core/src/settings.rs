@@ -51,6 +51,7 @@ pub struct Settings {
     pub text_scale: f32,
     pub high_contrast: bool,
     pub animations: bool,
+    pub picture: bool,
     pub speak: bool,
     /// -10 (slowest) to 10 (fastest).
     pub speech_rate: i32,
@@ -67,6 +68,7 @@ impl Default for Settings {
             text_scale: 1.0,
             high_contrast: false,
             animations: true,
+            picture: true,
             speak: false,
             speech_rate: -2,
             guided: false,

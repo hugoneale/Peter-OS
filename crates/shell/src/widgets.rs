@@ -335,3 +335,10 @@ pub fn ink(ui: &mut Ui, look: &Look, text: &str, size: f32, bold: bool) {
     let font = if bold { look.bold(size) } else { look.text(size) };
     ui.label(RichText::new(text).font(font).color(look.ink));
 }
+
+/// The middle part of a picture that fills a frame of another shape.
+pub fn crop(picture: Vec2, frame: Vec2) -> Rect {
+    let scale = (frame.x / picture.x).max(frame.y / picture.y);
+    let part = frame / (picture * scale);
+    Rect::from_center_size(pos2(0.5, 0.5), part)
+}

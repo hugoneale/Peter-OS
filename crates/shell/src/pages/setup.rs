@@ -1,6 +1,6 @@
 use crate::{
     app::App,
-    sphere::Mood,
+    orb::{self, Mood},
     widgets::{self, Icon, Style},
 };
 use companion_core::settings::{Profile, StartMode};
@@ -14,8 +14,8 @@ impl App {
         let ctx = ui.ctx().clone();
         let time = if self.settings.animations { ui.input(|i| i.time) as f32 } else { 0.0 };
         let area = ui.max_rect();
-        let sphere = Rect::from_min_size(area.right_top() - vec2(330.0, 0.0), vec2(320.0, 320.0));
-        self.sphere.paint(ui.painter(), sphere, &look, Mood::Ready, time);
+        let orb_area = Rect::from_min_size(area.right_top() - vec2(330.0, 0.0), vec2(320.0, 320.0));
+        orb::paint(ui.painter(), orb_area, &look, Mood::Ready, time, 0.0);
         let width = (ui.available_width() - 350.0).max(400.0);
         ui.vertical(|ui| {
             ui.set_max_width(width);

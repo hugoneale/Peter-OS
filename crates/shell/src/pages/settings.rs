@@ -30,7 +30,8 @@ impl App {
         };
         toggle(ui, "Stronger colours", "Black and white, with clear edges", &mut self.settings.high_contrast);
         toggle(ui, "Speak to me", "Reads my messages aloud. They are always written too", &mut self.settings.speak);
-        toggle(ui, "Moving sphere", "Turn this off to keep the screen still", &mut self.settings.animations);
+        toggle(ui, "Moving orb", "Turn this off to keep the screen still", &mut self.settings.animations);
+        toggle(ui, "Background picture", "Turn this off for a plain background", &mut self.settings.picture);
         toggle(ui, "Instructions on every screen", "Tells you where you are and what to do next", &mut self.settings.guided);
 
         widgets::subheading(ui, &look, "How fast I speak");

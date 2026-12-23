@@ -18,6 +18,8 @@ pub struct Look {
     pub good: Color32,
     pub warning: Color32,
     pub danger: Color32,
+    /// How solid the panels are over the background picture.
+    pub panel_strength: f32,
     pub outline: f32,
     pub scale: f32,
 }
@@ -37,6 +39,7 @@ impl Look {
             good: Color32::from_rgb(24, 92, 58),
             warning: Color32::from_rgb(244, 187, 78),
             danger: Color32::from_rgb(146, 24, 28),
+            panel_strength: 0.86,
             outline: 0.0,
             scale: settings.text_scale,
         };
@@ -53,6 +56,7 @@ impl Look {
             on_dark_soft: Color32::WHITE,
             accent: Color32::from_rgb(120, 240, 225),
             accent_soft: Color32::WHITE,
+            panel_strength: 1.0,
             outline: 2.0,
             ..normal
         }

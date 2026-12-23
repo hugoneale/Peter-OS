@@ -1,6 +1,6 @@
 use crate::{
+    orb::Mood,
     pages::{files::FileList, letter::Letter, money::MoneyForm, photos::Photos},
-    sphere::{Mood, Sphere},
     theme::{Look, install_fonts},
     widgets::{self, Icon, Style},
 };
@@ -42,7 +42,7 @@ pub struct App {
     pub recent: Recent,
     pub files: Vec<Item>,
     pub folders: Folders,
-    pub sphere: Sphere,
+    background: egui::TextureHandle,
     pub dialog: Option<Dialog>,
     pub ask: String,
     pub web: String,
@@ -86,7 +86,7 @@ impl App {
             recent,
             files: Vec::new(),
             folders,
-            sphere: Sphere::default(),
+            background: load_background(ctx),
             dialog: None,
             ask: String::new(),
             web: String::new(),
@@ -462,7 +462,7 @@ impl App {
         let in_front = ctx.input(|i| i.viewport().focused) != Some(false);
         let moving = self.settings.animations && in_front;
         let next = match self.mood() {
-            Mood::Ready if moving && self.shows_sphere() => 50,
+            Mood::Ready if moving && self.shows_orb() => 50,
             Mood::Ready => 1000,
             _ if moving => 33,
             _ => 250,
@@ -480,7 +480,7 @@ impl App {
         }
     }
 
-    fn shows_sphere(&self) -> bool {
+    fn shows_orb(&self) -> bool {
         self.page == Page::Home || !self.settings.setup_done
     }
 
@@ -516,6 +516,18 @@ impl App {
         });
     }
 
+    /// The picture fills the window without being stretched. Its gradient is part
+    /// of the picture, and was checked to leave every word readable.
+    fn paint_background(&self, ui: &Ui) {
+        let whole = ui.ctx().content_rect();
+        ui.painter().rect_filled(whole, 0.0, self.look.background);
+        if self.settings.high_contrast || !self.settings.picture {
+            return;
+        }
+        let part = widgets::crop(self.background.resolution_vec2(), whole.size());
+        ui.painter().image(self.background.id(), whole, part, Color32::WHITE);
+    }
+
     /// Makes the whole layout fit any screen. Text size is separate from this.
     fn fit_screen(ctx: &egui::Context) {
         let Some(native) = ctx.native_pixels_per_point() else { return };
@@ -536,22 +548,22 @@ impl App {
         Self::fit_screen(&ctx);
         self.background_work(&ctx);
         let look = self.look;
-        let dark = Frame::new().fill(look.background);
+        self.paint_background(ui);
         if self.settings.setup_done {
             Panel::left("navigation")
                 .exact_size(236.0 + 150.0 * (look.scale - 1.0))
                 .resizable(false)
                 .show_separator_line(false)
-                .frame(Frame::new().fill(look.navigation).inner_margin(Margin::symmetric(12, 14)))
+                .frame(Frame::new().fill(look.navigation.gamma_multiply(look.panel_strength)).inner_margin(Margin::symmetric(12, 14)))
                 .show(ui, |ui| self.navigation(ui));
             Panel::bottom("assistant")
                 .exact_size(100.0 * look.scale)
                 .resizable(false)
                 .show_separator_line(false)
-                .frame(Frame::new().fill(look.navigation).inner_margin(Margin::symmetric(24, 12)))
+                .frame(Frame::new().fill(look.navigation.gamma_multiply(look.panel_strength)).inner_margin(Margin::symmetric(24, 12)))
                 .show(ui, |ui| self.assistant_bar(ui));
         }
-        egui::CentralPanel::default().frame(dark.inner_margin(Margin { left: 36, right: 12, top: 24, bottom: 8 })).show(ui, |ui| {
+        egui::CentralPanel::default().frame(Frame::new().inner_margin(Margin { left: 36, right: 12, top: 24, bottom: 8 })).show(ui, |ui| {
             // Each page keeps its own scroll position, starting at the top.
             ScrollArea::vertical().id_salt((self.page as u8, self.setup_step)).auto_shrink(false).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 24.0);
@@ -768,6 +780,14 @@ impl eframe::App for App {
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.save_letter();
     }
+}
+
+fn load_background(ctx: &egui::Context) -> egui::TextureHandle {
+    let picture = image::load_from_memory(include_bytes!("../../../assets/background.jpg")).expect("the picture is part of the program");
+    let picture = picture.into_rgba8();
+    let size = [picture.width() as usize, picture.height() as usize];
+    let picture = egui::ColorImage::from_rgba_unmultiplied(size, &picture);
+    ctx.load_texture("background", picture, egui::TextureOptions::LINEAR)
 }
 
 pub fn page_name(page: Page) -> &'static str {

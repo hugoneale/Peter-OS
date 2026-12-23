@@ -6,7 +6,7 @@ use crate::{
 use companion_core::files::{Item, Kind};
 use eframe::egui::{
     self, ColorImage, Context, Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui,
-    WidgetInfo, pos2, vec2,
+    WidgetInfo, vec2,
 };
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 use std::{
@@ -144,7 +144,7 @@ impl App {
                     ui.painter().rect_filled(rect, 10.0, look.navigation);
                     match self.photos.get(item, SMALL) {
                         Picture::Ready(texture) => {
-                            egui::Image::new(texture).uv(crop(texture.resolution_vec2(), rect.size())).corner_radius(10).paint_at(ui, rect);
+                            egui::Image::new(texture).uv(widgets::crop(texture.resolution_vec2(), rect.size())).corner_radius(10).paint_at(ui, rect);
                         }
                         state => {
                             let text = if matches!(state, Picture::Loading) { "Loading…" } else { &item.name };
@@ -223,11 +223,4 @@ impl App {
             self.photos.pictures.retain(|(_, size), _| *size == SMALL);
         }
     }
-}
-
-/// The middle part of a picture that fills a frame of another shape.
-fn crop(picture: egui::Vec2, frame: egui::Vec2) -> Rect {
-    let scale = (frame.x / picture.x).max(frame.y / picture.y);
-    let part = frame / (picture * scale);
-    Rect::from_center_size(pos2(0.5, 0.5), part)
 }
