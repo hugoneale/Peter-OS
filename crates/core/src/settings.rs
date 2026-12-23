@@ -92,13 +92,18 @@ pub struct Settings {
     pub own_picture: Option<PathBuf>,
     pub lettering: Lettering,
     pub menu: MenuColours,
-    pub animations: bool,
     pub speak: bool,
     /// -10 (slowest) to 10 (fastest).
     pub speech_rate: i32,
     /// The name of the realistic voice.
     pub voice: String,
     pub guided: bool,
+    /// Whether the AI may read ordinary web pages without asking each time.
+    pub ai_reads_web: bool,
+    /// Whether the AI may be sent a picture of a web page.
+    pub ai_sees_web: bool,
+    /// Websites whose passwords must not be offered to be kept.
+    pub never_save: Vec<String>,
     pub start_mode: StartMode,
 }
 
@@ -114,11 +119,13 @@ impl Default for Settings {
             own_picture: None,
             lettering: Lettering::Clear,
             menu: MenuColours::Pastel,
-            animations: true,
             speak: false,
             speech_rate: -2,
             voice: "Emma".into(),
             guided: false,
+            ai_reads_web: true,
+            ai_sees_web: false,
+            never_save: Vec::new(),
             start_mode: StartMode::OverWindows,
         }
     }
@@ -196,6 +203,6 @@ mod tests {
     #[test]
     fn older_files_still_load() {
         let settings: Settings = serde_json::from_str(r#"{"setup_done":true}"#).unwrap();
-        assert!(settings.setup_done && settings.animations);
+        assert!(settings.setup_done && settings.ai_reads_web);
     }
 }

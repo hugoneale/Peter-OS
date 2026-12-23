@@ -47,6 +47,13 @@ impl Service {
         }
     }
 
+    /// Groq's usual models can't see, so a picture goes to one that can.
+    pub fn use_seeing_model(&mut self) {
+        if self.id == "groq" {
+            self.model = "qwen/qwen3.8-27b".into();
+        }
+    }
+
     pub fn can_sign_in(&self) -> bool {
         self.id == "openrouter"
     }
@@ -97,7 +104,7 @@ impl Services {
     }
 
     pub fn has_agreed(&self) -> bool {
-        self.current().is_some_and(|service| service.is_local() || self.agreed.contains(&service.id))
+        self.current().is_some_and(|service| service.is_local() || self.agreed.contains(&agreement(&service.id)))
     }
 
     /// Adds a service typed in by the user. Returns a plain reason if it can't.
@@ -120,7 +127,7 @@ impl Services {
 
     pub fn remove(&mut self, id: &str) {
         self.list.retain(|service| service.id != id || service.is_built_in());
-        self.agreed.retain(|agreed| agreed != id);
+        self.agreed.retain(|agreed| *agreed != agreement(id));
         if self.current().is_none() {
             self.current = "groq".into();
         }
@@ -133,6 +140,12 @@ impl Services {
         }
         self.asked += 1;
     }
+}
+
+/// The number goes up whenever more may be sent than before, so that everybody
+/// is asked again.
+pub fn agreement(id: &str) -> String {
+    format!("{id}/2")
 }
 
 #[cfg(test)]

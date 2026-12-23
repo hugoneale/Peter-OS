@@ -1,8 +1,8 @@
 use crate::{
     assistant::{Brain, Talk},
-    orb::Mood,
     pages::{files::FileList, letter::Letter, money::MoneyForm, photos::{self, Photos}, privacy::PinForm, settings::Part},
     theme::{Look, install_fonts},
+    web::{View, Web},
     widgets::{self, Icon, Style},
 };
 use chrono::{Local, Timelike};
@@ -15,7 +15,6 @@ use companion_core::{
     settings::{Background, Settings, StartMode, Theme},
     storage::{Loaded, Store},
     vault::Vault,
-    web,
 };
 use companion_platform::{self as platform, Battery, Folders, Listener, OfficeApp, Power, Voice};
 use companion_voice::{Speech, download::Download};
@@ -39,6 +38,29 @@ pub enum Dialog {
     /// May this private part be sent to the AI service?
     Share { part: &'static str, name: &'static str },
     RemovePin,
+    ForgetWeb,
+    /// The AI suggested this search, so the user decides whether to make it.
+    SearchWeb(String),
+}
+
+/// What the assistant is doing. Always shown in words.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mood {
+    Ready,
+    Listening,
+    Working,
+    Speaking,
+}
+
+impl Mood {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Ready => "Ready",
+            Self::Listening => "Listening",
+            Self::Working => "Thinking",
+            Self::Speaking => "Speaking",
+        }
+    }
 }
 
 /// Warnings about leaving are large and coloured, as well as worded.
@@ -61,7 +83,7 @@ pub struct App {
     background_of: Option<(Background, bool, Option<PathBuf>)>,
     pub dialog: Option<Dialog>,
     pub ask: String,
-    pub web: String,
+    pub web: Web,
     pub money: MoneyForm,
     pub list: FileList,
     pub photos: Photos,
@@ -75,6 +97,8 @@ pub struct App {
     vault_used: Instant,
     ledger_open: bool,
     pub brain: Brain,
+    /// SafeSerf has handed over what the AI asked for.
+    pub carry_on: bool,
     pub store: Store,
     caption: String,
     voice: Voice,
@@ -94,12 +118,14 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(ctx: &egui::Context, data: &Path, folders: Folders) -> Self {
+    pub fn new(ctx: &egui::Context, data: &Path, folders: Folders, window: u64) -> Self {
         let store = Store::new(data);
         let (settings, _) = store.load::<Settings>("settings");
         let settings = settings.cleaned();
         install_fonts(ctx, settings.lettering);
         let (services, _) = store.load("assistant");
+        let (favourites, _) = store.load("favourites");
+        let downloads = folders.downloads.clone().unwrap_or_else(|| data.join("downloads"));
         let voice_folder = data.join("voice");
         let (recent, _) = store.load::<Recent>("recent");
         let look = Look::new(&settings);
@@ -115,7 +141,7 @@ impl App {
             background_of: None,
             dialog: None,
             ask: String::new(),
-            web: String::new(),
+            web: Web::new(data.join("safeserf"), downloads, window, favourites),
             money: MoneyForm::default(),
             list: FileList::default(),
             photos: Photos::new(ctx),
@@ -127,6 +153,7 @@ impl App {
             vault: Vault::open(data),
             vault_used: Instant::now(),
             ledger_open: false,
+            carry_on: false,
             brain: Brain::new(services, data.to_owned(), ctx),
             store,
             caption: String::new(),
@@ -233,13 +260,14 @@ impl App {
             }
             Intent::NewLetter => self.new_letter(ctx),
             Intent::SearchWeb(topic) => {
-                self.go(Page::Internet, ctx);
-                self.web = topic;
-                self.say("I have typed that in for you. Press Search the internet when you are ready.");
+                if self.page != Page::Internet {
+                    self.go(Page::Internet, ctx);
+                }
+                self.search_or_open(&topic, ctx);
+                self.say(format!("I am searching the internet for {topic}."));
             }
             Intent::Bank => {
                 self.go(Page::Internet, ctx);
-                self.web.clear();
                 self.say("To see your bank, type the web address printed on your bank card or statement. Never use a link from an email or a text message.");
             }
             Intent::SpentThisMonth => {
@@ -282,6 +310,8 @@ impl App {
         self.settings_part = None;
         self.pin = PinForm::default();
         self.page = page;
+        self.web.view = View::Pages;
+        self.web.logins = None;
         if page == Page::Money { self.open_money() } else { self.close_money() }
         let stale = self.scanned_at.is_none_or(|at| at.elapsed() > Duration::from_secs(20));
         let shows_files = matches!(
@@ -291,6 +321,10 @@ impl App {
         if shows_files && stale {
             self.look_for_files(ctx);
         }
+    }
+
+    pub fn low_battery(&self) -> Option<u8> {
+        self.battery.filter(|battery| battery.percent <= 15 && !battery.charging).map(|battery| battery.percent)
     }
 
     pub fn is_looking_for_files(&self) -> bool {
@@ -328,18 +362,8 @@ impl App {
         }
     }
 
-    pub fn open_web(&mut self) {
-        let Some(address) = web::address(&self.web) else {
-            self.say("Please type what you are looking for first.");
-            return;
-        };
-        match platform::open_web(&address) {
-            Ok(()) => {
-                self.note(Task::Web(self.web.clone()), format!("looking on the internet for “{}”", self.web.trim()));
-                self.say("I am opening the internet. Press the Home button on the screen to come back here.");
-            }
-            Err(why) => self.say(why),
-        }
+    pub fn note_web(&mut self, topic: &str) {
+        self.note(Task::Web(topic.to_owned()), format!("looking on the internet for “{}”", topic.trim()));
     }
 
     pub fn new_letter(&mut self, ctx: &egui::Context) {
@@ -391,8 +415,8 @@ impl App {
             }
             Task::Web(topic) => {
                 self.go(Page::Internet, ctx);
-                self.web = topic;
-                text += " Press Search the internet to carry on.";
+                self.search_or_open(&topic, ctx);
+                text += " I am opening it again.";
             }
             Task::Money => {
                 self.go(Page::Money, ctx);
@@ -424,6 +448,14 @@ impl App {
         }
     }
 
+    /// The PIN has just been typed. Only the screen being used is opened.
+    pub fn vault_opened(&mut self) {
+        self.vault_used = Instant::now();
+        if self.page == Page::Money {
+            self.open_money();
+        }
+    }
+
     fn close_money(&mut self) {
         self.ledger = Ledger::default();
         self.ledger_open = false;
@@ -434,13 +466,14 @@ impl App {
         if !self.vault.has_pin() || self.vault.is_locked() {
             return;
         }
-        let busy = ctx.input(|i| !i.events.is_empty()) && (self.page == Page::Money || self.page == Page::Settings);
+        let busy = ctx.input(|i| !i.events.is_empty()) && (matches!(self.page, Page::Money | Page::Settings) || self.web.view != View::Pages);
         if busy {
             self.vault_used = Instant::now();
         } else if self.vault_used.elapsed() > Duration::from_secs(300) && self.settings.setup_done {
             self.vault.lock();
             self.close_money();
             self.money.clear();
+            self.web.logins = None;
         }
     }
 
@@ -500,6 +533,7 @@ impl App {
 
     fn background_work(&mut self, ctx: &egui::Context) {
         self.assistant_work(ctx);
+        self.web_work(ctx);
         self.lock_when_idle(ctx);
         if let Some(files) = self.scan.as_ref().and_then(|scan| scan.try_recv().ok()) {
             self.files = files;
@@ -522,14 +556,8 @@ impl App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.dialog = Some(Dialog::ReturnToWindows);
         }
-        let in_front = ctx.input(|i| i.viewport().focused) != Some(false);
-        let moving = self.settings.animations && in_front;
-        let next = match self.mood() {
-            Mood::Ready if moving && self.shows_orb() => 50,
-            Mood::Ready => 1000,
-            _ if moving => 33,
-            _ => 250,
-        };
+        let in_front = ctx.input(|i| i.viewport().focused) != Some(false) || self.web.focused;
+        let next = if self.mood() == Mood::Ready { 1000 } else { 200 };
         ctx.request_repaint_after(Duration::from_millis(next));
         if in_front {
             self.behind_since = None;
@@ -541,10 +569,6 @@ impl App {
                 self.home_button(ctx);
             }
         }
-    }
-
-    fn shows_orb(&self) -> bool {
-        self.page == Page::Home || !self.settings.setup_done
     }
 
     /// The way back from any other app: a small window that stays on top.
@@ -638,7 +662,10 @@ impl App {
         self.background_work(&ctx);
         let look = self.look;
         self.paint_background(ui);
-        if self.settings.setup_done {
+        let web = self.page == Page::Internet && self.settings.setup_done;
+        if web && self.web.large && !self.web.pages.is_empty() && self.web.view == View::Pages {
+            // The page has the whole screen, with "Smaller" always at its top.
+        } else if self.settings.setup_done {
             Panel::left("navigation")
                 .exact_size(236.0 + 150.0 * (look.scale - 1.0))
                 .resizable(false)
@@ -659,7 +686,14 @@ impl App {
                 .frame(Frame::new().fill(look.navigation.gamma_multiply(look.panel_strength)).inner_margin(Margin::symmetric(36, 12)))
                 .show(ui, |ui| self.setup_bar(ui));
         }
+        if web {
+            let margin = Margin { left: 14, right: 12, top: 10, bottom: 6 };
+            egui::CentralPanel::default().frame(Frame::new().inner_margin(margin)).show(ui, |ui| self.internet_page(ui));
+        }
         egui::CentralPanel::default().frame(Frame::new().inner_margin(Margin { left: 36, right: 12, top: 24, bottom: 8 })).show(ui, |ui| {
+            if web {
+                return;
+            }
             // Each page keeps its own scroll position, starting at the top.
             ScrollArea::vertical().id_salt((self.page as u8, self.setup_step, self.settings_part)).auto_shrink(false).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 24.0);
@@ -671,7 +705,7 @@ impl App {
                 }
                 match self.page {
                     Page::Home => self.home_page(ui),
-                    Page::Internet => self.internet_page(ui),
+                    Page::Internet => {}
                     Page::Money => self.money_page(ui),
                     Page::Documents => self.documents_page(ui),
                     Page::Spreadsheets => self.office_page(ui, OfficeApp::Excel),
@@ -685,7 +719,11 @@ impl App {
                 ui.add_space(16.0);
             });
         });
+        if self.dialog.is_none() {
+            self.popup(&ctx);
+        }
         self.dialog(&ctx);
+        self.place_web(&ctx);
     }
 
     fn navigation(&mut self, ui: &mut Ui) {
@@ -813,6 +851,16 @@ impl App {
                 format!("I need it to answer your question. {service} is on the internet, so this would leave your computer. I will ask again next time."),
                 vec![("Yes, this once", Style::Main), ("No, keep it private", Style::Plain)],
             ),
+            Dialog::ForgetWeb => (
+                "Forget where you have been?",
+                "Every website will forget you, so you will have to sign in again. Your favourites and saved passwords stay.".into(),
+                vec![("Yes, forget it all", Style::Danger), ("Keep it", Style::Plain)],
+            ),
+            Dialog::SearchWeb(topic) => (
+                "Shall I search the internet?",
+                format!("I would look for “{topic}”."),
+                vec![("Yes, search", Style::Main), ("No", Style::Plain)],
+            ),
             Dialog::RemovePin => (
                 "Stop using a PIN?",
                 "Anyone who uses this computer will then be able to open your money records.".into(),
@@ -928,6 +976,8 @@ impl App {
                 }
             }
             Dialog::Share { .. } => {}
+            Dialog::ForgetWeb => self.forget_web(ctx),
+            Dialog::SearchWeb(topic) => self.carry_out(Intent::SearchWeb(topic), ctx),
             Dialog::RemovePin => {
                 let done = self.vault.remove_pin().is_ok();
                 self.say(if done { "Your PIN has been taken away." } else { "Please type your PIN in My Money first." });

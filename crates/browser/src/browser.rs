@@ -1,0 +1,498 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
+use companion_core::{
+    browse::{Command, Event, FIRST_PAGE_TAB, Login, Tab, host},
+    files::Kind,
+    safety,
+};
+use gtk::{cairo, gdk, gio, glib, glib::prelude::*, prelude::*};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
+    io::{BufRead, Write},
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+use webkit2gtk::{
+    CacheModel, CookieAcceptPolicy, LoadEvent, NavigationPolicyDecision, PolicyDecision, PolicyDecisionType, PrintOperation,
+    ResponsePolicyDecision, ScriptDialogType, SnapshotOptions, SnapshotRegion, UserContentInjectedFrames,
+    UserContentManager, UserScript, UserScriptInjectionTime, WebContext, WebView, WebsiteDataManager, WebsiteDataTypes,
+    CookieManagerExt, DownloadExt, NavigationPolicyDecisionExt, PermissionRequestExt, PolicyDecisionExt, PrintOperationExt,
+    ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, UserContentManagerExt, WebContextExt, WebViewExt,
+    WebsiteDataManagerExt, WebsiteDataManagerExtManual,
+};
+
+/// The name of the private space our script runs in.
+const APART: &str = "companion";
+const MOST_TABS: usize = 12;
+
+struct Browser {
+    window: gtk::Window,
+    stack: gtk::Stack,
+    context: WebContext,
+    pages: RefCell<HashMap<Tab, WebView>>,
+    next: Cell<Tab>,
+    /// Sites the user has chosen to open after a warning, until SafeSerf closes.
+    accepted: RefCell<HashSet<String>>,
+    /// Protected addresses that were tried in place of plain ones.
+    tried: Rc<RefCell<HashMap<String, String>>>,
+    watching: Cell<bool>,
+    downloads: PathBuf,
+}
+
+thread_local! {
+    static BROWSER: RefCell<Option<Rc<Browser>>> = const { RefCell::new(None) };
+}
+
+fn tell(event: &Event) {
+    let mut out = std::io::stdout().lock();
+    let line = serde_json::to_string(event).unwrap_or_default();
+    if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
+        gtk::main_quit();
+    }
+}
+
+/// Arguments: the data folder, the downloads folder, and the main window.
+pub fn run() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [data, downloads, parent, rest @ ..] = &args[..] else {
+        eprintln!("This is part of Companion Desktop, and is started by it.");
+        return;
+    };
+    if gtk::init().is_err() {
+        return;
+    }
+    let browser = Rc::new(Browser::new(Path::new(data), downloads.into(), !rest.iter().any(|a| a == "--without-sandbox")));
+    browser.start(parent.parse().ok());
+    BROWSER.with(|slot| *slot.borrow_mut() = Some(browser));
+    std::thread::spawn(|| {
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            if let Ok(command) = serde_json::from_str::<Command>(&line) {
+                glib::idle_add_once(move || {
+                    if let Some(browser) = BROWSER.with(|slot| slot.borrow().clone()) {
+                        browser.obey(command);
+                    }
+                });
+            }
+        }
+        // The main screen has closed, so this must too.
+        glib::idle_add_once(gtk::main_quit);
+    });
+    gtk::main();
+}
+
+impl Browser {
+    fn new(data: &Path, downloads: PathBuf, sandbox: bool) -> Self {
+        let folder = |name: &str| data.join(name).to_string_lossy().into_owned();
+        let manager = WebsiteDataManager::builder().base_data_directory(folder("site-data")).base_cache_directory(folder("cache")).build();
+        // Stops advertisers following somebody from one site to another.
+        manager.set_itp_enabled(true);
+        let context = WebContext::with_website_data_manager(&manager);
+        context.set_cache_model(CacheModel::WebBrowser);
+        context.set_sandbox_enabled(sandbox);
+        context.set_spell_checking_enabled(true);
+        context.set_spell_checking_languages(&["en_GB"]);
+        if let Some(cookies) = context.cookie_manager() {
+            cookies.set_accept_policy(CookieAcceptPolicy::NoThirdParty);
+            cookies.set_persistent_storage(&folder("cookies.sqlite"), webkit2gtk::CookiePersistentStorage::Sqlite);
+        }
+        let window = gtk::Window::new(gtk::WindowType::Toplevel);
+        window.set_title("SafeSerf");
+        window.set_decorated(false);
+        window.set_skip_taskbar_hint(true);
+        window.set_type_hint(gdk::WindowTypeHint::Utility);
+        let stack = gtk::Stack::new();
+        window.add(&stack);
+        Self {
+            window,
+            stack,
+            context,
+            pages: RefCell::default(),
+            next: Cell::new(FIRST_PAGE_TAB),
+            accepted: RefCell::default(),
+            tried: Rc::default(),
+            watching: Cell::new(false),
+            downloads,
+        }
+    }
+
+    fn start(self: &Rc<Self>, parent: Option<u64>) {
+        self.window.realize();
+        self.stack.show();
+        // Keeps the page above the main screen, and no other program.
+        let parent = parent.zip(self.window.window()).zip(gdk::Display::default());
+        if let Some(((id, own), display)) = parent {
+            if let Ok(display) = display.downcast::<gdkx11::X11Display>() {
+                // The safe version of this stops the program if the window has gone.
+                let main: Option<gdk::Window> = unsafe {
+                    glib::translate::from_glib_full(gdkx11::ffi::gdk_x11_window_foreign_new_for_display(display.as_ptr(), id).cast())
+                };
+                if let Some(main) = main {
+                    own.set_transient_for(&main);
+                }
+            }
+        }
+        self.window.connect_focus_in_event(|_, _| {
+            tell(&Event::Focus(true));
+            glib::Propagation::Proceed
+        });
+        self.window.connect_focus_out_event(|_, _| {
+            tell(&Event::Focus(false));
+            glib::Propagation::Proceed
+        });
+        self.window.connect_delete_event(|_, _| glib::Propagation::Stop);
+        let browser = Rc::downgrade(self);
+        self.context.connect_download_started(move |_, download| {
+            let Some(browser) = browser.upgrade() else { return };
+            let folder = browser.downloads.clone();
+            let refused = Rc::new(Cell::new(false));
+            let (stopped, name) = (refused.clone(), Rc::new(RefCell::new(String::new())));
+            let saved_as = name.clone();
+            download.connect_decide_destination(move |download, suggested| {
+                let Some(path) = place_for(&folder, suggested) else {
+                    stopped.set(true);
+                    let name = if suggested.is_empty() { "this file" } else { suggested };
+                    tell(&Event::NotSaved { name: name.to_owned() });
+                    download.cancel();
+                    return true;
+                };
+                *saved_as.borrow_mut() = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                download.set_destination(&gio::File::for_path(&path).uri());
+                true
+            });
+            download.connect_failed({
+                let (refused, name) = (refused.clone(), name.clone());
+                move |_, _| {
+                    if !refused.replace(true) && !name.borrow().is_empty() {
+                        tell(&Event::NotSaved { name: name.borrow().clone() });
+                    }
+                }
+            });
+            download.connect_finished(move |_| {
+                if !refused.get() {
+                    tell(&Event::Saved { name: name.borrow().clone() });
+                }
+            });
+        });
+        let browser = Rc::downgrade(self);
+        gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD).connect_owner_change(move |clipboard, _| {
+            if browser.upgrade().is_some_and(|browser| browser.watching.get()) {
+                clipboard.request_text(|_, text| {
+                    if let Some(text) = text.filter(|text| text.len() < 400) {
+                        tell(&Event::Copied(text.to_owned()));
+                    }
+                });
+            }
+        });
+    }
+
+    fn view(&self, tab: Tab) -> Option<WebView> {
+        self.pages.borrow().get(&tab).cloned()
+    }
+
+    fn obey(self: &Rc<Self>, command: Command) {
+        match command {
+            Command::Open { tab, address, accepted } => {
+                if accepted {
+                    self.accepted.borrow_mut().extend(host(&address).map(str::to_owned));
+                }
+                let view = self.view(tab).unwrap_or_else(|| self.add(tab, None));
+                view.load_uri(&address);
+            }
+            Command::Show { tab, x, y, width, height, zoom } => {
+                let Some(view) = self.view(tab) else { return };
+                let scale = self.window.scale_factor().max(1);
+                view.set_zoom_level(zoom / f64::from(scale));
+                self.stack.set_visible_child(&view);
+                self.window.move_(x / scale, y / scale);
+                self.window.resize((width / scale).max(1), (height / scale).max(1));
+                let hidden = !self.window.is_visible();
+                self.window.show();
+                if hidden {
+                    // Some window managers place a new window themselves.
+                    self.window.move_(x / scale, y / scale);
+                    self.window.present();
+                    view.grab_focus();
+                }
+            }
+            Command::Hide => self.window.hide(),
+            Command::Close { tab } => self.close(tab),
+            Command::Back { tab } => drop(self.view(tab).map(|view| view.go_back())),
+            Command::Forward { tab } => drop(self.view(tab).map(|view| view.go_forward())),
+            Command::Reload { tab } => drop(self.view(tab).map(|view| view.reload())),
+            Command::Print { tab } => {
+                if let Some(view) = self.view(tab) {
+                    PrintOperation::new(&view).run_dialog(Some(&self.window));
+                }
+            }
+            Command::Fill { tab, host, user, password } => {
+                let Some(view) = self.view(tab) else { return };
+                let details = [host, user, password].map(|text| serde_json::Value::from(text).to_string()).join(",");
+                view.evaluate_javascript(&format!("companionFill({details})"), Some(APART), None, gio::Cancellable::NONE, |_| {});
+            }
+            Command::ReadText { tab } => match self.view(tab) {
+                Some(view) => read(&view, move |text| tell(&Event::Text { tab, text })),
+                None => tell(&Event::Text { tab, text: String::new() }),
+            },
+            Command::TakePicture { tab } => match self.view(tab) {
+                Some(view) => view.snapshot(SnapshotRegion::Visible, SnapshotOptions::NONE, gio::Cancellable::NONE, move |picture| {
+                    let jpeg = picture.ok().and_then(jpeg).map(|jpeg| STANDARD.encode(jpeg));
+                    tell(&Event::Picture { tab, jpeg });
+                }),
+                None => tell(&Event::Picture { tab, jpeg: None }),
+            },
+            Command::WatchCopying(on) => self.watching.set(on),
+            Command::ClearCopied => gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD).set_text(""),
+            Command::ForgetEverything => {
+                if let Some(manager) = self.context.website_data_manager() {
+                    manager.clear(WebsiteDataTypes::ALL, glib::TimeSpan::from_seconds(0), gio::Cancellable::NONE, |_| {});
+                }
+            }
+        }
+    }
+
+    fn close(&self, tab: Tab) {
+        let page = self.pages.borrow_mut().remove(&tab);
+        if let Some(page) = page {
+            self.stack.remove(&page);
+            page.try_close();
+            tell(&Event::Closed { tab });
+        }
+    }
+
+    /// `opener` is the page that asked for this tab. Some sign-in pages only work
+    /// if the two can still talk to each other.
+    fn add(self: &Rc<Self>, tab: Tab, opener: Option<&WebView>) -> WebView {
+        let scripts = UserContentManager::new();
+        scripts.add_script(&UserScript::for_world(
+            include_str!("page.js"),
+            UserContentInjectedFrames::TopFrame,
+            UserScriptInjectionTime::End,
+            APART,
+            &[],
+            &[],
+        ));
+        scripts.register_script_message_handler_in_world(APART, APART);
+        let mut builder = WebView::builder().user_content_manager(&scripts);
+        builder = match opener {
+            Some(opener) => builder.related_view(opener),
+            None => builder.web_context(&self.context),
+        };
+        let view = builder.build();
+        if let Some(settings) = WebViewExt::settings(&view) {
+            settings.set_enable_developer_extras(false);
+            settings.set_media_playback_requires_user_gesture(true);
+            settings.set_javascript_can_open_windows_automatically(false);
+            settings.set_enable_back_forward_navigation_gestures(false);
+        }
+        scripts.connect_script_message_received(Some(APART), {
+            let view = view.downgrade();
+            move |_, message| {
+                let Some(view) = view.upgrade() else { return };
+                let text = message.js_value().map(|value| value.to_string()).unwrap_or_default();
+                heard(tab, &view, &text);
+            }
+        });
+        let changed = move |view: &WebView| {
+            tell(&Event::Changed {
+                tab,
+                address: view.uri().unwrap_or_default().into(),
+                title: view.title().unwrap_or_default().into(),
+                loading: view.is_loading(),
+                back: view.can_go_back(),
+                forward: view.can_go_forward(),
+            });
+        };
+        view.connect_title_notify(changed);
+        view.connect_uri_notify(changed);
+        let dialogs = Rc::new(Cell::new(0u8));
+        let count = dialogs.clone();
+        view.connect_load_changed(move |view, event| {
+            if event == LoadEvent::Committed {
+                count.set(0);
+                tell(&Event::PasswordBox { tab, there: false });
+            }
+            changed(view);
+            if event == LoadEvent::Finished {
+                read(view, move |text| {
+                    if let Some(why) = safety::words_warning(&text) {
+                        tell(&Event::Warning { tab, why: why.into() });
+                    }
+                });
+            }
+        });
+        view.connect_is_loading_notify(changed);
+        let tried = self.tried.clone();
+        view.connect_load_failed(move |_, _, address, error| {
+            // Stopping a page on purpose is reported as a failure too.
+            let on_purpose = error.matches(webkit2gtk::NetworkError::Cancelled) || error.matches(webkit2gtk::PolicyError::FrameLoadInterruptedByPolicyChange);
+            if !on_purpose {
+                if let Some(plain) = tried.borrow().get(address) {
+                    return not_protected(tab, plain);
+                }
+                let why = "I could not open this page. The address may be wrong, or the internet may be off.".into();
+                tell(&Event::Stopped { tab, address: address.into(), why, can_accept: false });
+            }
+            true
+        });
+        view.connect_load_failed_with_tls_errors(move |_, address, _, _| {
+            let why = "This website could not prove who it is, so I have not opened it. Please do not type anything private there.".into();
+            tell(&Event::Stopped { tab, address: address.into(), why, can_accept: false });
+            true
+        });
+        view.connect_web_process_terminated(move |view, _| {
+            let why = "This page stopped working. Press Try again.".into();
+            tell(&Event::Stopped { tab, address: view.uri().unwrap_or_default().into(), why, can_accept: false });
+        });
+        view.connect_permission_request(|_, request| {
+            // Pages can't use the microphone, camera, location or notifications.
+            request.deny();
+            true
+        });
+        let count = dialogs.clone();
+        view.connect_script_dialog(move |_, dialog| {
+            // A page that keeps opening boxes is trying to trap somebody.
+            count.set(count.get().saturating_add(1));
+            count.get() > 3 && dialog.dialog_type() != ScriptDialogType::BeforeUnloadConfirm
+        });
+        let browser = Rc::downgrade(self);
+        view.connect_decide_policy(move |view, decision, kind| {
+            let Some(browser) = browser.upgrade() else { return false };
+            browser.decide(tab, view, decision, kind)
+        });
+        let browser = Rc::downgrade(self);
+        view.connect_create(move |view, action| {
+            let browser = browser.upgrade()?;
+            if !action.is_user_gesture() || browser.pages.borrow().len() >= MOST_TABS {
+                return None;
+            }
+            let tab = browser.next.get();
+            browser.next.set(tab + 2);
+            tell(&Event::NewTab { tab });
+            Some(browser.add(tab, Some(view)).upcast())
+        });
+        let browser = Rc::downgrade(self);
+        view.connect_close(move |_| {
+            let browser = browser.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(browser) = browser.upgrade() {
+                    browser.close(tab);
+                }
+            });
+        });
+        self.stack.add(&view);
+        view.show();
+        self.pages.borrow_mut().insert(tab, view.clone());
+        view
+    }
+
+    /// Returns true when the decision has been made here.
+    fn decide(&self, tab: Tab, view: &WebView, decision: &PolicyDecision, kind: PolicyDecisionType) -> bool {
+        if kind == PolicyDecisionType::Response {
+            let Some(response) = decision.downcast_ref::<ResponsePolicyDecision>() else { return false };
+            if response.is_mime_type_supported() {
+                return false;
+            }
+            decision.download();
+            return true;
+        }
+        if kind != PolicyDecisionType::NavigationAction {
+            return false;
+        }
+        let address = decision
+            .downcast_ref::<NavigationPolicyDecision>()
+            .and_then(|decision| decision.navigation_action())
+            .and_then(|action| action.request())
+            .and_then(|request| request.uri())
+            .unwrap_or_default();
+        let scheme = address.split(':').next().unwrap_or_default();
+        if ["about", "blob", "data"].contains(&scheme) {
+            return false;
+        }
+        let stop = |why: String, can_accept: bool| {
+            decision.ignore();
+            tell(&Event::Stopped { tab, address: address.to_string(), why, can_accept });
+            true
+        };
+        let Some(site) = host(&address).filter(|_| scheme == "https" || scheme == "http") else {
+            // Such as links that try to start another program.
+            decision.ignore();
+            return true;
+        };
+        if self.accepted.borrow().contains(site) {
+            return false;
+        }
+        // Only a move to a different site is checked, not every part of a page.
+        let already_there = view.uri().is_some_and(|uri| host(&uri) == Some(site)) && !view.is_loading();
+        if scheme == "http" && !is_this_computer(site) {
+            // Nearly every site has a protected version, so that is tried first.
+            decision.ignore();
+            let secure = address.replacen("http://", "https://", 1);
+            if self.tried.borrow_mut().insert(secure.clone(), address.to_string()).is_some() {
+                return not_protected(tab, &address);
+            }
+            let view = view.clone();
+            glib::idle_add_local_once(move || view.load_uri(&secure));
+            return true;
+        }
+        match safety::site_warning(site) {
+            Some(why) if !already_there && !is_this_computer(site) => stop(why, true),
+            _ => false,
+        }
+    }
+}
+
+fn not_protected(tab: Tab, address: &str) -> bool {
+    let why = "This website does not protect what you type or read, so other people could see it.".into();
+    tell(&Event::Stopped { tab, address: address.into(), why, can_accept: true });
+    true
+}
+
+fn is_this_computer(site: &str) -> bool {
+    let name = site.split(':').next().unwrap_or_default();
+    name == "localhost" || name == "127.0.0.1"
+}
+
+fn heard(tab: Tab, view: &WebView, text: &str) {
+    let Ok(message) = serde_json::from_str::<serde_json::Value>(text) else { return };
+    if let Some(there) = message["box"].as_bool() {
+        return tell(&Event::PasswordBox { tab, there });
+    }
+    let part = |name: &str| message[name].as_str().unwrap_or_default().chars().take(500).collect::<String>();
+    let login = Login { host: part("host"), user: part("user"), password: part("password") };
+    // Passwords are only kept for protected sites.
+    let protected = view.uri().is_some_and(|uri| uri.starts_with("https://") || host(&uri).is_some_and(is_this_computer));
+    if protected && !login.password.is_empty() {
+        tell(&Event::SignedIn { tab, login });
+    }
+}
+
+/// The words a person would see, up to a sensible length.
+fn read(view: &WebView, then: impl FnOnce(String) + 'static) {
+    let script = "(document.body ? document.body.innerText : '').replace(/\\n\\s*\\n+/g, '\\n').slice(0, 12000)";
+    view.evaluate_javascript(script, Some(APART), None, gio::Cancellable::NONE, move |result| {
+        then(result.map(|value| value.to_string()).unwrap_or_default());
+    });
+}
+
+fn jpeg(picture: cairo::Surface) -> Option<Vec<u8>> {
+    let mut picture = cairo::ImageSurface::try_from(picture).ok()?;
+    let (width, height, row) = (picture.width() as usize, picture.height() as usize, picture.stride() as usize);
+    let data = picture.data().ok()?;
+    let pixels = (0..height).flat_map(|y| data[y * row..y * row + width * 4].as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]])).collect();
+    let image = image::RgbImage::from_raw(width as u32, height as u32, pixels)?;
+    let image = image::DynamicImage::from(image).thumbnail(1280, 1280);
+    let mut out = std::io::Cursor::new(Vec::new());
+    image.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 75)).ok()?;
+    Some(out.into_inner())
+}
+
+/// Only documents and pictures may be saved. Programs never are.
+fn place_for(folder: &Path, suggested: &str) -> Option<PathBuf> {
+    let clean: String = suggested.chars().filter(|c| !c.is_control() && !r#"/\:*?"<>|"#.contains(*c)).take(120).collect();
+    let name = Path::new(clean.trim_start_matches('.').trim());
+    Kind::of(name)?;
+    std::fs::create_dir_all(folder).ok()?;
+    let (stem, ext) = (name.file_stem()?.to_string_lossy(), name.extension()?.to_string_lossy());
+    let names = std::iter::once(format!("{stem}.{ext}")).chain((2..1000).map(|n| format!("{stem} {n}.{ext}")));
+    names.map(|name| folder.join(name)).find(|path| !path.exists())
+}

@@ -171,7 +171,7 @@ impl App {
         }
     }
 
-    fn open_item(&mut self, item: &Item, ctx: &eframe::egui::Context) {
+    pub fn open_item(&mut self, item: &Item, ctx: &eframe::egui::Context) {
         let ours = item.path.parent().is_some_and(|folder| folder.ends_with("Companion Letters"));
         if ours && item.path.extension().is_some_and(|ext| ext == "txt") {
             if let Ok(text) = letters::load(&item.path) {

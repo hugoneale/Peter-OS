@@ -11,7 +11,7 @@ mod services;
 pub mod tools;
 
 pub use chat::{Call, Conversation, Problem, Reply, ask, models};
-pub use services::{Service, Services};
+pub use services::{Service, Services, agreement};
 
 use std::time::Duration;
 

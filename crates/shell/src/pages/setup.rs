@@ -1,12 +1,11 @@
 use crate::{
     app::App,
-    orb::{self, Mood},
     pages::settings::Part,
     widgets::{self, Icon, Style},
 };
 use companion_core::settings::StartMode;
 use companion_platform as platform;
-use eframe::egui::{Align, Layout, Rect, RichText, Ui, vec2};
+use eframe::egui::{Align, Layout, RichText, Ui};
 
 /// The same screens as Settings, one at a time.
 const STEPS: [Option<Part>; 7] =
@@ -17,11 +16,7 @@ impl App {
     pub fn setup_page(&mut self, ui: &mut Ui) {
         let look = self.look;
         let Some(part) = STEPS[self.setup_step.min(STEPS.len() - 1)] else {
-            let time = if self.settings.animations { ui.input(|i| i.time) as f32 } else { 0.0 };
-            let area = ui.max_rect();
-            let orb_area = Rect::from_min_size(area.right_top() - vec2(330.0, 0.0), vec2(320.0, 320.0));
-            orb::paint(ui.painter(), orb_area, &look, Mood::Ready, time, 0.0);
-            let width = (ui.available_width() - 350.0).max(400.0);
+            let width = ui.available_width().min(860.0);
             ui.vertical(|ui| {
                 ui.set_max_width(width);
                 widgets::heading(ui, &look, "Welcome to Companion Desktop");

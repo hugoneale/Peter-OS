@@ -8,9 +8,9 @@
 mod app;
 mod assistant;
 mod context;
-mod orb;
 mod pages;
 mod theme;
+mod web;
 mod widgets;
 
 #[cfg(test)]
@@ -145,7 +145,14 @@ fn screen(graphics: Graphics, in_window: bool) -> ExitCode {
         "Companion Desktop",
         options,
         Box::new(|cc| {
-            let app = App::new(&cc.egui_ctx, &platform::data_dir(), platform::folders());
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            // SafeSerf's pages are attached to this window, where that is possible.
+            let window = match cc.window_handle().map(|handle| handle.as_raw()) {
+                Ok(RawWindowHandle::Xlib(handle)) => handle.window as u64,
+                Ok(RawWindowHandle::Xcb(handle)) => u64::from(handle.window.get()),
+                _ => 0,
+            };
+            let app = App::new(&cc.egui_ctx, &platform::data_dir(), platform::folders(), window);
             if app.settings.setup_done {
                 std::thread::spawn(platform::update_installed_copy);
             }

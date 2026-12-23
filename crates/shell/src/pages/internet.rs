@@ -1,41 +1,467 @@
 use crate::{
     app::App,
+    web::View,
     widgets::{self, Icon, Style},
 };
-use companion_platform as platform;
-use eframe::egui::{Key, Ui};
+use companion_core::{browse::{Command, host}, intent::Page, web};
+use eframe::egui::{Align, Color32, Key, Layout, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
+
+/// Something the user did in the row of tabs or buttons.
+enum Press {
+    Tab(u32),
+    CloseTab(u32),
+    NewTab,
+    Say(Command),
+    Go,
+    Favourite,
+    Large,
+}
 
 impl App {
+    /// SafeSerf. The page itself is drawn by a separate program, over the space
+    /// this leaves for it.
     pub fn internet_page(&mut self, ui: &mut Ui) {
-        let look = self.look;
-        widgets::heading(ui, &look, "Look on the internet");
-        widgets::words(ui, &look, "Type what you are looking for, or a web address.");
-        ui.add_space(6.0);
-        let width = ui.available_width();
-        let typed = widgets::field(ui, &look, "What are you looking for?", &mut self.web, width, true);
-        let entered = typed.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        if widgets::button(ui, &look, Some(Icon::Globe), "Search the internet", Style::Main).clicked() || entered {
-            self.open_web();
+        let ctx = ui.ctx().clone();
+        match self.web.view {
+            View::Passwords => return in_scroll(ui, |ui| self.passwords_page(ui)),
+            View::Unlock => return in_scroll(ui, |ui| {
+                let look = self.look;
+                if widgets::button(ui, &look, None, "Back to the page", Style::Outline).clicked() {
+                    self.web.view = View::Pages;
+                    return;
+                }
+                self.locked_page(ui, "Your passwords");
+                if self.open_logins() {
+                    if self.web.offer.is_some() { self.keep_offer() } else { self.fill_password() }
+                }
+            }),
+            View::Pages => {}
         }
+        if self.web.pages.is_empty() {
+            return in_scroll(ui, |ui| self.start_page(ui));
+        }
+        self.browser_bars(ui, &ctx);
+        let Some(page) = self.web.page().cloned() else { return };
+        if page.address.is_empty() && page.stopped.is_none() && !page.loading {
+            return in_scroll(ui, |ui| self.start_page(ui));
+        }
+        if let Some(stopped) = &page.stopped {
+            return in_scroll(ui, |ui| self.stopped_page(ui, stopped.clone(), &ctx));
+        }
+        self.banners(ui, &ctx);
+        let space = ui.available_rect_before_wrap();
+        ui.painter().rect_filled(space, 0.0, Color32::WHITE);
+        ui.painter().text(space.center(), eframe::egui::Align2::CENTER_CENTER, "Opening the page…", self.look.text(22.0), self.look.ink);
+        self.web.place(page.tab, space);
+        ui.allocate_rect(space, Sense::hover());
+    }
+
+    fn browser_bars(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context) {
+        let look = self.look;
+        let mut press = None;
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        // Tabs share the width, so none ever slides out of sight.
+        ui.horizontal(|ui| {
+            let new = 124.0 * look.scale;
+            let count = self.web.pages.len() as f32;
+            let width = ((ui.available_width() - new - 6.0) / count - 6.0).min(260.0);
+            for page in &self.web.pages {
+                let here = Some(page.tab) == self.web.current;
+                let title = [&page.title, host(&page.address).unwrap_or("New page")].into_iter().find(|t| !t.is_empty()).unwrap_or("New page").to_owned();
+                let (open, close) = widgets::tab(ui, &look, &title, here, width);
+                if close {
+                    press = Some(Press::CloseTab(page.tab));
+                } else if open {
+                    press = Some(Press::Tab(page.tab));
+                }
+            }
+            if widgets::small(ui, &look, "New tab", look.navigation, look.on_dark).clicked() {
+                press = Some(Press::NewTab);
+            }
+        });
+        let Some(page) = self.web.page().cloned() else { return };
+        let tab = page.tab;
+        ui.horizontal(|ui| {
+            for (name, on, command) in [("Back", page.back, Command::Back { tab }), ("Forward", page.forward, Command::Forward { tab }), ("Reload", true, Command::Reload { tab })] {
+                ui.add_enabled_ui(on, |ui| {
+                    if widgets::small(ui, &look, name, look.surface, look.ink).clicked() {
+                        press = Some(Press::Say(command));
+                    }
+                });
+            }
+            let favourite = self.web.favourites.has(&page.address);
+            let star = if favourite { "Saved ★" } else { "Save ☆" };
+            let large = if self.web.large { "Smaller" } else { "Full page" };
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::small(ui, &look, large, look.navigation, look.on_dark).clicked() {
+                    press = Some(Press::Large);
+                }
+                if widgets::small(ui, &look, "Print", look.navigation, look.on_dark).clicked() {
+                    press = Some(Press::Say(Command::Print { tab }));
+                }
+                let saved = widgets::small(ui, &look, star, if favourite { look.accent } else { look.navigation }, if favourite { look.ink } else { look.on_dark });
+                let name = if favourite { "Take out of favourites" } else { "Add to favourites" };
+                saved.widget_info(|| WidgetInfo::selected(Role::Button, true, favourite, name));
+                if saved.clicked() {
+                    press = Some(Press::Favourite);
+                }
+                if widgets::small(ui, &look, "Go", look.accent, look.ink).clicked() {
+                    press = Some(Press::Go);
+                }
+                if !self.web.editing {
+                    self.web.typed.clone_from(&page.address);
+                }
+                let box_ = widgets::address_box(ui, &look, &mut self.web.typed);
+                self.web.editing = box_.has_focus() || box_.lost_focus() && self.web.typed != page.address;
+                if box_.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    press = Some(Press::Go);
+                }
+            });
+        });
+        match press {
+            None => {}
+            Some(Press::Tab(tab)) => {
+                self.web.current = Some(tab);
+                self.web.editing = false;
+            }
+            Some(Press::CloseTab(tab)) => self.web.close_tab(tab),
+            Some(Press::NewTab) => {
+                if self.web.open("about:blank", true, false, ctx) {
+                    // The start page is shown until an address is chosen.
+                    if let Some(page) = self.web.pages.last_mut() {
+                        page.address.clear();
+                        page.loading = false;
+                    }
+                }
+            }
+            Some(Press::Say(command)) => self.web.tell(&command),
+            Some(Press::Go) => {
+                let typed = self.web.typed.clone();
+                self.search_or_open(&typed, ctx);
+            }
+            Some(Press::Large) => self.web.large = !self.web.large,
+            Some(Press::Favourite) => {
+                if self.web.favourites.has(&page.address) {
+                    self.web.favourites.remove(&page.address);
+                    self.say("I have taken this page out of your favourites.");
+                } else {
+                    self.web.favourites.add(&page.title, &page.address);
+                    self.say("This page is in your favourites now. You will see it when you open SafeSerf or a new tab.");
+                }
+                self.save_favourites();
+            }
+        }
+    }
+
+    fn save_favourites(&mut self) {
+        if self.store.save("favourites", &self.web.favourites).is_err() {
+            self.say("I could not save that. The disk may be full.");
+        }
+    }
+
+    /// Opens an address, or searches for anything else, in the tab being used.
+    pub fn search_or_open(&mut self, text: &str, ctx: &eframe::egui::Context) {
+        let Some(address) = web::address(text) else {
+            self.say("Please type what you are looking for first.");
+            return;
+        };
+        self.note_web(text);
+        if self.web.is_possible() && self.web.open(&address, self.web.page().is_none(), false, ctx) {
+            self.show("");
+        } else {
+            self.visit(&address, ctx);
+        }
+    }
+
+    /// Questions about this page, one line each, above it.
+    fn banners(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context) {
+        let look = self.look;
+        let Some(page) = self.web.page().cloned() else { return };
+        if let Some(why) = &page.warning {
+            widgets::banner(ui, &look, look.danger, Color32::WHITE, why, &["Close this page", "Ignore"], |choice| match choice {
+                0 => self.web.close_tab(page.tab),
+                _ => {
+                    if let Some(page) = self.web.pages.iter_mut().find(|p| p.tab == page.tab) {
+                        page.warning = None;
+                    }
+                }
+            });
+        }
+        if let Some(offer) = self.web.offer.clone() {
+            let text = format!("Shall I remember your password for {}?", offer.host);
+            widgets::banner(ui, &look, look.accent, look.ink, &text, &["Yes", "Not now", "Never here"], |choice| match choice {
+                0 => self.keep_offer(),
+                1 => self.web.offer = None,
+                _ => {
+                    self.settings.never_save.push(offer.host.clone());
+                    self.web.offer = None;
+                    self.settings_changed(ctx);
+                }
+            });
+        } else if page.password_box {
+            widgets::banner(ui, &look, look.navigation, look.on_dark, "This page asks for a password.", &["Fill in my password"], |_| self.fill_password());
+        }
+        if let Some(notice) = self.web.notice.clone() {
+            widgets::banner(ui, &look, look.accent, look.ink, &notice, &["OK", "My Files"], |choice| {
+                self.web.notice = None;
+                if choice == 1 {
+                    self.go(Page::Files, ctx);
+                }
+            });
+        }
+    }
+
+    fn stopped_page(&mut self, ui: &mut Ui, stopped: crate::web::Stopped, ctx: &eframe::egui::Context) {
+        let look = self.look;
         ui.add_space(10.0);
+        ui.spacing_mut().item_spacing = vec2(14.0, 12.0);
+        widgets::panel(ui, &look, |ui| {
+            let title = if stopped.can_accept { "Stop and check" } else { "This page did not open" };
+            widgets::ink(ui, &look, title, 30.0, true);
+            widgets::ink(ui, &look, &stopped.why, 22.0, false);
+            widgets::ink(ui, &look, &format!("The address was: {}", host(&stopped.address).unwrap_or(&stopped.address)), 20.0, true);
+        });
+        let back = self.web.page().is_some_and(|page| !page.address.is_empty() && page.address != stopped.address);
+        let tab = self.web.current;
+        ui.horizontal_wrapped(|ui| {
+            let leave = if back { "Go back to the last page" } else { "Close this tab" };
+            if widgets::button(ui, &look, None, leave, Style::Main).clicked() {
+                match self.web.pages.iter_mut().find(|page| Some(page.tab) == tab) {
+                    Some(page) if back => page.stopped = None,
+                    _ => drop(tab.map(|tab| self.web.close_tab(tab))),
+                }
+            }
+            if stopped.can_accept {
+                if widgets::button(ui, &look, None, "Open it anyway", Style::Outline).clicked() {
+                    self.web.open(&stopped.address, false, true, ctx);
+                }
+            } else if widgets::button(ui, &look, None, "Try again", Style::Plain).clicked() {
+                self.web.open(&stopped.address, false, false, ctx);
+            }
+        });
+    }
+
+    /// Favourites and a search box. Every new tab starts here.
+    fn start_page(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        let ctx = ui.ctx().clone();
+        ui.spacing_mut().item_spacing = vec2(14.0, 12.0);
+        widgets::heading(ui, &look, "SafeSerf");
+        let mut go = false;
+        ui.horizontal(|ui| {
+            let width = ui.available_width() - 160.0 * look.scale;
+            let typed = widgets::field(ui, &look, "What are you looking for?", &mut self.web.typed, width, true);
+            go = typed.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            ui.vertical(|ui| {
+                ui.add_space(24.0 * look.scale + 6.0);
+                go |= widgets::button(ui, &look, None, "Search", Style::Main).clicked();
+            });
+        });
+        if go {
+            let typed = std::mem::take(&mut self.web.typed);
+            return self.search_or_open(&typed, &ctx);
+        }
+        widgets::subheading(ui, &look, "Your favourites");
+        let list = self.web.favourites.0.clone();
+        if list.is_empty() {
+            widgets::words(ui, &look, "Press Save at the top of any page to keep it here.");
+        }
+        let width = (ui.available_width() - 28.0) / 3.0;
+        let mut remove = None;
+        for row in list.chunks(3) {
+            ui.horizontal(|ui| {
+                for favourite in row {
+                    let (open, gone) = favourite_tile(ui, &look, &favourite.name, host(&favourite.address).unwrap_or_default(), width);
+                    if gone {
+                        remove = Some(favourite.address.clone());
+                    } else if open {
+                        self.search_or_open(&favourite.address, &ctx);
+                    }
+                }
+            });
+        }
+        if let Some(address) = remove {
+            self.web.favourites.remove(&address);
+            self.save_favourites();
+            self.say("I have taken that out of your favourites.");
+        }
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if widgets::button(ui, &look, Some(Icon::Lock), "My passwords", Style::Plain).clicked() {
+                self.web.view = View::Passwords;
+            }
+            if widgets::button(ui, &look, None, "Forget where I have been", Style::Outline).clicked() {
+                self.dialog = Some(crate::app::Dialog::ForgetWeb);
+            }
+        });
+        if !self.web.is_possible() {
+            widgets::words(ui, &look, &format!("For now, pages open in {}.", companion_platform::BROWSER));
+        }
         widgets::panel(ui, &look, |ui| {
             widgets::ink(ui, &look, "Staying safe", 22.0, true);
             for rule in [
+                "SafeSerf checks for common tricks, but it can't catch them all.",
                 "Your bank will never ask for your full password or PIN by phone, text or email.",
-                "Nobody honest will ask you to pay with gift cards, or to let them control your computer.",
                 "If a page tells you to hurry, stop. Close it and ask someone you trust.",
             ] {
                 widgets::ink(ui, &look, &format!("•  {rule}"), 20.0, false);
             }
-            ui.add_space(6.0);
-            // Say plainly what does not exist yet, so nobody relies on it.
-            widgets::ink(
-                ui,
-                &look,
-                &format!("For now this opens {}. SafeSerf's own protection is not built yet, so please take care.", platform::BROWSER),
-                18.0,
-                true,
-            );
         });
     }
+
+    fn passwords_page(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        if widgets::button(ui, &look, None, "Back to SafeSerf", Style::Outline).clicked() {
+            self.web.view = View::Pages;
+            self.web.logins = None;
+            return;
+        }
+        if !self.open_logins() {
+            return self.locked_page(ui, "My passwords");
+        }
+        widgets::heading(ui, &look, "My passwords");
+        let text = if self.vault.has_pin() {
+            "Only you can open these. The AI never sees them."
+        } else {
+            "The AI never sees these. For more safety, choose a PIN in Settings, under Privacy and PIN."
+        };
+        widgets::words(ui, &look, text);
+        let logins = self.web.logins.clone().unwrap_or_default();
+        if logins.0.is_empty() {
+            widgets::words(ui, &look, "There are none yet. When you sign in to a website, I will offer to remember it.");
+            return;
+        }
+        let shown = eframe::egui::Id::unique("password shown");
+        let showing: Option<usize> = ui.data(|data| data.get_temp(shown));
+        let mut remove = None;
+        widgets::panel(ui, &look, |ui| {
+            for (index, login) in logins.0.iter().enumerate() {
+                if index > 0 {
+                    ui.separator();
+                }
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(ui.available_width() - 260.0 * look.scale);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        widgets::ink(ui, &look, &login.host, 20.0, true);
+                        widgets::ink(ui, &look, if login.user.is_empty() { "No name saved" } else { &login.user }, 18.0, false);
+                        if showing == Some(index) {
+                            widgets::ink(ui, &look, &login.password, 24.0, true);
+                        }
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::button(ui, &look, None, "Remove", Style::Outline).clicked() {
+                            remove = Some(index);
+                        }
+                        let label = if showing == Some(index) { "Hide" } else { "Show" };
+                        if widgets::button(ui, &look, None, label, Style::Plain).clicked() {
+                            let next = (showing != Some(index)).then_some(index);
+                            ui.data_mut(|data| match next {
+                                Some(index) => drop(data.insert_temp(shown, index)),
+                                None => drop(data.remove_temp::<usize>(shown)),
+                            });
+                        }
+                    });
+                });
+            }
+        });
+        if let (Some(index), Some(logins)) = (remove, &mut self.web.logins) {
+            let gone = logins.0.remove(index);
+            ui.data_mut(|data| data.remove_temp::<usize>(shown));
+            if self.save_logins() {
+                self.say(format!("I have forgotten the password for {}.", gone.host));
+            }
+        }
+    }
+
+    /// A window for signing in somewhere without leaving this screen.
+    pub fn popup(&mut self, ctx: &eframe::egui::Context) {
+        let Some(popup) = &self.web.popup else { return };
+        let look = self.look;
+        let (tab, title, help, copied) = (popup.tab, popup.title.clone(), popup.help.clone(), popup.copied.is_some());
+        let whole = ctx.content_rect();
+        let area = whole.shrink2(vec2(70.0, 34.0));
+        let (mut close, mut take) = (false, false);
+        eframe::egui::Modal::new(eframe::egui::Id::unique("sign in"))
+            .area(eframe::egui::Modal::default_area(eframe::egui::Id::unique("sign in area")).fixed_pos(area.min).anchor(eframe::egui::Align2::CENTER_CENTER, vec2(0.0, 0.0)))
+            .frame(eframe::egui::Frame::new().fill(look.surface).stroke(Stroke::new(4.0, look.accent)).corner_radius(14).inner_margin(14))
+            .backdrop_color(Color32::from_black_alpha(200))
+            .show(ctx, |ui| {
+                ui.set_width(area.width() - 28.0);
+                ui.set_height(area.height() - 28.0);
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(ui.available_width() - 330.0 * look.scale);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        widgets::ink(ui, &look, &title, 26.0, true);
+                        widgets::ink(ui, &look, &help, 18.0, false);
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        close = widgets::button(ui, &look, None, "Close", Style::Outline).clicked();
+                        if copied {
+                            take = widgets::button(ui, &look, None, "Use this key", Style::Main).clicked();
+                        }
+                    });
+                });
+                let space = Rect::from_min_max(pos2(ui.max_rect().left(), ui.cursor().top() + 4.0), ui.max_rect().max);
+                ui.painter().rect_filled(space, 0.0, Color32::WHITE);
+                ui.painter().text(space.center(), eframe::egui::Align2::CENTER_CENTER, "Opening the page…", look.text(22.0), look.ink);
+                self.web.place(tab, space);
+            });
+        if take {
+            if let Some(key) = self.web.popup.as_mut().and_then(|popup| popup.copied.take()) {
+                self.web.tell(&Command::ClearCopied);
+                self.web.close_popup();
+                self.use_key(key, ctx);
+            }
+        } else if close {
+            self.web.close_popup();
+            self.brain.login = None;
+        }
+    }
+}
+
+fn in_scroll(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    eframe::egui::Frame::new().inner_margin(eframe::egui::Margin { left: 22, right: 0, top: 14, bottom: 0 }).show(ui, |ui| {
+        eframe::egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            ui.set_width(ui.available_width() - 24.0);
+            ui.spacing_mut().item_spacing = vec2(14.0, 12.0);
+            add(ui);
+        });
+    });
+}
+
+/// Returns whether it was pressed, and whether its Remove was pressed.
+fn favourite_tile(ui: &mut Ui, look: &crate::theme::Look, name: &str, site: &str, width: f32) -> (bool, bool) {
+    let height = 84.0 * look.scale.min(1.3);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{name}, favourite")));
+    let fill = if response.hovered() { look.surface.lerp_to_gamma(Color32::BLACK, 0.08) } else { look.surface };
+    ui.painter().rect(rect, 14.0, fill, Stroke::new(look.outline, look.ink), StrokeKind::Inside);
+    // The first letter in a colour of its own, which stays the same every time.
+    let index = name.bytes().fold(0usize, |sum, byte| sum + usize::from(byte)) % 6;
+    let colour = [[255, 214, 165], [168, 218, 240], [190, 230, 190], [203, 196, 245], [150, 225, 215], [248, 196, 222]][index];
+    let badge = Rect::from_min_size(rect.min + vec2(14.0, (height - 52.0) / 2.0), vec2(52.0, 52.0));
+    ui.painter().rect_filled(badge, 12.0, Color32::from_rgb(colour[0], colour[1], colour[2]));
+    let letter = name.chars().next().unwrap_or('•').to_uppercase().to_string();
+    ui.painter().text(badge.center(), eframe::egui::Align2::CENTER_CENTER, letter, look.bold(28.0), Color32::from_rgb(20, 29, 43));
+    let words = |text: &str, font, ink| {
+        let mut job = eframe::egui::text::LayoutJob::simple_singleline(text.to_owned(), font, ink);
+        job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(width - 126.0);
+        ui.painter().layout_job(job)
+    };
+    let left = badge.right() + 12.0;
+    let (title, about) = (words(name, look.bold(20.0), look.ink), words(site.trim_start_matches("www."), look.text(16.0), look.ink_soft));
+    let top = rect.center().y - (title.size().y + about.size().y) / 2.0;
+    let below = top + title.size().y;
+    ui.painter().galley(pos2(left, top), title, look.ink);
+    ui.painter().galley(pos2(left, below), about, look.ink_soft);
+    if response.has_focus() {
+        ui.painter().rect_stroke(rect.expand(2.0), 14.0, Stroke::new(4.0, look.warning), StrokeKind::Outside);
+    }
+    let cross = Rect::from_center_size(pos2(rect.right() - 24.0, rect.top() + 24.0), vec2(38.0, 38.0));
+    let remove = ui.interact(cross, response.id.with("remove"), Sense::click());
+    remove.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Remove {name}")));
+    widgets::cross(ui, cross, if remove.hovered() || remove.has_focus() { look.danger } else { look.ink_soft });
+    (response.clicked(), remove.clicked())
 }

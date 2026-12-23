@@ -49,7 +49,7 @@ impl Computer {
         let mut harness = Harness::builder()
             .with_size([1280.0, 760.0])
             .with_max_steps(8)
-            .build_eframe(move |cc| App::new(&cc.egui_ctx, &data, folders));
+            .build_eframe(move |cc| App::new(&cc.egui_ctx, &data, folders, 0));
         settle(&mut harness);
         harness
     }
@@ -59,7 +59,7 @@ impl Computer {
     }
 }
 
-/// The orb never stops moving, so a fixed number of frames is used.
+/// Some work happens on other threads, so a fixed number of frames is used.
 fn settle(harness: &mut Harness<'_, App>) {
     for _ in 0..40 {
         harness.run_steps(2);
@@ -298,27 +298,6 @@ fn every_button_has_a_name() {
             assert!(!label.trim().is_empty(), "a button on {name} has no name");
         }
     }
-}
-
-/// The orb in each state, in the order Ready, Listening, Thinking, Speaking.
-#[test]
-#[ignore = "needs a graphics driver"]
-fn pictures_of_the_orb() {
-    use crate::orb::{self, Mood};
-    let out = std::env::var("SCREENS").unwrap_or_else(|_| "screens".into());
-    fs::create_dir_all(&out).unwrap();
-    let look = crate::theme::Look::new(&Settings::default());
-    let mut harness = Harness::builder().with_size([1200.0, 330.0]).build_ui(move |ui| {
-        ui.painter().rect_filled(ui.ctx().content_rect(), 0.0, look.background);
-        for (i, mood) in [Mood::Ready, Mood::Listening, Mood::Working, Mood::Speaking].into_iter().enumerate() {
-            let area = egui::Rect::from_min_size(egui::pos2(300.0 * i as f32, 0.0), egui::vec2(300.0, 290.0));
-            orb::paint(ui.painter(), area, &look, mood, 4.0 + i as f32, 0.4);
-            let below = egui::pos2(area.center().x, 308.0);
-            ui.painter().text(below, egui::Align2::CENTER_CENTER, mood.label(), egui::FontId::proportional(22.0), look.on_dark);
-        }
-    });
-    harness.run();
-    harness.render().unwrap().save(Path::new(&out).join("orb.png")).unwrap();
 }
 
 /// Saves a picture of every screen. Run with:

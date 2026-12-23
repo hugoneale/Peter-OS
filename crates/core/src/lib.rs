@@ -2,10 +2,12 @@
 //! screen or the operating system beyond plain file access.
 
 pub mod activity;
+pub mod browse;
 pub mod files;
 pub mod intent;
 pub mod letters;
 pub mod money;
+pub mod safety;
 pub mod settings;
 pub mod storage;
 pub mod supervise;

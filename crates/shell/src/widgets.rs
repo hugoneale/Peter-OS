@@ -418,3 +418,120 @@ pub fn key(ui: &mut Ui, look: &Look, label: &str, size: Vec2, main: bool) -> Res
     focus_ring(ui, look, &response, 10.0);
     response
 }
+
+/// A lower button, for the rows above a web page.
+pub fn small(ui: &mut Ui, look: &Look, label: &str, fill: Color32, ink: Color32) -> Response {
+    let ink = if ui.is_enabled() { ink } else { ink.gamma_multiply(0.45) };
+    let words = ui.painter().layout_no_wrap(label.to_owned(), look.bold(18.0), ink);
+    let size = vec2(words.size().x + 28.0, (words.size().y + 18.0).max(44.0));
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), label));
+    ui.painter().rect(rect, 9.0, shade(fill, &response), Stroke::new(1.5, look.accent_soft), StrokeKind::Inside);
+    ui.painter().galley(rect.center() - words.size() / 2.0, words, ink);
+    focus_ring(ui, look, &response, 9.0);
+    response
+}
+
+pub fn cross(ui: &Ui, area: Rect, colour: Color32) {
+    let arm = 7.0;
+    for side in [-1.0, 1.0] {
+        let ends = [area.center() + vec2(-arm, -arm * side), area.center() + vec2(arm, arm * side)];
+        ui.painter().line_segment(ends, Stroke::new(3.0, colour));
+    }
+}
+
+/// One open page. Returns whether it was chosen, and whether it was closed.
+pub fn tab(ui: &mut Ui, look: &Look, title: &str, here: bool, width: f32) -> (bool, bool) {
+    let height = (30.0 * look.scale + 14.0).max(44.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Tab, true, here, title));
+    let (fill, ink) = if here { (look.surface, look.ink) } else { (look.navigation, look.on_dark) };
+    ui.painter().rect(rect, 9.0, shade(fill, &response), Stroke::new(1.5, look.accent_soft), StrokeKind::Inside);
+    if here {
+        let line = Rect::from_min_max(pos2(rect.left() + 10.0, rect.bottom() - 5.0), pos2(rect.right() - 10.0, rect.bottom() - 1.0));
+        ui.painter().rect_filled(line, 2.0, look.good);
+    }
+    let mut job = egui::text::LayoutJob::simple_singleline(title.to_owned(), if here { look.bold(17.0) } else { look.text(17.0) }, ink);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((width - 56.0).max(10.0));
+    let words = ui.painter().layout_job(job);
+    ui.painter().galley(pos2(rect.left() + 12.0, rect.center().y - words.size().y / 2.0), words, ink);
+    focus_ring(ui, look, &response, 9.0);
+    let area = Rect::from_center_size(pos2(rect.right() - 22.0, rect.center().y), vec2(38.0, height));
+    let close = ui.interact(area, response.id.with("close"), Sense::click());
+    close.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Close {title}")));
+    cross(ui, area, if close.hovered() || close.has_focus() { look.warning } else { ink });
+    (response.clicked(), close.clicked())
+}
+
+/// Fills the rest of the row.
+pub fn address_box(ui: &mut Ui, look: &Look, text: &mut String) -> Response {
+    let edit = TextEdit::singleline(text)
+        .font(look.text(18.0))
+        .text_color(look.ink)
+        .margin(Margin::symmetric(12, 11))
+        .desired_width(ui.available_width() - 6.0);
+    let response = ui.add(edit);
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_label("Web address, or what you are looking for"));
+    if response.gained_focus() {
+        // The old address is replaced by whatever is typed next.
+        if let Some(mut state) = egui::text_edit::TextEditState::load(ui.ctx(), response.id) {
+            let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(text.chars().count()));
+            state.cursor.set_char_range(Some(all));
+            state.store(ui.ctx(), response.id);
+        }
+    }
+    let edge = if response.has_focus() { Stroke::new(4.0, look.warning) } else { Stroke::new(1.5, look.ink_soft) };
+    ui.painter().rect_stroke(response.rect, 6.0, edge, StrokeKind::Outside);
+    response
+}
+
+/// One line of news with a few answers beside it.
+pub fn banner(ui: &mut Ui, look: &Look, fill: Color32, ink: Color32, text: &str, answers: &[&str], mut pressed: impl FnMut(usize)) {
+    let mut choice = None;
+    Frame::new().fill(fill).corner_radius(9).stroke(Stroke::new(1.5, look.accent_soft)).inner_margin(Margin::symmetric(12, 6)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(text).font(look.bold(18.0)).color(ink));
+            for (index, answer) in answers.iter().enumerate() {
+                if small(ui, look, answer, look.surface, look.ink).clicked() {
+                    choice = Some(index);
+                }
+            }
+        });
+    });
+    if let Some(choice) = choice {
+        pressed(choice);
+    }
+}
+
+/// One line in a panel that can be pressed anywhere. `action` is the word at its end.
+pub fn row(ui: &mut Ui, look: &Look, icon: Icon, title: &str, about: &str, action: &str) -> Response {
+    let width = ui.available_width();
+    let end = ui.painter().layout_no_wrap(action.to_owned(), look.bold(18.0), look.good);
+    let size = 28.0 * look.scale.min(1.3);
+    let room = width - size - end.size().x - 52.0;
+    let words = |text: &str, font, ink| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, ink);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(20.0));
+        ui.painter().layout_job(job)
+    };
+    let (title_text, about_text) = (words(title, look.bold(20.0), look.ink), words(about, look.text(17.0), look.ink_soft));
+    let tall = title_text.size().y + about_text.size().y;
+    let sense = if action.is_empty() { Sense::hover() } else { Sense::click() };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, tall + 14.0), sense);
+    let name = if action.is_empty() { format!("{title}. {about}") } else { format!("{action} {title}. {about}") };
+    let role = if action.is_empty() { Role::Label } else { Role::Button };
+    response.widget_info(|| WidgetInfo::labeled(role, true, &name));
+    if !action.is_empty() {
+        ui.painter().rect(rect, 9.0, shade(look.surface, &response), Stroke::new(1.0, look.accent_soft), StrokeKind::Inside);
+    }
+    let at = pos2(rect.left() + 12.0, rect.center().y - size / 2.0);
+    icon.paint(ui.painter(), Rect::from_min_size(at, Vec2::splat(size)), look.good);
+    let left = at.x + size + 14.0;
+    let below = rect.top() + 7.0 + title_text.size().y;
+    ui.painter().galley(pos2(left, rect.top() + 7.0), title_text, look.ink);
+    ui.painter().galley(pos2(left, below), about_text, look.ink_soft);
+    ui.painter().galley(pos2(rect.right() - 12.0 - end.size().x, rect.center().y - end.size().y / 2.0), end, look.good);
+    focus_ring(ui, look, &response, 9.0);
+    response
+}

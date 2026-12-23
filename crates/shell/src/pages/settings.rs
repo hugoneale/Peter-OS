@@ -25,7 +25,7 @@ pub enum Part {
 impl Part {
     const ALL: [(Self, Icon, &str, &str); 6] = [
         (Self::Reading, Icon::Eye, "Size and reading", "Bigger writing, clearer letters, your name"),
-        (Self::Looks, Icon::Palette, "Colours and pictures", "Theme, background, menu colours, movement"),
+        (Self::Looks, Icon::Palette, "Colours and pictures", "Theme, background and menu colours"),
         (Self::Voice, Icon::Speaker, "Voice and talking", "Reading aloud, and who I sound like"),
         (Self::Assistant, Icon::Orb, "AI assistant", "Which AI helps you, and what it may see"),
         (Self::Privacy, Icon::Lock, "Privacy and PIN", "Keep your records to yourself"),
@@ -166,10 +166,6 @@ impl App {
             ("Plain", "One colour for everything", MenuColours::Plain),
         ];
         pick(ui, &look, &menus, &mut self.settings.menu);
-        widgets::subheading(ui, &look, "Movement");
-        if widgets::choice(ui, &look, "Moving orb", "Turn this off to keep the screen still", self.settings.animations, false).clicked() {
-            self.settings.animations = !self.settings.animations;
-        }
     }
 
     fn voice_section(&mut self, ui: &mut Ui) {
@@ -246,8 +242,9 @@ impl App {
             } else {
                 vec![
                     format!("What you type or say to me is sent to {name}, with the name of the screen you are on."),
+                    "Web pages you ask about are read too, but never your bank, email or sign-in pages unless you say yes.".into(),
                     "Your letters, file names and money totals are sent only if you say yes each time.".into(),
-                    "Your name, your PIN, your keys and your photographs are never sent.".into(),
+                    "Your name, your PIN, your passwords, your keys and your photographs are never sent.".into(),
                     format!("{name} has its own rules about what it keeps. You can read them on its website."),
                 ]
             };
@@ -261,6 +258,13 @@ impl App {
                 self.agree(!agreed);
             }
         }
+        let toggle = |ui: &mut Ui, label: &str, about: &str, value: &mut bool| {
+            if widgets::choice(ui, &look, label, about, *value, false).clicked() {
+                *value = !*value;
+            }
+        };
+        toggle(ui, "Read web pages", "The words on the page you have open in SafeSerf, when you ask about it", &mut self.settings.ai_reads_web);
+        toggle(ui, "Look at web pages", "A picture of the page too. I will ask you each time", &mut self.settings.ai_sees_web);
     }
 
     fn connect_section(&mut self, ui: &mut Ui, ctx: &Context, service: &Service) {
@@ -299,13 +303,17 @@ impl App {
             if let Some(page) = service.key_page() {
                 let style = if service.can_sign_in() { Style::Outline } else { Style::Main };
                 if widgets::button(ui, &look, Some(Icon::Globe), &format!("1. Get a key from {}", service.name), style).clicked() {
-                    match platform::open_web(page) {
-                        Ok(()) => self.say("Sign in on that page, make a key and copy it. Then press the Home button to come back here."),
-                        Err(why) => self.say(why),
+                    let title = format!("Get a key from {}", service.name);
+                    let help = "Sign in, make a key, then press its Copy button. I will do the rest.";
+                    if !self.web.open_popup(page, &title, help, true, ctx) {
+                        match platform::open_web(page) {
+                            Ok(()) => self.say("Sign in on that page, make a key and copy it. Then press the Home button to come back here."),
+                            Err(why) => self.say(why),
+                        }
                     }
                 }
             }
-            widgets::secret(ui, &look, "2. Paste the key here", &mut self.brain.form.key, 620.0);
+            widgets::secret(ui, &look, "2. Or paste a key here", &mut self.brain.form.key, 620.0);
             if widgets::button(ui, &look, None, "3. Connect", Style::Plain).clicked() {
                 let key = std::mem::take(&mut self.brain.form.key);
                 self.use_key(key, ctx);

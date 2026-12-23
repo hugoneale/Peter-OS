@@ -2,7 +2,6 @@ use crate::{
     app::App,
     widgets::{self, Icon},
 };
-use companion_platform as platform;
 use eframe::egui::Ui;
 
 const COMPANIES: [(&str, &str, &str); 4] = [
@@ -24,10 +23,8 @@ impl App {
             ui.horizontal_top(|ui| {
                 for (name, about, address) in row {
                     if widgets::card(ui, &look, Icon::Mail, name, about, width).clicked() {
-                        match platform::open_web(address) {
-                            Ok(()) => self.say(format!("I am opening {name}. Press the Home button on the screen to come back here.")),
-                            Err(why) => self.say(why),
-                        }
+                        let ctx = ui.ctx().clone();
+                        self.visit(address, &ctx);
                     }
                 }
             });

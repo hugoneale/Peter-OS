@@ -114,8 +114,8 @@ impl App {
             Unlock::Open => {
                 let forgotten = self.pin.forgotten;
                 self.pin = PinForm::default();
-                self.open_money();
-                self.say(if forgotten { "Your records are open. You can choose a new PIN in Settings, under Privacy and PIN." } else { "Thank you. Here it is." });
+                self.vault_opened();
+                self.say(if forgotten { "Your records are open. You can choose a new PIN in Settings, under Privacy and PIN." } else { "Thank you. That is right." });
             }
             Unlock::Wrong => self.say(wrong),
             Unlock::Wait(1) => self.say("That did not match. Please wait one minute, then try again."),
@@ -136,7 +136,7 @@ impl App {
             widgets::panel(ui, &look, |ui| {
                 widgets::ink(ui, &look, if self.vault.has_pin() { "Your PIN is on" } else { "Would you like a PIN?" }, 24.0, true);
                 for line in [
-                    "A PIN keeps your money records private from anyone else who uses this computer.",
+                    "A PIN keeps your money records and saved passwords private from anyone else who uses this computer.",
                     "They are always stored in secret code. With a PIN, they also need your number to open.",
                     "If you forget it, a recovery code will let you back in.",
                 ] {
