@@ -1,6 +1,6 @@
 //! Tries a real AI service without the rest of the program. The key is read from
 //! a file, so it never appears in a command:
-//! `cargo run -p companion_ai --example check -- groq KEY_FILE "A question"`
+//! `cargo run -p companion_ai --example ask -- groq KEY_FILE "A question"`
 
 use companion_ai::{Conversation, Services, ask, models};
 

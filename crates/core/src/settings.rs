@@ -104,6 +104,8 @@ pub struct Settings {
     pub ai_sees_web: bool,
     /// Websites whose passwords must not be offered to be kept.
     pub never_save: Vec<String>,
+    /// Websites the user has signed in to. The AI must ask before it reads them.
+    pub signed_in: Vec<String>,
     pub start_mode: StartMode,
 }
 
@@ -126,6 +128,7 @@ impl Default for Settings {
             ai_reads_web: true,
             ai_sees_web: false,
             never_save: Vec::new(),
+            signed_in: Vec::new(),
             start_mode: StartMode::OverWindows,
         }
     }

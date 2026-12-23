@@ -1,6 +1,6 @@
 // Runs apart from the page's own scripts, which cannot see or change it.
 (() => {
-  const tell = (message) => window.webkit.messageHandlers.companion.postMessage(JSON.stringify(message));
+  const tell = (message) => window.webkit.messageHandlers.companion.postMessage(JSON.stringify({ tab: window.companionTab, ...message }));
   const seen = (box) => box.getClientRects().length > 0;
   const passwordBox = () => [...document.querySelectorAll('input[type=password]')].find(seen);
   const nameBox = (password) => {
@@ -9,7 +9,8 @@
     return before.pop();
   };
   let there = false;
-  const look = () => {
+  const look = window.companionLook = () => {
+    if (!window.companionTab) return;
     const now = !!passwordBox();
     if (now !== there) tell({ box: (there = now) });
   };

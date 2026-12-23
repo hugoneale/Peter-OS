@@ -285,11 +285,13 @@ impl Browser {
             settings.set_enable_back_forward_navigation_gestures(false);
         }
         scripts.connect_script_message_received(Some(APART), {
-            let view = view.downgrade();
+            // A tab opened by a page shares these scripts with it, so each message
+            // says which tab it is from.
+            let browser = Rc::downgrade(self);
             move |_, message| {
-                let Some(view) = view.upgrade() else { return };
+                let Some(browser) = browser.upgrade() else { return };
                 let text = message.js_value().map(|value| value.to_string()).unwrap_or_default();
-                heard(tab, &view, &text);
+                browser.heard(&text);
             }
         });
         let changed = move |view: &WebView| {
@@ -312,6 +314,10 @@ impl Browser {
                 tell(&Event::PasswordBox { tab, there: false });
             }
             changed(view);
+            if event == LoadEvent::Committed || event == LoadEvent::Finished {
+                let name = format!("window.companionTab = {tab}; window.companionLook?.()");
+                view.evaluate_javascript(&name, Some(APART), None, gio::Cancellable::NONE, |_| {});
+            }
             if event == LoadEvent::Finished {
                 read(view, move |text| {
                     if let Some(why) = safety::words_warning(&text) {
@@ -452,17 +458,21 @@ fn is_this_computer(site: &str) -> bool {
     name == "localhost" || name == "127.0.0.1"
 }
 
-fn heard(tab: Tab, view: &WebView, text: &str) {
-    let Ok(message) = serde_json::from_str::<serde_json::Value>(text) else { return };
-    if let Some(there) = message["box"].as_bool() {
-        return tell(&Event::PasswordBox { tab, there });
-    }
-    let part = |name: &str| message[name].as_str().unwrap_or_default().chars().take(500).collect::<String>();
-    let login = Login { host: part("host"), user: part("user"), password: part("password") };
-    // Passwords are only kept for protected sites.
-    let protected = view.uri().is_some_and(|uri| uri.starts_with("https://") || host(&uri).is_some_and(is_this_computer));
-    if protected && !login.password.is_empty() {
-        tell(&Event::SignedIn { tab, login });
+impl Browser {
+    fn heard(&self, text: &str) {
+        let Ok(message) = serde_json::from_str::<serde_json::Value>(text) else { return };
+        let Some(tab) = message["tab"].as_u64().and_then(|tab| Tab::try_from(tab).ok()) else { return };
+        let Some(view) = self.pages.borrow().get(&tab).cloned() else { return };
+        if let Some(there) = message["box"].as_bool() {
+            return tell(&Event::PasswordBox { tab, there });
+        }
+        let part = |name: &str| message[name].as_str().unwrap_or_default().chars().take(500).collect::<String>();
+        let login = Login { host: part("host"), user: part("user"), password: part("password") };
+        // Passwords are only kept for protected sites.
+        let protected = view.uri().is_some_and(|uri| uri.starts_with("https://") || host(&uri).is_some_and(is_this_computer));
+        if protected && !login.password.is_empty() {
+            tell(&Event::SignedIn { tab, login });
+        }
     }
 }
 

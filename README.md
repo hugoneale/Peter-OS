@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.2.0-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.3.0-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -18,6 +18,25 @@ LibreOffice opens documents and spreadsheets, if it is installed:
 
 To remove it: `companion-desktop --uninstall`, then `sudo dnf remove companion-desktop`.
 Letters and money records are kept.
+
+## SafeSerf
+
+A web browser inside Companion, on the engine GNOME Web uses (WebKitGTK), which
+Fedora keeps up to date. It runs as a separate program, so a bad page cannot take
+the desktop down with it.
+
+- Always asks for the protected version of a site. A link to one without it opens
+  only after a warning. A site with a faulty certificate cannot be opened.
+- Stops at addresses that imitate well-known names, and warns about pages that
+  claim the computer is infected. It will not catch everything.
+- Saves documents and pictures only. Programs are refused.
+- **Save** puts a page in the favourites grid. The cross on a tile removes it.
+- Passwords are offered to be kept after signing in, encrypted, and filled in only
+  on the same website and only when asked. The AI never sees them.
+- **Ask** lets the AI read the words on the page. Banks, email, and sites that have
+  been signed in to need a yes first. Pictures of pages are off until turned on in
+  Settings, and need a yes each time.
+- If it fails three times in five minutes, pages open in the normal browser.
 
 ## The realistic voice and talking
 
@@ -34,13 +53,14 @@ Voices: Kokoro (Apache 2.0). Hearing: Moonshine and Silero (MIT).
 
 ## AI
 
-Settings, **AI assistant**. Groq needs a free key from console.groq.com. OpenRouter
-has a sign-in button. Ollama runs on this computer. "Add another service" takes
+Settings, **AI assistant**. "Get a key from Groq" opens Groq in a window inside
+Companion; sign in, make a key, press its Copy button, then **Use this key**.
+OpenRouter has a sign-in button. Ollama runs on this computer. "Add another service" takes
 any address that works like OpenAI's. AI is off until somebody chooses it.
 
 - Short, familiar requests never reach the AI. They are free and stay here.
 - The AI is told the name of the open screen and a list of parts it may ask for.
-  Letters, file names and money totals are sent only after a yes, each time.
+  Letters, file names, private web pages and money totals are sent only after a yes, each time.
 - It can use only the actions in `crates/ai/src/tools.rs`. None of them can run a
   command, send anything or move money.
 - Conversations are kept in memory only. Keys go in the GNOME keyring, or in a
@@ -48,7 +68,8 @@ any address that works like OpenAI's. AI is off until somebody chooses it.
 
 ## The PIN
 
-Money records are always encrypted, and loaded only while My Money is open. With
+Money records and saved passwords are always encrypted, and loaded only while they
+are being used. With
 a PIN they also need the PIN, or the recovery code shown when it was chosen.
 Without one, the computer's own sign-in is the only protection. A short PIN stops
 other people using this computer. It would not stop an expert who had copied the
@@ -56,7 +77,8 @@ files and had time to try every number.
 
 ## Build on Fedora
 
-    sudo dnf install cargo rust gcc gcc-c++ alsa-lib-devel rpm-build
+    sudo dnf install cargo rust gcc gcc-c++ alsa-lib-devel gtk3-devel webkit2gtk4.1-devel rpm-build
+    cargo build -p companion_browser           # SafeSerf
     cargo run -p companion_shell -- --window   # in a window, for testing
     ./packaging/build-rpm.sh                   # makes dist/*.rpm
 
@@ -80,7 +102,8 @@ Needs Rust 1.95 or newer (`rustc --version`). Use rustup if Fedora's is older.
 | `crates/platform` | The only code that talks to Fedora or Windows. Each function does one named thing; there is no general "run a command". |
 | `crates/voice` | The realistic voice, hearing, and their download. Linux only so far. |
 | `crates/ai` | AI services, keys, sign-in, and the complete list of actions an AI may ask for. |
-| `crates/shell` | The screens, the orb and the controls. |
+| `crates/browser` | SafeSerf's page engine, a separate program. Linux only so far. |
+| `crates/shell` | The screens and the controls. |
 | `packaging` | The Fedora package. |
 
 The program runs as two processes. One only watches, and makes sure the user
@@ -91,12 +114,12 @@ floating Home button on top.
 
 ## Not built yet
 
-See `ROADMAP.md`. For now SafeSerf opens the normal web browser with no added
-protection, and Email opens the email company's own web page.
+See `ROADMAP.md`. For now Email opens the email company's own web page.
 
 ## Windows 11
 
     rustup target add x86_64-pc-windows-gnu
     cargo build --release --target x86_64-pc-windows-gnu
 
-It compiles, but has not yet been run on a Windows computer.
+It compiles without SafeSerf's own engine, so web pages open in the usual browser.
+It has not yet been run on a Windows computer.

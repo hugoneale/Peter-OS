@@ -73,7 +73,14 @@ impl App {
     fn web_page_is_private(&self) -> Option<bool> {
         let page = self.web.page().filter(|page| self.page == Page::Internet && self.web.popup.is_none() && page.stopped.is_none())?;
         let site = host(&page.address)?;
-        Some(page.private || is_private_site(site))
+        Some(page.private || is_private_site(site) || self.settings.signed_in.iter().any(|known| known == site))
+    }
+
+    /// The website being shown and whether it is private. If either changes while
+    /// the AI waits for a page, it doesn't get that page.
+    pub fn web_place(&self) -> Option<(String, bool)> {
+        let private = self.web_page_is_private()?;
+        Some((host(&self.web.page()?.address)?.to_owned(), private))
     }
 
     pub fn part(&self, id: &str) -> Option<Part> {

@@ -2,14 +2,14 @@ use super::files::day;
 use crate::{
     app::{App, greeting},
     pages::settings::Part,
-    widgets::{self, Icon, Style},
+    widgets::{self, Icon},
 };
 use chrono::Local;
 use companion_core::{
     files::{Item, Kind, Search},
     intent::{self, Intent, Page},
 };
-use eframe::egui::{Align, Key, Layout, RichText, Ui};
+use eframe::egui::{Align, Layout, RichText, Ui};
 
 impl App {
     pub fn home_page(&mut self, ui: &mut Ui) {
@@ -33,7 +33,11 @@ impl App {
                 let time = now.format("%-I:%M %p").to_string();
                 ui.label(RichText::new(time).font(look.bold(92.0 * grow)).color(look.on_dark));
                 let date = now.format("%A %-d %B %Y").to_string();
-                ui.label(RichText::new(date).font(look.bold(34.0 * grow)).color(look.on_dark));
+                // On one line, however large the writing is.
+                let size = 34.0 * grow;
+                let wide = ui.painter().layout_no_wrap(date.clone(), look.bold(size), look.on_dark).size().x;
+                let size = size * (ui.available_width() / wide).min(1.0) * if wide > ui.available_width() { 0.98 } else { 1.0 };
+                ui.label(RichText::new(date).font(look.bold(size)).color(look.on_dark));
             });
         });
         ui.add_space(6.0);
@@ -55,27 +59,8 @@ impl App {
     /// One box for everything: files, the internet, and the assistant.
     fn home_search(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context) {
         let look = self.look;
-        let mut go = false;
-        ui.horizontal(|ui| {
-            let buttons = if self.can_talk() { 292.0 } else { 134.0 } * look.scale;
-            let width = ui.available_width() - buttons - 34.0;
-            let label = if self.brain.is_connected() { "Ask me anything, or search your files and the internet" } else { "Search your files and the internet, or tell me what to do" };
-            let typed = widgets::field(ui, &look, label, &mut self.ask, width, true);
-            go = typed.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            ui.vertical(|ui| {
-                ui.add_space(24.0 * look.scale + 6.0);
-                ui.horizontal(|ui| {
-                    go |= widgets::button(ui, &look, None, "Search", Style::Main).clicked();
-                    if self.is_talking() {
-                        if widgets::button(ui, &look, Some(Icon::Microphone), "End", Style::Plain).clicked() {
-                            self.end_talking("Goodbye. Press Talk whenever you need me.");
-                        }
-                    } else if self.can_talk() && widgets::button(ui, &look, Some(Icon::Microphone), "Speak", Style::Plain).clicked() {
-                        self.start_talking(ctx);
-                    }
-                });
-            });
-        });
+        let label = if self.brain.is_connected() { "Ask me anything, or search your files and the internet" } else { "Search your files and the internet, or tell me what to do" };
+        let go = widgets::search(ui, &look, label, &mut self.ask);
         if go {
             let text = std::mem::take(&mut self.ask);
             self.search_everything(&text, ctx);
@@ -136,7 +121,7 @@ impl App {
             notices.push((Icon::Power, "Plug in the computer", format!("The battery is at {percent}%"), None));
         }
         if self.brain.services.on && !self.brain.is_connected() && !self.brain.is_checking() {
-            notices.push((Icon::Orb, "Finish connecting the AI", format!("{} still needs something", self.brain.name()), Some(Part::Assistant)));
+            notices.push((Icon::Assistant, "Finish connecting the AI", format!("{} still needs something", self.brain.name()), Some(Part::Assistant)));
         }
         if companion_voice::Speech::POSSIBLE && !self.speech.is_ready() && self.download.is_none() {
             notices.push((Icon::Speaker, "Get the realistic voice", "So that we can talk".into(), Some(Part::Voice)));

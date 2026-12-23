@@ -4,13 +4,106 @@ Small releases, each usable on its own.
 
 | Release | What it adds |
 | --- | --- |
-| 0.2 | Background, orb, new menu, setup, realistic voice, talking, AI services, PIN, encrypted money records |
-| 0.3 | SafeSerf as a real browser: tabs, favourites grid, password manager. The AI may read the page as text, or see a picture if allowed. It never sees passwords |
-| 0.4 | "Is this a scam?" for messages, emails and websites. Automatic backups |
-| 0.5 | Email for BT, Yahoo, Gmail and others. Contents encrypted; the AI gets a summary only after a yes |
-| 0.6 | PDF viewer, simple photo editor, calendar and reminders |
-| 0.7 | Letters, spreadsheets and slides, on LibreOffice's engine behind our own simple screens, working with email |
-| 0.8 | Trusted helper, video calls, and simple controls for Wi-Fi, volume and printer |
+| 0.2 (done) | Background, new menu, setup, realistic voice, talking, AI services, PIN, encrypted money records |
+| 0.3 (this one) | SafeSerf as a real browser, saved passwords, the AI reading web pages, a sign-in window for AI services, the new Home page |
+| 0.4 | Connected devices, photo albums, automatic backups to a drive |
+| 0.5 | The print window, PDF viewer, "Is this a scam?" |
+| 0.6 | Email for BT, Yahoo, Gmail and others, with new messages shown on Home |
+| 0.7 | Calendar and reminders, with what is coming up shown on Home. Simple photo editor |
+| 0.8 | Letters, spreadsheets and slides, on LibreOffice's engine behind our own simple screens |
+| 0.9 | Trusted helper, video calls, and simple controls for Wi-Fi and volume |
+
+Connected devices come before backups because a backup needs somewhere to go. The
+PDF viewer comes with the print window because both draw the same pages.
+
+## 0.4 Connected devices
+
+**In My Files.** Anything plugged in appears at the top of My Files as a large
+tile with its own picture and plain name, such as "USB stick, 12 GB free". It
+appears by itself, and Companion says so. Opening it shows its files in the same
+way as every other folder.
+
+| Device | How it should work |
+| --- | --- |
+| USB sticks | Open, copy either way, "Safe to remove" |
+| External drives | The same, and may be chosen for backups |
+| SD cards | The same. If there are photographs, offer to copy the new ones |
+| Photo and video cameras | Show photographs and films, newest first. "Copy new ones to my Pictures". Never deletes from the camera |
+| Mobile phones | As for cameras. The phone has to be unlocked and must agree first, so Companion shows a picture of what to press, for Android and for iPhone |
+| Discs | Data and photo discs open like a folder, music discs play. Films on DVD need extra software that Fedora does not include, so Companion says so plainly |
+
+**Connected devices screen.** One list of everything connected, plugged in or
+wireless: storage, printers, headphones, keyboards. Each has one obvious action
+(Open, Safe to remove, Disconnect) and "Not working?" with short steps. "Connect
+something new" searches for Bluetooth devices and printers and explains each step.
+
+**Care needed**
+
+- Nothing on a device runs by itself. Programs on it cannot be opened from Companion.
+- Removing without "Safe to remove" gets a calm note about what may be missing.
+- Erasing a device is not offered.
+- A damaged or unreadable device is explained, never "repaired" by itself.
+
+## 0.4 Photo albums
+
+- An album is a real folder inside Pictures, so nothing is locked into Companion.
+  "New album" asks for a name and makes the folder.
+- Folders already in Pictures become albums by themselves, with their first
+  photograph on the cover.
+- The album's place is shown at the top, such as "Pictures › Christmas 2025", and
+  each part can be pressed to go back.
+- Add photographs by ticking them, then "Add to album", with the choice to copy or
+  move. Moving can be undone.
+- Rename an album. Removing one asks first, and the photographs stay in Pictures.
+- Copying from a camera or phone offers a new album named after the date.
+
+## 0.4 Automatic backups
+
+Choose a drive once. After that, letters, pictures and the encrypted records are
+copied whenever it is connected. Older copies are kept. Home shows a notice if no
+backup has happened for a month. Restoring shows what will come back first.
+
+## 0.5 The print window
+
+One window for every print, whatever it came from.
+
+- **Preview** of each page, at a size that can be read, with the number of pages
+  and sheets of paper.
+- **Where it came from**: "Printing from SafeSerf: bbc.co.uk", with that part's
+  colour and picture.
+- **Easier to read**: larger words, stronger contrast, black on white, no
+  background, colours that people with colour blindness can tell apart, or
+  patterns in place of colour. The preview changes at once.
+- **Copies, pages, both sides, colour or black** as large buttons.
+- **Printer**: the usual one is already chosen. Others show whether they are
+  ready, out of paper or switched off.
+- **Find a printer**: looks on the network and USB. Most printers from recent years
+  need no extra software.
+- **Help guide**: "What does it say on the front?" The make and model go into a
+  SafeSerf window, opened at the maker's own support page where it is known. The
+  steps stay beside it. A test page comes last.
+- Stop printing is always on show while something is printing.
+
+**Can it catch printing from other apps?** Yes, with a limit.
+
+- *Fedora*: the package can add a printer called "Companion", set as the usual one.
+  Anything sent to it opens this window first, then goes on to the real printer.
+  The printing system calls a small program for each job sent to that printer.
+- *Windows 11*: Microsoft has a supported way for an app to install its own
+  printer and open a window when something is sent to it.
+- *The limit*: an app that lets the user pick the real printer can still go straight
+  to it. Hiding the real printers could stop that, but would make a fault much
+  harder for a helper to mend, so it should stay a choice that is off to begin with.
+- From other apps the pages arrive already laid out. Contrast, colour and overall
+  size can change, but not the size of the words alone.
+
+## 0.6 and 0.7 Notifications and upcoming
+
+The panel is on Home from 0.3 and shows things about the computer. Email adds new
+messages from people the user knows. The calendar adds appointments, birthdays and
+medicine reminders for today and tomorrow. At most three show at once, the most
+pressing first, and pressing one opens it. With a PIN chosen, Home shows how many
+messages there are but not who sent them.
 
 ## Later: add-on store
 
@@ -30,4 +123,5 @@ file in `crates/shell/src/pages`, and the AI reads only parts listed in
 ## Before anybody else relies on it
 
 Test with older people and with a screen reader, on real Fedora computers. Have
-the PIN, passwords and email reviewed by somebody independent. Run it on Windows.
+the PIN, passwords, SafeSerf and email reviewed by somebody independent. Run it on
+Windows, where SafeSerf still needs its own page engine.

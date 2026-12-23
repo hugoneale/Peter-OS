@@ -15,6 +15,7 @@ enum Press {
     Go,
     Favourite,
     Large,
+    Ask,
 }
 
 impl App {
@@ -48,6 +49,7 @@ impl App {
         if let Some(stopped) = &page.stopped {
             return in_scroll(ui, |ui| self.stopped_page(ui, stopped.clone(), &ctx));
         }
+        self.ask_row(ui, &ctx);
         self.banners(ui, &ctx);
         let space = ui.available_rect_before_wrap();
         ui.painter().rect_filled(space, 0.0, Color32::WHITE);
@@ -90,11 +92,19 @@ impl App {
                 });
             }
             let favourite = self.web.favourites.has(&page.address);
-            let star = if favourite { "Saved ★" } else { "Save ☆" };
+            let star = if favourite { "Saved" } else { "Save" };
             let large = if self.web.large { "Smaller" } else { "Full page" };
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if widgets::small(ui, &look, large, look.navigation, look.on_dark).clicked() {
                     press = Some(Press::Large);
+                }
+                if self.brain.is_connected() {
+                    let on = self.web.asking.is_some();
+                    let ask = widgets::small(ui, &look, "Ask", if on { look.accent } else { look.navigation }, if on { look.ink } else { look.on_dark });
+                    ask.widget_info(|| WidgetInfo::selected(Role::Button, true, on, "Ask the AI about this page"));
+                    if ask.clicked() {
+                        press = Some(Press::Ask);
+                    }
                 }
                 if widgets::small(ui, &look, "Print", look.navigation, look.on_dark).clicked() {
                     press = Some(Press::Say(Command::Print { tab }));
@@ -111,7 +121,7 @@ impl App {
                 if !self.web.editing {
                     self.web.typed.clone_from(&page.address);
                 }
-                let box_ = widgets::address_box(ui, &look, &mut self.web.typed);
+                let box_ = widgets::address_box(ui, &look, &mut self.web.typed, "Address, or words to look for");
                 self.web.editing = box_.has_focus() || box_.lost_focus() && self.web.typed != page.address;
                 if box_.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     press = Some(Press::Go);
@@ -139,6 +149,7 @@ impl App {
                 let typed = self.web.typed.clone();
                 self.search_or_open(&typed, ctx);
             }
+            Some(Press::Ask) => self.web.asking = if self.web.asking.is_some() { None } else { Some(String::new()) },
             Some(Press::Large) => self.web.large = !self.web.large,
             Some(Press::Favourite) => {
                 if self.web.favourites.has(&page.address) {
@@ -151,6 +162,27 @@ impl App {
                 self.save_favourites();
             }
         }
+    }
+
+    /// Questions about the page, for people who would rather type than talk.
+    fn ask_row(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context) {
+        let Some(mut question) = self.web.asking.take() else { return };
+        let look = self.look;
+        let (mut ask, mut about) = (false, false);
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                about = widgets::small(ui, &look, "What does it say?", look.navigation, look.on_dark).clicked();
+                ask = widgets::small(ui, &look, "Ask now", look.accent, look.ink).clicked();
+                let typed = widgets::address_box(ui, &look, &mut question, "Type a question about this page");
+                ask |= typed.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            });
+        });
+        if about {
+            self.ask_ai("What is this page about? Tell me the main points simply.", ctx);
+        } else if ask && !question.trim().is_empty() {
+            self.ask_ai(&std::mem::take(&mut question), ctx);
+        }
+        self.web.asking = Some(question);
     }
 
     fn save_favourites(&mut self) {
@@ -247,16 +279,7 @@ impl App {
         let ctx = ui.ctx().clone();
         ui.spacing_mut().item_spacing = vec2(14.0, 12.0);
         widgets::heading(ui, &look, "SafeSerf");
-        let mut go = false;
-        ui.horizontal(|ui| {
-            let width = ui.available_width() - 160.0 * look.scale;
-            let typed = widgets::field(ui, &look, "What are you looking for?", &mut self.web.typed, width, true);
-            go = typed.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            ui.vertical(|ui| {
-                ui.add_space(24.0 * look.scale + 6.0);
-                go |= widgets::button(ui, &look, None, "Search", Style::Main).clicked();
-            });
-        });
+        let go = widgets::search(ui, &look, "What are you looking for?", &mut self.web.typed);
         if go {
             let typed = std::mem::take(&mut self.web.typed);
             return self.search_or_open(&typed, &ctx);
@@ -379,6 +402,7 @@ impl App {
         let Some(popup) = &self.web.popup else { return };
         let look = self.look;
         let (tab, title, help, copied) = (popup.tab, popup.title.clone(), popup.help.clone(), popup.copied.is_some());
+        let site = popup.site.clone();
         let whole = ctx.content_rect();
         let area = whole.shrink2(vec2(70.0, 34.0));
         let (mut close, mut take) = (false, false);
@@ -394,7 +418,8 @@ impl App {
                         ui.set_width(ui.available_width() - 330.0 * look.scale);
                         ui.spacing_mut().item_spacing.y = 2.0;
                         widgets::ink(ui, &look, &title, 26.0, true);
-                        widgets::ink(ui, &look, &help, 18.0, false);
+                        widgets::ink(ui, &look, if copied { "You have copied a key. Press Use this key to finish." } else { &help }, 18.0, false);
+                        widgets::ink(ui, &look, &format!("You are on {site}"), 18.0, true);
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         close = widgets::button(ui, &look, None, "Close", Style::Outline).clicked();

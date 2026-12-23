@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-cargo build --release --locked -p companion_shell
+cargo build --release --locked -p companion_shell -p companion_browser
 mkdir -p dist
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

@@ -287,6 +287,42 @@ fn the_ai_must_ask_before_it_reads_a_letter() {
 }
 
 #[test]
+fn favourites_can_be_taken_out_and_stay_out() {
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    press(&mut harness, "SafeSerf");
+    harness.get_by_label_contains("NHS, favourite");
+    press(&mut harness, "Remove NHS");
+    drop(harness);
+    let mut harness = computer.open();
+    press(&mut harness, "SafeSerf");
+    assert!(harness.query_by_label_contains("NHS, favourite").is_none());
+    harness.get_by_label_contains("GOV.UK, favourite");
+}
+
+#[test]
+fn private_web_pages_need_a_yes_and_no_page_is_offered_when_turned_off() {
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    press(&mut harness, "SafeSerf");
+    let mut show = |address: &str, private: bool| {
+        let app = harness.state_mut();
+        app.web.pages = vec![crate::web::Page { tab: 1, address: address.into(), title: "Secret title".into(), private, ..Default::default() }];
+        app.web.current = Some(1);
+        (app.part("web-page").map(|part| part.private), app.part("web-picture").map(|part| part.private), app.web_place())
+    };
+    assert_eq!(show("https://www.bbc.co.uk/news", false).0, Some(false));
+    assert_eq!(show("https://www.bbc.co.uk/news", true).0, Some(true));
+    assert_eq!(show("https://online.lloydsbank.co.uk/", false).0, Some(true));
+    assert_eq!(show("https://email.bt.com/mail/", false).0, Some(true));
+    assert_eq!(show("https://www.bbc.co.uk/news", false).1, None);
+    harness.state_mut().settings.ai_sees_web = true;
+    assert_eq!(harness.state().part("web-picture").map(|part| part.private), Some(true));
+    harness.state_mut().settings.ai_reads_web = false;
+    assert!(harness.state().part("web-page").is_none());
+}
+
+#[test]
 fn every_button_has_a_name() {
     let computer = Computer::new(ready());
     let mut harness = computer.open();

@@ -27,7 +27,7 @@ impl Part {
         (Self::Reading, Icon::Eye, "Size and reading", "Bigger writing, clearer letters, your name"),
         (Self::Looks, Icon::Palette, "Colours and pictures", "Theme, background and menu colours"),
         (Self::Voice, Icon::Speaker, "Voice and talking", "Reading aloud, and who I sound like"),
-        (Self::Assistant, Icon::Orb, "AI assistant", "Which AI helps you, and what it may see"),
+        (Self::Assistant, Icon::Assistant, "AI assistant", "Which AI helps you, and what it may see"),
         (Self::Privacy, Icon::Lock, "Privacy and PIN", "Keep your records to yourself"),
         (Self::Starting, Icon::Power, "Starting up", "Open Companion with the computer"),
     ];
@@ -242,7 +242,7 @@ impl App {
             } else {
                 vec![
                     format!("What you type or say to me is sent to {name}, with the name of the screen you are on."),
-                    "Web pages you ask about are read too, but never your bank, email or sign-in pages unless you say yes.".into(),
+                    "Web pages you ask about are read too, but not your bank, email or websites you sign in to, unless you say yes.".into(),
                     "Your letters, file names and money totals are sent only if you say yes each time.".into(),
                     "Your name, your PIN, your passwords, your keys and your photographs are never sent.".into(),
                     format!("{name} has its own rules about what it keeps. You can read them on its website."),
@@ -302,7 +302,7 @@ impl App {
             }
             if let Some(page) = service.key_page() {
                 let style = if service.can_sign_in() { Style::Outline } else { Style::Main };
-                if widgets::button(ui, &look, Some(Icon::Globe), &format!("1. Get a key from {}", service.name), style).clicked() {
+                if widgets::button(ui, &look, Some(Icon::Globe), &format!("Get a key from {}", service.name), style).clicked() {
                     let title = format!("Get a key from {}", service.name);
                     let help = "Sign in, make a key, then press its Copy button. I will do the rest.";
                     if !self.web.open_popup(page, &title, help, true, ctx) {
@@ -313,8 +313,8 @@ impl App {
                     }
                 }
             }
-            widgets::secret(ui, &look, "2. Or paste a key here", &mut self.brain.form.key, 620.0);
-            if widgets::button(ui, &look, None, "3. Connect", Style::Plain).clicked() {
+            widgets::secret(ui, &look, "Or paste a key here", &mut self.brain.form.key, 620.0);
+            if widgets::button(ui, &look, None, "Connect", Style::Plain).clicked() {
                 let key = std::mem::take(&mut self.brain.form.key);
                 self.use_key(key, ctx);
             }

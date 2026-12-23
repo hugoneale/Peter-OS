@@ -22,10 +22,9 @@ pub enum Icon {
     Power,
     /// The normal desktop: the Windows sign there, a screen elsewhere.
     Desktop,
-    Microphone,
     Mail,
     Lock,
-    Orb,
+    Assistant,
     Eye,
     Speaker,
     Palette,
@@ -141,7 +140,7 @@ impl Icon {
                 painter.rect_filled(body, 0.08 * size, colour);
                 line(&[(0.3, 0.48), (0.3, 0.3), (0.38, 0.14), (0.5, 0.1), (0.62, 0.14), (0.7, 0.3), (0.7, 0.48)]);
             }
-            Self::Orb => {
+            Self::Assistant => {
                 circle(0.5, 0.5, 0.4);
                 dot(0.38, 0.36, 0.1);
                 line(&[(0.36, 0.7), (0.5, 0.76), (0.64, 0.7)]);
@@ -161,19 +160,6 @@ impl Icon {
                 dot(0.62, 0.32, 0.08);
                 dot(0.7, 0.58, 0.08);
                 dot(0.36, 0.64, 0.08);
-            }
-            Self::Microphone => {
-                let body = Rect::from_min_size(at(0.35, 0.06), vec2(0.3, 0.5) * size);
-                painter.rect_filled(body, 0.15 * size, colour);
-                let points: Vec<_> = (0..=12)
-                    .map(|i| {
-                        let a = i as f32 / 12.0 * std::f32::consts::PI;
-                        (0.5 + 0.3 * a.cos(), 0.44 + 0.3 * a.sin())
-                    })
-                    .collect();
-                line(&points);
-                line(&[(0.5, 0.74), (0.5, 0.92)]);
-                line(&[(0.32, 0.92), (0.68, 0.92)]);
             }
         }
     }
@@ -464,14 +450,15 @@ pub fn tab(ui: &mut Ui, look: &Look, title: &str, here: bool, width: f32) -> (bo
 }
 
 /// Fills the rest of the row.
-pub fn address_box(ui: &mut Ui, look: &Look, text: &mut String) -> Response {
+pub fn address_box(ui: &mut Ui, look: &Look, text: &mut String, label: &str) -> Response {
     let edit = TextEdit::singleline(text)
         .font(look.text(18.0))
         .text_color(look.ink)
         .margin(Margin::symmetric(12, 11))
+        .hint_text(RichText::new(label).color(look.ink))
         .desired_width(ui.available_width() - 6.0);
     let response = ui.add(edit);
-    ui.ctx().accesskit_node_builder(response.id, |node| node.set_label("Web address, or what you are looking for"));
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(label));
     if response.gained_focus() {
         // The old address is replaced by whatever is typed next.
         if let Some(mut state) = egui::text_edit::TextEditState::load(ui.ctx(), response.id) {
@@ -491,6 +478,8 @@ pub fn banner(ui: &mut Ui, look: &Look, fill: Color32, ink: Color32, text: &str,
     Frame::new().fill(fill).corner_radius(9).stroke(Stroke::new(1.5, look.accent_soft)).inner_margin(Margin::symmetric(12, 6)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
+            // As tall as the buttons, so the words sit level with them.
+            ui.set_row_height(18.0 * look.scale + 20.0);
             ui.label(RichText::new(text).font(look.bold(18.0)).color(ink));
             for (index, answer) in answers.iter().enumerate() {
                 if small(ui, look, answer, look.surface, look.ink).clicked() {
@@ -534,4 +523,22 @@ pub fn row(ui: &mut Ui, look: &Look, icon: Icon, title: &str, about: &str, actio
     ui.painter().galley(pos2(rect.right() - 12.0 - end.size().x, rect.center().y - end.size().y / 2.0), end, look.good);
     focus_ring(ui, look, &response, 9.0);
     response
+}
+
+/// A box as wide as the screen allows, with Search at its end. Returns whether to search.
+pub fn search(ui: &mut Ui, look: &Look, label: &str, text: &mut String) -> bool {
+    let id = ui.scope_id().with(label);
+    let button_width = ui.data(|data| data.get_temp(id)).unwrap_or(130.0 * look.scale);
+    ui.horizontal(|ui| {
+        let width = ui.available_width() - button_width - ui.spacing().item_spacing.x;
+        let typed = field(ui, look, label, text, width, true);
+        let entered = typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let pressed = ui.vertical(|ui| {
+            ui.add_space(24.0 * look.scale + 6.0);
+            button(ui, look, None, "Search", Style::Main)
+        });
+        ui.data_mut(|data| data.insert_temp(id, pressed.inner.rect.width()));
+        entered || pressed.inner.clicked()
+    })
+    .inner
 }

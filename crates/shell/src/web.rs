@@ -55,6 +55,8 @@ pub struct Popup {
     pub tab: Tab,
     pub title: String,
     pub help: String,
+    /// The website being shown, so that the user can check it.
+    pub site: String,
     /// Offers to use a key as soon as one is copied.
     pub wants_key: bool,
     pub copied: Option<String>,
@@ -81,6 +83,8 @@ pub struct Web {
     pub popup: Option<Popup>,
     pub focused: bool,
     pub large: bool,
+    /// A question about the page, while the box for one is open.
+    pub asking: Option<String>,
     /// Where this frame wants the page, and where it is now.
     wanted: Option<(Tab, Rect)>,
     shown: Option<Command>,
@@ -107,6 +111,7 @@ impl Web {
             popup: None,
             focused: false,
             large: false,
+            asking: None,
             wanted: None,
             shown: None,
         }
@@ -226,7 +231,7 @@ impl Web {
         }
         self.close_popup();
         let tab = self.new_tab();
-        self.popup = Some(Popup { tab, title: title.into(), help: help.into(), wants_key, copied: None });
+        self.popup = Some(Popup { tab, title: title.into(), help: help.into(), site: host(address).unwrap_or_default().into(), wants_key, copied: None });
         self.tell(&Command::Open { tab, address: address.into(), accepted: false });
         self.tell(&Command::WatchCopying(wants_key));
         true
@@ -329,7 +334,12 @@ impl App {
             }
             Event::Closed { tab } => self.web.closed(tab),
             Event::Changed { tab, address, title, loading, back, forward } => {
+                if let Some(popup) = self.web.popup.as_mut().filter(|popup| popup.tab == tab) {
+                    popup.site = host(&address).unwrap_or_default().into();
+                }
                 let Some(page) = self.web.get(tab) else { return };
+                // An empty page shows the favourites instead.
+                let address = if address == "about:blank" { String::new() } else { address };
                 if host(&page.address) != host(&address) {
                     page.private = false;
                     page.warning = None;
@@ -345,6 +355,10 @@ impl App {
             Event::SignedIn { tab, login } => {
                 let popup = self.web.popup.as_ref().is_some_and(|popup| popup.tab == tab);
                 let known = self.web.logins.as_ref().is_some_and(|logins| logins.0.contains(&login));
+                if !popup && !self.settings.signed_in.contains(&login.host) {
+                    self.settings.signed_in.push(login.host.clone());
+                    self.settings_changed(ctx);
+                }
                 if !popup && !known && !self.settings.never_save.contains(&login.host) {
                     self.web.offer = Some(login);
                 }
@@ -392,6 +406,8 @@ impl App {
     pub fn forget_web(&mut self, ctx: &Context) {
         if self.web.start(ctx) {
             self.web.tell(&Command::ForgetEverything);
+            self.settings.signed_in.clear();
+            self.settings_changed(ctx);
             for tab in self.web.pages.iter().map(|page| page.tab).collect::<Vec<_>>() {
                 self.web.close_tab(tab);
             }

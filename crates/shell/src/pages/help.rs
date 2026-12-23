@@ -121,7 +121,7 @@ impl App {
     pub fn guide(&self, ui: &mut Ui) {
         let look = self.look;
         let (now, next) = match self.page {
-            Page::Home => ("This is the main screen.", "Press one of the large buttons, or type what you need and press Ask."),
+            Page::Home => ("This is the main screen.", "Press one of the large buttons, or type what you need and press Search."),
             Page::Internet => ("You can look things up on the internet.", "Type what you are looking for, then press Search the internet."),
             Page::Money => ("These are your money records.", "Press Add money spent to write something down."),
             Page::Documents if self.letter.is_some() => ("We are writing your letter.", "Press on the page and type. Press Finish when you are done."),

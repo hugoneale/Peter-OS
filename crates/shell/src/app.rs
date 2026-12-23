@@ -99,6 +99,8 @@ pub struct App {
     pub brain: Brain,
     /// SafeSerf has handed over what the AI asked for.
     pub carry_on: bool,
+    /// Room for what the assistant last said.
+    bar_height: f32,
     pub store: Store,
     caption: String,
     voice: Voice,
@@ -154,6 +156,7 @@ impl App {
             vault_used: Instant::now(),
             ledger_open: false,
             carry_on: false,
+            bar_height: 100.0,
             brain: Brain::new(services, data.to_owned(), ctx),
             store,
             caption: String::new(),
@@ -672,8 +675,9 @@ impl App {
                 .show_separator_line(false)
                 .frame(Frame::new().fill(look.navigation.gamma_multiply(look.panel_strength)).inner_margin(Margin::symmetric(12, 14)))
                 .show(ui, |ui| self.navigation(ui));
+            self.bar_height = self.bar_height.clamp(100.0 * look.scale, (ui.available_height() * 0.36).max(100.0 * look.scale));
             Panel::bottom("assistant")
-                .exact_size(100.0 * look.scale)
+                .exact_size(self.bar_height)
                 .resizable(false)
                 .show_separator_line(false)
                 .frame(Frame::new().fill(look.navigation.gamma_multiply(look.panel_strength)).inner_margin(Margin::symmetric(24, 12)))
@@ -777,11 +781,17 @@ impl App {
         let column = Layout::top_down(Align::Min);
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(vec2(text, height), column, |ui| {
-                ui.set_min_size(vec2(text, height));
+                ui.set_min_width(text);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let state = format!("Your assistant: {}", mood.label());
                 ui.label(RichText::new(state).font(look.bold(17.0)).color(look.accent_words));
-                let words = ui.label(RichText::new(&self.caption).font(look.text(19.0)).color(look.on_dark));
+                // The bar grows for long answers, and very long ones can be scrolled.
+                let used = ui.min_rect().height() + 4.0;
+                let words = ScrollArea::vertical().id_salt("caption").max_height(height - used).show(ui, |ui| {
+                    ui.label(RichText::new(&self.caption).font(look.text(19.0)).color(look.on_dark))
+                });
+                self.bar_height = 24.0 + used + words.content_size.y + 2.0;
+                let words = words.inner;
                 // Screen readers announce each new message by themselves.
                 ui.ctx().accesskit_node_builder(words.id, |node| node.set_live(egui::accesskit::Live::Polite));
             });
@@ -810,8 +820,11 @@ impl App {
             });
             ui.allocate_ui_with_layout(vec2(clock, height), column, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                let time = Local::now().format("%-I:%M %p").to_string();
-                ui.label(RichText::new(time).font(look.bold(20.0)).color(look.on_dark));
+                // Home has a much larger clock of its own.
+                if self.page != Page::Home || !self.settings.setup_done {
+                    let time = Local::now().format("%-I:%M %p").to_string();
+                    ui.label(RichText::new(time).font(look.bold(20.0)).color(look.on_dark));
+                }
                 if let Some(battery) = self.battery {
                     let low = battery.percent <= 15 && !battery.charging;
                     let text = match (low, battery.charging) {

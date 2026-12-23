@@ -25,6 +25,7 @@ named buttons that never move. The normal desktop is always one button away.
 
 %install
 install -Dm755 %{companion_source}/target/release/CompanionDesktop %{buildroot}%{_bindir}/companion-desktop
+install -Dm755 %{companion_source}/target/release/companion-safeserf %{buildroot}%{_libexecdir}/companion-desktop/companion-safeserf
 install -Dm644 %{companion_source}/packaging/companion-desktop.desktop %{buildroot}%{_datadir}/applications/companion-desktop.desktop
 install -Dm644 %{companion_source}/assets/icon.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/companion-desktop.png
 install -Dm644 %{companion_source}/assets/AtkinsonHyperlegible-OFL.txt %{buildroot}%{_datadir}/licenses/companion-desktop/AtkinsonHyperlegible-OFL.txt
@@ -35,6 +36,7 @@ done
 
 %files
 %{_bindir}/companion-desktop
+%{_libexecdir}/companion-desktop/
 %{_datadir}/applications/companion-desktop.desktop
 %{_datadir}/icons/hicolor/256x256/apps/companion-desktop.png
 %license %{_datadir}/licenses/companion-desktop/
