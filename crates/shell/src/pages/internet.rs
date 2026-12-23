@@ -44,6 +44,7 @@ impl App {
         self.browser_bars(ui, &ctx);
         let Some(page) = self.web.page().cloned() else { return };
         if page.address.is_empty() && page.stopped.is_none() && !page.loading {
+            self.banners(ui, &ctx);
             return in_scroll(ui, |ui| self.start_page(ui));
         }
         if let Some(stopped) = &page.stopped {

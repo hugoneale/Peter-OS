@@ -17,7 +17,7 @@ use webkit2gtk::{
     ResponsePolicyDecision, ScriptDialogType, SnapshotOptions, SnapshotRegion, UserContentInjectedFrames,
     UserContentManager, UserScript, UserScriptInjectionTime, WebContext, WebView, WebsiteDataManager, WebsiteDataTypes,
     CookieManagerExt, DownloadExt, NavigationPolicyDecisionExt, PermissionRequestExt, PolicyDecisionExt, PrintOperationExt,
-    ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, UserContentManagerExt, WebContextExt, WebViewExt,
+    ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, URIResponseExt, UserContentManagerExt, WebContextExt, WebViewExt,
     WebsiteDataManagerExt, WebsiteDataManagerExtManual,
 };
 
@@ -397,6 +397,15 @@ impl Browser {
             let Some(response) = decision.downcast_ref::<ResponsePolicyDecision>() else { return false };
             if response.is_mime_type_supported() {
                 return false;
+            }
+            let answer = decision.downcast_ref::<ResponsePolicyDecision>().and_then(|decision| decision.response());
+            if answer.as_ref().is_some_and(|answer| answer.status_code() >= 400) {
+                // An error, not a file.
+                decision.ignore();
+                let address = answer.and_then(|answer| answer.uri()).unwrap_or_default().into();
+                let why = "I could not open this page. The address may be wrong, or the internet may be off.".into();
+                tell(&Event::Stopped { tab, address, why, can_accept: false });
+                return true;
             }
             decision.download();
             return true;
