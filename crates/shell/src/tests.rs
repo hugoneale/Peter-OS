@@ -1,0 +1,240 @@
+//! Drives the real interface through the same names a screen reader uses.
+
+use crate::app::App;
+use companion_core::{
+    intent::Page,
+    money::Direction,
+    settings::{Profile, Settings},
+    storage::Store,
+};
+use companion_platform::Folders;
+use eframe::egui;
+use egui_kittest::{Harness, kittest::Queryable};
+use std::{fs, path::Path, time::Duration};
+
+const PLACES: [&str; 12] = [
+    "Home", "SafeSerf", "My Money", "Documents", "Spreadsheets", "Presentations", "Photos", "My Files", "Help",
+    "Settings", "Turn off", companion_platform::LEAVE_BUTTON,
+];
+
+struct Computer {
+    dir: tempfile::TempDir,
+}
+
+impl Computer {
+    fn new(settings: Settings) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        Store::new(dir.path().join("data")).save("settings", &settings).unwrap();
+        for name in ["Documents/Electricity bill March.pdf", "Documents/Letter to the council.docx", "Documents/Household.xlsx", "Documents/setup.exe", "Pictures/note.txt"] {
+            let path = dir.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"x").unwrap();
+        }
+        for (i, name) in ["Garden", "Beach", "Birthday", "Walk", "Christmas", "Grandchildren", "Boat"].iter().enumerate() {
+            let shade = |x: u32, y: u32| {
+                let sky = y < 180 + ((x as f32 / 60.0 + i as f32).sin() * 40.0) as u32;
+                let base = if sky { [120 + 15 * i as u8, 170, 220] } else { [60, 110 + 12 * i as u8, 70] };
+                image::Rgb(base.map(|c| c.saturating_add((y / 12) as u8)))
+            };
+            image::RgbImage::from_fn(600, 400, shade).save(dir.path().join(format!("Pictures/{name}.png"))).unwrap();
+        }
+        Self { dir }
+    }
+
+    fn open(&self) -> Harness<'static, App> {
+        let root = self.dir.path().to_owned();
+        let folder = |name: &str| Some(root.join(name));
+        let folders = Folders { documents: folder("Documents"), pictures: folder("Pictures"), downloads: None, desktop: None };
+        let data = root.join("data");
+        let mut harness = Harness::builder()
+            .with_size([1280.0, 760.0])
+            .with_max_steps(8)
+            .build_eframe(move |cc| App::new(&cc.egui_ctx, &data, folders));
+        settle(&mut harness);
+        harness
+    }
+
+    fn data(&self) -> std::path::PathBuf {
+        self.dir.path().join("data")
+    }
+}
+
+/// The sphere never stops moving, so a fixed number of frames is used.
+fn settle(harness: &mut Harness<'_, App>) {
+    for _ in 0..40 {
+        harness.run_steps(2);
+        if !harness.state().is_looking_for_files() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    harness.run_steps(3);
+}
+
+fn press(harness: &mut Harness<'_, App>, label: &str) {
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, label).click();
+    settle(harness);
+}
+
+fn ready() -> Settings {
+    Settings { setup_done: true, ..Settings::default() }
+}
+
+#[test]
+fn navigation_never_moves() {
+    for profile in Profile::ALL {
+        let mut settings = ready();
+        settings.apply_profile(profile);
+        let computer = Computer::new(settings);
+        let mut harness = computer.open();
+        let places = |h: &Harness<'_, App>| {
+            PLACES.map(|name| h.get_by_role_and_label(egui::accesskit::Role::Button, name).rect())
+        };
+        let at_first = places(&harness);
+        assert!(at_first.iter().all(|rect| rect.bottom() <= 760.0 && rect.height() >= 36.0), "{profile:?}: {at_first:?}");
+        assert!(at_first.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()));
+        for name in &PLACES[..10] {
+            press(&mut harness, name);
+            assert_eq!(places(&harness), at_first, "{profile:?} on {name}");
+            // The assistant stays along the bottom, and the page keeps its room.
+            let bar = harness.get_by_label_contains("Your assistant:").rect();
+            assert!(bar.width() > 150.0 && bar.top() > 580.0 && bar.bottom() < 760.0, "{profile:?} on {name}: {bar:?}");
+        }
+    }
+}
+
+#[test]
+fn normal_windows_is_two_presses_from_every_screen() {
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    for name in &PLACES[..10] {
+        press(&mut harness, name);
+        press(&mut harness, companion_platform::LEAVE_BUTTON);
+        press(&mut harness, "Stay here");
+    }
+    press(&mut harness, companion_platform::LEAVE_BUTTON);
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Yes, go back").click();
+    harness.step();
+    let commands = &harness.output().viewport_output[&egui::ViewportId::ROOT].commands;
+    assert!(commands.contains(&egui::ViewportCommand::Close), "{commands:?}");
+}
+
+#[test]
+fn money_is_saved_and_can_be_undone() {
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    press(&mut harness, "My Money");
+    press(&mut harness, "Add money spent");
+    harness.get_by_label("What was it for?").focus();
+    harness.run_steps(2);
+    harness.get_by_label("What was it for?").type_text("Groceries");
+    harness.run_steps(2);
+    harness.get_by_label("How much, in pounds?").focus();
+    harness.run_steps(2);
+    harness.get_by_label("How much, in pounds?").type_text("42.50");
+    settle(&mut harness);
+    press(&mut harness, "Save");
+    let saved = fs::read_to_string(computer.data().join("money.json")).unwrap();
+    assert!(saved.contains("Groceries") && saved.contains("4250"), "{saved}");
+    drop(harness);
+
+    let mut harness = computer.open();
+    press(&mut harness, "My Money");
+    press(&mut harness, "Undo");
+    assert!(harness.state().ledger.entries.is_empty());
+}
+
+#[test]
+fn a_letter_saves_itself_and_comes_back() {
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    press(&mut harness, "Documents");
+    press(&mut harness, "Write a letter");
+    harness.get_by_label("Your letter").focus();
+    harness.run_steps(2);
+    harness.get_by_label("Your letter").type_text("My bins were missed.");
+    harness.run_steps(2);
+    // Leaving the screen saves straight away.
+    press(&mut harness, "Home");
+    let folder = computer.dir.path().join("Documents/Companion Letters");
+    let letter = fs::read_dir(folder).unwrap().next().unwrap().unwrap().path();
+    assert!(fs::read_to_string(letter).unwrap().contains("My bins were missed."));
+    drop(harness);
+
+    let mut harness = computer.open();
+    press(&mut harness, "Help");
+    press(&mut harness, "What was I doing?");
+    assert!(harness.state().letter.is_some() && harness.state().page == Page::Documents);
+}
+
+#[test]
+fn asking_in_words_finds_a_file_and_never_a_program() {
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    let ctx = harness.ctx.clone();
+    harness.state_mut().request("Where did I save my electricity bill?", &ctx);
+    settle(&mut harness);
+    harness.get_by_label("Open Electricity bill March");
+    assert!(harness.query_by_label("Open Household").is_none());
+    assert!(harness.state().files.iter().all(|file| file.name != "setup"));
+}
+
+#[test]
+fn every_button_has_a_name() {
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    for name in &PLACES[..10] {
+        press(&mut harness, name);
+        for node in harness.query_all_by(|node| node.role() == egui::accesskit::Role::Button) {
+            use egui_kittest::kittest::NodeT;
+            let label = node.accesskit_node().label().unwrap_or_default();
+            assert!(!label.trim().is_empty(), "a button on {name} has no name");
+        }
+    }
+}
+
+/// Saves a picture of every screen. Run with:
+/// `SCREENS=folder cargo test -p companion_shell -- --ignored`
+#[test]
+#[ignore = "needs a graphics driver"]
+fn pictures_of_every_screen() {
+    let out = std::env::var("SCREENS").unwrap_or_else(|_| "screens".into());
+    fs::create_dir_all(&out).unwrap();
+    let snap = |harness: &mut Harness<'_, App>, name: &str| {
+        harness.run_steps(2);
+        harness.render().unwrap().save(Path::new(&out).join(format!("{name}.png"))).unwrap();
+    };
+    let computer = Computer::new(Settings::default());
+    let mut harness = computer.open();
+    snap(&mut harness, "0-welcome");
+    press(&mut harness, "Next");
+    snap(&mut harness, "0-start");
+
+    for profile in Profile::ALL {
+        let mut settings = ready();
+        settings.name = "Margaret".into();
+        settings.apply_profile(profile);
+        let computer = Computer::new(settings);
+        let mut harness = computer.open();
+        let day = companion_core::intent::today();
+        let ledger = &mut harness.state_mut().ledger;
+        ledger.add(day, "Pension", 92_000, Direction::In);
+        ledger.add(day, "Electricity", 8_640, Direction::Out);
+        ledger.add(day, "Groceries", 5_215, Direction::Out);
+        ledger.set_budget(Some(60_000));
+        for name in &PLACES[..10] {
+            press(&mut harness, name);
+            for _ in 0..30 {
+                std::thread::sleep(Duration::from_millis(10));
+                harness.run_steps(1);
+            }
+            snap(&mut harness, &format!("{profile:?}-{name}"));
+        }
+        press(&mut harness, companion_platform::LEAVE_BUTTON);
+        snap(&mut harness, &format!("{profile:?}-dialog"));
+        press(&mut harness, "Stay here");
+        press(&mut harness, "Documents");
+        press(&mut harness, "Write a letter");
+        snap(&mut harness, &format!("{profile:?}-letter"));
+    }
+}

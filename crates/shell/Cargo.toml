@@ -1,0 +1,25 @@
+[package]
+name = "companion_shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "CompanionDesktop"
+path = "src/main.rs"
+
+[dependencies]
+companion_core.workspace = true
+companion_platform.workspace = true
+chrono.workspace = true
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "glow", "wgpu", "default_fonts", "x11", "wayland"] }
+egui_extras = { version = "0.38", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "webp"] }
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["wgpu", "eframe"] }
+tempfile = "3"
+
+[target.'cfg(windows)'.build-dependencies]

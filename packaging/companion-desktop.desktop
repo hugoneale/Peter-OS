@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Companion Desktop
+Comment=A calm, simple way to use this computer
+Exec=companion-desktop
+Icon=companion-desktop
+Terminal=false
+StartupWMClass=CompanionDesktop
+Categories=Utility;Accessibility;

@@ -1,0 +1,12 @@
+//! Platform-independent logic for Companion Desktop. Nothing here touches the
+//! screen or the operating system beyond plain file access.
+
+pub mod activity;
+pub mod files;
+pub mod intent;
+pub mod letters;
+pub mod money;
+pub mod settings;
+pub mod storage;
+pub mod supervise;
+pub mod web;

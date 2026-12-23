@@ -1,0 +1,141 @@
+use crate::{
+    app::App,
+    widgets::{self, Icon, Style},
+};
+use companion_core::intent::Page;
+use eframe::egui::Ui;
+
+struct Lesson {
+    title: &'static str,
+    about: &'static str,
+    icon: Icon,
+    steps: &'static [&'static str],
+}
+
+const LESSONS: [Lesson; 4] = [
+    Lesson {
+        title: "How to write a letter",
+        about: "Four short steps",
+        icon: Icon::Document,
+        steps: &[
+            "Press Documents in the list on the left. It is the fourth button.",
+            "Press Write a letter. A letter opens with the date already in it.",
+            "Press on the page and type. Your letter saves by itself.",
+            "Press Print for a paper copy, or Finish when you are done.",
+        ],
+    },
+    Lesson {
+        title: "How to find a photograph",
+        about: "Three short steps",
+        icon: Icon::Photo,
+        steps: &[
+            "Press Photos in the list on the left. It is the seventh button.",
+            "Press Older photographs to go back in time.",
+            "Press a photograph to see it larger. Press Closer to look at a small part.",
+        ],
+    },
+    Lesson {
+        title: "How to make the writing bigger",
+        about: "Two short steps",
+        icon: Icon::Settings,
+        steps: &[
+            "Press Settings in the list on the left.",
+            "Under Size of the writing, press the size that is easiest to read. It changes straight away.",
+        ],
+    },
+    Lesson {
+        title: "How to come back from another app",
+        about: "Two short steps",
+        icon: Icon::Home,
+        steps: &[
+            "When another app is open, look for the Home button near the bottom left of the screen.",
+            "Press it. You come back here, and the other app stays open behind.",
+        ],
+    },
+];
+
+impl App {
+    pub fn help_page(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        let ctx = ui.ctx().clone();
+        if let Some((lesson, step)) = self.lesson {
+            return self.show_lesson(ui, lesson, step);
+        }
+        widgets::heading(ui, &look, "Help");
+        widgets::words(ui, &look, "You can't break anything by looking around. Home always brings you back.");
+        if widgets::button(ui, &look, None, "What was I doing?", Style::Main).clicked() {
+            self.what_was_i_doing(&ctx);
+            return;
+        }
+        widgets::subheading(ui, &look, "Show me how");
+        let width = (ui.available_width() - 14.0) / 2.0;
+        for (row, lessons) in LESSONS.chunks(2).enumerate() {
+            ui.horizontal_top(|ui| {
+                for (column, lesson) in lessons.iter().enumerate() {
+                    if widgets::card(ui, &look, lesson.icon, lesson.title, lesson.about, width).clicked() {
+                        self.lesson = Some((row * 2 + column, 0));
+                        self.say(lesson.steps[0]);
+                    }
+                }
+            });
+        }
+        widgets::subheading(ui, &look, "Things you can ask me");
+        widgets::panel(ui, &look, |ui| {
+            for example in ["Show my photos", "Find the letter I wrote last Tuesday", "How much have I spent this month?", "Make the writing bigger", "Go back to the normal desktop"] {
+                widgets::ink(ui, &look, &format!("“{example}”"), 20.0, false);
+            }
+        });
+    }
+
+    fn show_lesson(&mut self, ui: &mut Ui, index: usize, step: usize) {
+        let look = self.look;
+        let lesson = &LESSONS[index];
+        widgets::heading(ui, &look, lesson.title);
+        widgets::panel(ui, &look, |ui| {
+            widgets::ink(ui, &look, &format!("Step {} of {}", step + 1, lesson.steps.len()), 20.0, false);
+            widgets::ink(ui, &look, lesson.steps[step], 28.0, true);
+        });
+        let mut next = None;
+        ui.horizontal_wrapped(|ui| {
+            if step + 1 < lesson.steps.len() {
+                if widgets::button(ui, &look, None, "Next step", Style::Main).clicked() {
+                    next = Some(step + 1);
+                }
+            } else if widgets::button(ui, &look, None, "I have finished", Style::Main).clicked() {
+                self.lesson = None;
+            }
+            if step > 0 && widgets::button(ui, &look, None, "Step before", Style::Plain).clicked() {
+                next = Some(step - 1);
+            }
+            if widgets::button(ui, &look, None, "Back to Help", Style::Outline).clicked() {
+                self.lesson = None;
+            }
+        });
+        if let Some(next) = next {
+            self.lesson = Some((index, next));
+            self.say(lesson.steps[next]);
+        }
+    }
+
+    /// Guided mode: what this screen is for, and what to do next.
+    pub fn guide(&self, ui: &mut Ui) {
+        let look = self.look;
+        let (now, next) = match self.page {
+            Page::Home => ("This is the main screen.", "Press one of the large buttons, or type what you need and press Ask."),
+            Page::Internet => ("You can look things up on the internet.", "Type what you are looking for, then press Search the internet."),
+            Page::Money => ("These are your money records.", "Press Add money spent to write something down."),
+            Page::Documents if self.letter.is_some() => ("We are writing your letter.", "Press on the page and type. Press Finish when you are done."),
+            Page::Documents => ("These are your letters and documents.", "Press Write a letter, or press Open beside one."),
+            Page::Spreadsheets | Page::Presentations => ("These are the ones saved on this computer.", "Press Open beside the one you want."),
+            Page::Photos => ("These are your photographs.", "Press a photograph to see it larger."),
+            Page::Files => ("This is everything you have saved.", "Type a word from its name, then press Open."),
+            Page::Help => ("This is where you get help.", "Press What was I doing, or choose something to learn."),
+            Page::Settings => ("You can change how things look and sound.", "Press a choice to try it. You can always change it back."),
+        };
+        widgets::panel(ui, &look, |ui| {
+            widgets::ink(ui, &look, now, 20.0, true);
+            widgets::ink(ui, &look, &format!("Next step: {next}"), 20.0, false);
+        });
+        ui.add_space(8.0);
+    }
+}

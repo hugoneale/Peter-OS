@@ -1,0 +1,217 @@
+mod registry;
+mod setup;
+mod speech;
+
+pub use setup::*;
+pub use speech::{Listener, Voice};
+
+use crate::{Battery, Folders, OfficeApp, Power, Result, allow, is_safe_address};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
+use windows::{
+    Win32::{
+        Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
+        System::{
+            Com::CoTaskMemFree,
+            Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
+            Threading::CreateMutexW,
+        },
+        UI::{
+            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT},
+            Shell::{
+                FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_LocalAppData,
+                FOLDERID_Pictures, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellExecuteW,
+            },
+            WindowsAndMessaging::{
+                FindWindowW, GetSystemMetrics, IsIconic, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MessageBoxW,
+                SM_SHUTTINGDOWN,                SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
+            },
+        },
+    },
+    core::{GUID, HSTRING, PCWSTR, w},
+};
+
+/// The button that leaves Companion, and the same thing inside a sentence.
+pub const LEAVE_BUTTON: &str = "Normal Windows";
+pub const NORMAL_DESKTOP: &str = "normal Windows";
+pub const BROWSER: &str = "Microsoft Edge";
+pub const HOW_TO_REMOVE: &str = "You can remove it in Windows Settings, under Installed apps.";
+/// Whether speech can be turned into words here.
+pub const CAN_LISTEN: bool = true;
+/// Whether Companion can start in place of the normal desktop.
+pub const CAN_REPLACE_DESKTOP: bool = true;
+
+pub fn prepare_screen(_: &mut Command) {}
+/// False while the user is signing out, when closing is not a fault.
+pub fn desktop_is_running() -> bool {
+    // SAFETY: reads one system value.
+    unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) == 0 }
+}
+pub fn can_float_windows() -> bool {
+    true
+}
+pub fn when_called_back(_: impl Fn() + Send + 'static) {}
+
+fn known_folder(id: &GUID) -> Option<PathBuf> {
+    // SAFETY: Windows returns a string that we copy and then free, as documented.
+    unsafe {
+        let text = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
+        let path = text.to_string().ok();
+        CoTaskMemFree(Some(text.0.cast()));
+        path.map(PathBuf::from)
+    }
+}
+
+pub fn data_dir() -> PathBuf {
+    known_folder(&FOLDERID_LocalAppData)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("CompanionDesktop")
+}
+
+pub fn folders() -> Folders {
+    Folders {
+        documents: known_folder(&FOLDERID_Documents),
+        pictures: known_folder(&FOLDERID_Pictures),
+        downloads: known_folder(&FOLDERID_Downloads),
+        desktop: known_folder(&FOLDERID_Desktop),
+    }
+}
+
+/// True for the first copy. The lock is released by Windows when we exit.
+pub fn only_copy_running() -> bool {
+    // SAFETY: plain call with a constant name. The handle is kept open on purpose.
+    unsafe {
+        match CreateMutexW(None, true, w!("Local\\CompanionDesktop.Running")) {
+            Ok(_) => GetLastError() != ERROR_ALREADY_EXISTS,
+            Err(_) => true,
+        }
+    }
+}
+
+pub fn bring_to_front() {
+    // SAFETY: the window handle is only used while Windows says it exists.
+    unsafe {
+        if let Ok(window) = FindWindowW(PCWSTR::null(), w!("Companion Desktop")) {
+            if IsIconic(window).as_bool() {
+                let _ = ShowWindow(window, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(window);
+        }
+    }
+}
+
+pub fn rescue_key_held() -> bool {
+    // SAFETY: reads the keyboard state only.
+    unsafe { GetAsyncKeyState(i32::from(VK_SHIFT.0)) < 0 }
+}
+
+pub fn show_message(title: &str, text: &str) {
+    // SAFETY: both strings outlive the call.
+    unsafe {
+        MessageBoxW(
+            None,
+            &HSTRING::from(text),
+            &HSTRING::from(title),
+            MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND,
+        );
+    }
+}
+
+fn shell_open(verb: PCWSTR, file: &HSTRING, args: Option<&str>) -> bool {
+    let args = args.map(HSTRING::from).unwrap_or_default();
+    // SAFETY: all strings outlive the call. Values above 32 mean success.
+    unsafe { ShellExecuteW(None, verb, file, &args, PCWSTR::null(), SW_SHOWNORMAL).0 as isize > 32 }
+}
+
+/// Opens a document or photograph. Anything that is not a familiar file type is
+/// refused here as well as in the list the user picks from.
+pub fn open_file(path: &Path) -> Result<()> {
+    allow(path)?;
+    if shell_open(w!("open"), &HSTRING::from(path), None) {
+        return Ok(());
+    }
+    // Nothing is set up for this file type: let Windows ask which app to use.
+    if shell_open(w!("openas"), &HSTRING::from(path), None) {
+        return Ok(());
+    }
+    Err("Windows could not find an app that opens this file.".into())
+}
+
+pub fn print_file(path: &Path) -> Result<()> {
+    allow(path)?;
+    if shell_open(w!("print"), &HSTRING::from(path), None) {
+        Ok(())
+    } else {
+        Err("Windows could not start printing. Please check that a printer is set up.".into())
+    }
+}
+
+/// Opens a secure web address in Microsoft Edge, or the usual browser.
+pub fn open_web(address: &str) -> Result<()> {
+    if !is_safe_address(address) {
+        return Err("That web address does not look right, so I have not opened it.".into());
+    }
+    if shell_open(w!("open"), &HSTRING::from("msedge.exe"), Some(address))
+        || shell_open(w!("open"), &HSTRING::from(address), None)
+    {
+        Ok(())
+    } else {
+        Err("I could not open the internet browser.".into())
+    }
+}
+
+fn office_exe(app: OfficeApp) -> &'static str {
+    match app {
+        OfficeApp::Word => "winword.exe",
+        OfficeApp::Excel => "excel.exe",
+        OfficeApp::PowerPoint => "powerpnt.exe",
+    }
+}
+
+pub fn has_office(app: OfficeApp) -> bool {
+    let key = format!("Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{}", office_exe(app));
+    registry::exists_anywhere(&key)
+}
+
+pub fn open_office(app: OfficeApp) -> Result<()> {
+    if has_office(app) && shell_open(w!("open"), &HSTRING::from(office_exe(app)), None) {
+        Ok(())
+    } else {
+        Err(format!("{} is not installed on this computer.", app.name()))
+    }
+}
+
+pub fn power(action: Power) -> Result<()> {
+    let flag = match action {
+        Power::TurnOff => "/s",
+        Power::Restart => "/r",
+    };
+    // Without /f, Windows still lets other apps ask about unsaved work.
+    let done = Command::new(system_exe("shutdown.exe")).args([flag, "/t", "0"]).status();
+    match done {
+        Ok(status) if status.success() => Ok(()),
+        _ => Err("Windows would not turn off. Please try again.".into()),
+    }
+}
+
+/// The full path, so a file of the same name elsewhere is never run instead.
+fn system_exe(name: &str) -> PathBuf {
+    windows_dir().join("System32").join(name)
+}
+
+fn windows_dir() -> PathBuf {
+    std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from("C:\\Windows"), PathBuf::from)
+}
+
+pub fn battery() -> Option<Battery> {
+    let mut status = SYSTEM_POWER_STATUS::default();
+    // SAFETY: fills in the structure we pass.
+    unsafe { GetSystemPowerStatus(&mut status).ok()? };
+    let has_battery = status.BatteryFlag & 128 == 0 && status.BatteryLifePercent <= 100;
+    has_battery.then_some(Battery {
+        percent: status.BatteryLifePercent,
+        charging: status.ACLineStatus == 1,
+    })
+}

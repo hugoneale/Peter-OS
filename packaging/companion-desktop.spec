@@ -1,0 +1,33 @@
+# Built by packaging/build-rpm.sh, which compiles the program first.
+%global debug_package %{nil}
+
+Name:           companion-desktop
+Version:        %{companion_version}
+Release:        1%{?dist}
+Summary:        A calm, simple desktop for people who find computers difficult
+License:        LicenseRef-Proprietary AND OFL-1.1-RFN
+ExclusiveArch:  x86_64 aarch64
+
+# Loaded while running, so RPM cannot find these by itself.
+Requires:       libX11 libX11-xcb libXcursor libXi libxkbcommon libxkbcommon-x11
+Requires:       libglvnd-egl libglvnd-glx
+Requires:       xdg-utils hicolor-icon-theme
+Recommends:     speech-dispatcher-utils
+Recommends:     (xorg-x11-server-Xwayland if gnome-shell)
+Suggests:       libreoffice-writer libreoffice-calc libreoffice-impress
+
+%description
+Companion Desktop opens full screen over the normal desktop with large, plainly
+named buttons that never move. The normal desktop is always one button away.
+
+%install
+install -Dm755 %{companion_source}/target/release/CompanionDesktop %{buildroot}%{_bindir}/companion-desktop
+install -Dm644 %{companion_source}/packaging/companion-desktop.desktop %{buildroot}%{_datadir}/applications/companion-desktop.desktop
+install -Dm644 %{companion_source}/assets/icon.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/companion-desktop.png
+install -Dm644 %{companion_source}/assets/AtkinsonHyperlegible-OFL.txt %{buildroot}%{_datadir}/licenses/companion-desktop/AtkinsonHyperlegible-OFL.txt
+
+%files
+%{_bindir}/companion-desktop
+%{_datadir}/applications/companion-desktop.desktop
+%{_datadir}/icons/hicolor/256x256/apps/companion-desktop.png
+%license %{_datadir}/licenses/companion-desktop/AtkinsonHyperlegible-OFL.txt

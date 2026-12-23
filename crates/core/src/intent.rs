@@ -1,0 +1,267 @@
+//! Works out what somebody is asking for, on this computer and without AI.
+//!
+//! This is deliberately a small set of plain rules. It is the fallback that
+//! keeps the computer usable offline once a language model is connected.
+
+use crate::files::{Kind, Search};
+use chrono::{Datelike, Days, Local, NaiveDate, Weekday};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
+    Home,
+    Internet,
+    Money,
+    Documents,
+    Spreadsheets,
+    Presentations,
+    Photos,
+    Files,
+    Help,
+    Settings,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct When {
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+}
+
+impl When {
+    pub fn contains(self, day: NaiveDate) -> bool {
+        self.from <= day && day <= self.to
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Intent {
+    Go(Page),
+    Find(Search),
+    NewLetter,
+    SearchWeb(String),
+    Bank,
+    SpentThisMonth,
+    WhatWasIDoing,
+    TextSize { bigger: bool },
+    WhatTime,
+    ReturnToWindows,
+    TurnOff,
+    Unknown,
+}
+
+pub fn words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’')
+        .map(|word| word.trim_matches(['\'', '’']).to_owned())
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+pub fn understand(text: &str, today: NaiveDate) -> Intent {
+    let words = words(text);
+    let has = |options: &[&str]| words.iter().any(|word| options.contains(&word.as_str()));
+    let sentence = format!(" {} ", words.join(" "));
+    let says = |phrases: &[&str]| phrases.iter().any(|p| sentence.contains(&format!(" {p} ")));
+
+    if words.is_empty() {
+        return Intent::Unknown;
+    }
+    if says(&["what was i doing", "where was i", "carry on", "what were we doing"]) {
+        return Intent::WhatWasIDoing;
+    }
+    if says(&["normal windows", "normal desktop", "usual desktop", "back to windows", "return to windows", "windows desktop", "close companion", "exit companion"]) {
+        return Intent::ReturnToWindows;
+    }
+    let machine = has(&["computer", "pc", "laptop", "machine"]);
+    if says(&["shut down", "turn off", "switch off", "shutdown"]) && (machine || words.len() <= 3)
+        || has(&["turn", "switch", "shut"]) && has(&["off", "down"]) && machine
+    {
+        return Intent::TurnOff;
+    }
+    let sizing = has(&["text", "writing", "letters", "words", "print", "everything", "screen", "it"]);
+    if says(&["can't read", "cannot read", "can't see", "too small"]) || has(&["bigger", "larger"]) && sizing {
+        return Intent::TextSize { bigger: true };
+    }
+    if says(&["too big"]) || has(&["smaller"]) && sizing {
+        return Intent::TextSize { bigger: false };
+    }
+    if says(&["what time", "the time", "what day", "what's the date", "the date", "today's date"]) {
+        return Intent::WhatTime;
+    }
+    if has(&["spent", "spend", "spending"]) {
+        return Intent::SpentThisMonth;
+    }
+    if has(&["bank", "banking"]) {
+        return Intent::Bank;
+    }
+
+    let kind = if has(&["photo", "photos", "photograph", "photographs", "picture", "pictures"]) {
+        Some(Kind::Photo)
+    } else if has(&["spreadsheet", "spreadsheets", "excel"]) {
+        Some(Kind::Spreadsheet)
+    } else if has(&["presentation", "presentations", "powerpoint", "slideshow", "slides"]) {
+        Some(Kind::Presentation)
+    } else if has(&["letter", "letters", "document", "documents", "word"]) {
+        Some(Kind::Document)
+    } else {
+        None
+    };
+
+    let web = has(&["website", "websites", "internet", "online", "web", "google", "browse", "buy"]);
+    let looking = has(&["find", "search", "where", "look", "show", "open", "see", "get", "view"]);
+    if web {
+        let topic = topic(&words, WEB_WORDS);
+        return if topic.is_empty() { Intent::Go(Page::Internet) } else { Intent::SearchWeb(topic) };
+    }
+    let writing = has(&["write", "type", "start", "new", "make", "create"]);
+    if writing && matches!(kind, Some(Kind::Document)) || words[0] == "write" {
+        return Intent::NewLetter;
+    }
+    let when = when(&words, today);
+    if looking || kind.is_some() && when.is_some() {
+        let search = Search { text: topic(&words, FILE_WORDS), kind, when };
+        if when.is_some() || !search.text.is_empty() && page_named(&words).is_none() {
+            return Intent::Find(search);
+        }
+    }
+    match (kind, page_named(&words)) {
+        (Some(Kind::Photo), _) => Intent::Go(Page::Photos),
+        (Some(Kind::Spreadsheet), _) => Intent::Go(Page::Spreadsheets),
+        (Some(Kind::Presentation), _) => Intent::Go(Page::Presentations),
+        (Some(Kind::Document), _) => Intent::Go(Page::Documents),
+        (None, Some(page)) => Intent::Go(page),
+        (None, None) => Intent::Unknown,
+    }
+}
+
+fn page_named(words: &[String]) -> Option<Page> {
+    words.iter().find_map(|word| {
+        Some(match word.as_str() {
+            "home" => Page::Home,
+            "safeserf" => Page::Internet,
+            "money" | "budget" | "budgets" | "accounts" | "finances" => Page::Money,
+            "file" | "files" | "folder" | "folders" => Page::Files,
+            "help" | "stuck" | "confused" => Page::Help,
+            "settings" | "setting" => Page::Settings,
+            _ => return None,
+        })
+    })
+}
+
+const COMMON: &[&str] = &[
+    "a", "about", "all", "an", "and", "any", "at", "can", "could", "did", "do", "find", "for", "from",
+    "get", "has", "have", "help", "i", "i'd", "in", "is", "it", "like", "look", "me", "my", "need",
+    "of", "on", "one", "open", "please", "save", "saved", "search", "see", "show", "some", "that",
+    "the", "their", "them", "there", "this", "to", "understand", "view", "want", "was", "we", "where",
+    "which", "will", "with", "would", "write", "wrote", "you",
+];
+const FILE_WORDS: &[&str] = &[
+    "photo", "photos", "photograph", "photographs", "picture", "pictures", "letter", "letters",
+    "document", "documents", "spreadsheet", "spreadsheets", "presentation", "presentations", "excel",
+    "word", "powerpoint", "slides", "slideshow", "today", "yesterday", "last", "week", "month",
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+];
+const WEB_WORDS: &[&str] = &["website", "websites", "internet", "online", "web", "google", "browse", "safe", "safely", "where"];
+
+/// What is left once the ordinary words of a request are taken away.
+fn topic(words: &[String], also_ignore: &[&str]) -> String {
+    let kept: Vec<&str> = words
+        .iter()
+        .map(String::as_str)
+        .filter(|word| !COMMON.contains(word) && !also_ignore.contains(word))
+        .collect();
+    kept.join(" ")
+}
+
+fn when(words: &[String], today: NaiveDate) -> Option<When> {
+    let one = |day| Some(When { from: day, to: day });
+    let has = |word: &str| words.iter().any(|w| w == word);
+    let monday = today - Days::new(u64::from(today.weekday().num_days_from_monday()));
+    if has("today") {
+        return one(today);
+    }
+    if has("yesterday") {
+        return one(today - Days::new(1));
+    }
+    if has("week") {
+        return if has("last") {
+            Some(When { from: monday - Days::new(7), to: monday - Days::new(1) })
+        } else {
+            Some(When { from: monday, to: today })
+        };
+    }
+    if has("month") {
+        let first = today.with_day(1)?;
+        return if has("last") {
+            let end = first - Days::new(1);
+            Some(When { from: end.with_day(1)?, to: end })
+        } else {
+            Some(When { from: first, to: today })
+        };
+    }
+    // "Last Tuesday" means the most recent one before today.
+    let day = words.iter().find_map(|word| {
+        (word.len() > 5 && word.ends_with("day")).then(|| word.parse::<Weekday>().ok())?
+    })?;
+    let back = (7 + today.weekday().num_days_from_monday() - day.num_days_from_monday()) % 7;
+    one(today - Days::new(if back == 0 { 7 } else { u64::from(back) }))
+}
+
+pub fn today() -> NaiveDate {
+    Local::now().date_naive()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ask(text: &str) -> Intent {
+        // A Wednesday.
+        understand(text, NaiveDate::from_ymd_opt(2026, 12, 23).unwrap())
+    }
+
+    fn find(text: &str, kind: Option<Kind>) -> Intent {
+        Intent::Find(Search { text: text.into(), kind, when: None })
+    }
+
+    #[test]
+    fn requests_from_the_brief() {
+        assert_eq!(ask("I want to look at my bank accounts."), Intent::Bank);
+        assert_eq!(ask("Find me that photograph of my grandchildren."), find("grandchildren", Some(Kind::Photo)));
+        assert_eq!(ask("Write a letter to the council."), Intent::NewLetter);
+        assert_eq!(
+            ask("Find a safe website where I can buy a replacement washing machine."),
+            Intent::SearchWeb("buy replacement washing machine".into())
+        );
+        assert_eq!(ask("Show me how much money I have spent this month."), Intent::SpentThisMonth);
+        assert_eq!(ask("Open my spreadsheet and help me understand it."), Intent::Go(Page::Spreadsheets));
+        assert_eq!(ask("Where did I save my electricity bill?"), find("electricity bill", None));
+        assert_eq!(ask("Show me all of my holiday photographs."), find("holiday", Some(Kind::Photo)));
+        assert_eq!(ask("What was I doing?"), Intent::WhatWasIDoing);
+        assert_eq!(ask("I need to write a letter to my energy provider because my bill is wrong"), Intent::NewLetter);
+        let tuesday = NaiveDate::from_ymd_opt(2026, 12, 22).unwrap();
+        let Intent::Find(search) = ask("Find the letter I wrote last Tuesday.") else { panic!() };
+        assert_eq!(search.when, Some(When { from: tuesday, to: tuesday }));
+        assert_eq!((search.kind, search.text.as_str()), (Some(Kind::Document), ""));
+    }
+
+    #[test]
+    fn everyday_requests() {
+        assert_eq!(ask("open my photos"), Intent::Go(Page::Photos));
+        assert_eq!(ask("help"), Intent::Go(Page::Help));
+        assert_eq!(ask("open my files"), Intent::Go(Page::Files));
+        assert_eq!(ask("make the text bigger"), Intent::TextSize { bigger: true });
+        assert_eq!(ask("switch off the computer"), Intent::TurnOff);
+        assert_eq!(ask("turn the computer off please"), Intent::TurnOff);
+        assert_eq!(ask("go back to normal windows"), Intent::ReturnToWindows);
+        assert_eq!(ask("go back to the normal desktop"), Intent::ReturnToWindows);
+        assert_eq!(ask("what time is it"), Intent::WhatTime);
+        assert_eq!(ask("go home"), Intent::Go(Page::Home));
+        assert_eq!(ask("fzzt blorp"), Intent::Unknown);
+        assert_eq!(ask("???"), Intent::Unknown);
+    }
+
+    #[test]
+    fn switching_something_else_off_does_not_turn_off_the_computer() {
+        assert_ne!(ask("how do I turn off the kitchen radio"), Intent::TurnOff);
+    }
+}
