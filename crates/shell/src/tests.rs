@@ -389,6 +389,9 @@ fn a_usb_stick_can_be_looked_at_and_copied_from() {
     press(&mut harness, "Copy Recipe.docx to this computer");
     wait_for(&mut harness, |app| app.devices.copying.is_none());
     assert_eq!(fs::read(computer.dir.path().join("Documents/Recipe.docx")).unwrap(), b"soup");
+    // The list is read again after a copy.
+    wait_for(&mut harness, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.entries.is_some()));
+    settle(&mut harness);
     // Only the photograph that is not already in Pictures is copied.
     press(&mut harness, "Open DCIM. Folder");
     wait_for(&mut harness, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.entries.is_some()));
@@ -591,4 +594,28 @@ fn pictures_of_every_screen() {
         let computer = Computer::new(Settings { theme, menu, lettering, ..ready() });
         snap(&mut computer.open(), &format!("look-{name}"));
     }
+}
+
+#[test]
+fn a_new_tab_keeps_what_is_typed_in_its_search_box() {
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    press(&mut harness, "SafeSerf");
+    let app = harness.state_mut();
+    app.web.pages = vec![crate::web::Page { tab: 1, address: "https://example.com/".into(), ..Default::default() }, crate::web::Page { tab: 3, ..Default::default() }];
+    app.web.current = Some(1);
+    settle(&mut harness);
+    harness.get_by_role_and_label(egui::accesskit::Role::Tab, "New page").click();
+    settle(&mut harness);
+    for word in ["tea", " cakes"] {
+        harness.event(egui::Event::Text(word.into()));
+        settle(&mut harness);
+    }
+    assert_eq!(harness.state().web.looking_for, "tea cakes");
+    // The address at the top is a different box, and one does not empty the other.
+    harness.get_by_label("Address, or words to look for").click();
+    settle(&mut harness);
+    harness.event(egui::Event::Text("example.org".into()));
+    settle(&mut harness);
+    assert_eq!((harness.state().web.typed.as_str(), harness.state().web.looking_for.as_str()), ("example.org", "tea cakes"));
 }

@@ -88,8 +88,9 @@ pub struct Web {
     pub typed: String,
     /// What is typed in the search box on the start page, which is not the address.
     pub looking_for: String,
-    /// The start page has just been opened, so typing goes into its search box.
-    pub ready_to_type: bool,
+    /// The start page has just been opened, so typing goes into its search
+    /// box. Asked for a few times, because the box settles after a new tab.
+    pub ready_to_type: u8,
     /// A page has just been asked for, so the keys belong to it.
     pub ready_to_use: bool,
     pub editing: bool,
@@ -133,7 +134,7 @@ impl Web {
             notice: None,
             typed: String::new(),
             looking_for: String::new(),
-            ready_to_type: false,
+            ready_to_type: 0,
             ready_to_use: false,
             editing: false,
             popup: None,
