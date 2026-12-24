@@ -86,6 +86,12 @@ pub struct Web {
     pub offer: Option<Login>,
     pub notice: Option<String>,
     pub typed: String,
+    /// What is typed in the search box on the start page, which is not the address.
+    pub looking_for: String,
+    /// The start page has just been opened, so typing goes into its search box.
+    pub ready_to_type: bool,
+    /// A page has just been asked for, so the keys belong to it.
+    pub ready_to_use: bool,
     pub editing: bool,
     pub popup: Option<Popup>,
     /// The keyboard is being used in the page.
@@ -126,6 +132,9 @@ impl Web {
             offer: None,
             notice: None,
             typed: String::new(),
+            looking_for: String::new(),
+            ready_to_type: false,
+            ready_to_use: false,
             editing: false,
             popup: None,
             focused: false,
@@ -553,6 +562,9 @@ impl App {
         }
         let page = ui.interact(rect, egui::Id::unique(("web page", tab)), egui::Sense::click_and_drag());
         page.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Group, true, "Web page"));
+        if std::mem::take(&mut self.web.ready_to_use) {
+            page.request_focus();
+        }
         match &self.web.picture {
             Some((of, picture)) if *of == tab => {
                 // Drawn at its own size while the window changes, not stretched.
