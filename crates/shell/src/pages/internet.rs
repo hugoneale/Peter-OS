@@ -14,6 +14,7 @@ enum Press {
     Say(Command),
     Go,
     Favourite,
+    Print,
     Large,
     Size(bool),
     Ask,
@@ -54,9 +55,7 @@ impl App {
         self.ask_row(ui, &ctx);
         self.banners(ui, &ctx);
         let space = ui.available_rect_before_wrap();
-        ui.painter().rect_filled(space, 0.0, Color32::WHITE);
-        ui.painter().text(space.center(), eframe::egui::Align2::CENTER_CENTER, "Opening the page…", self.look.text(22.0), self.look.ink);
-        self.web.place(page.tab, space);
+        self.web_view(ui, page.tab, space);
         ui.allocate_rect(space, Sense::hover());
     }
 
@@ -109,7 +108,7 @@ impl App {
                     }
                 }
                 if widgets::small(ui, &look, "Print", look.navigation, look.on_dark).clicked() {
-                    press = Some(Press::Say(Command::Print { tab }));
+                    press = Some(Press::Print);
                 }
                 let saved = widgets::small(ui, &look, star, if favourite { look.accent } else { look.navigation }, if favourite { look.ink } else { look.on_dark });
                 let name = if favourite { "Take out of favourites" } else { "Add to favourites" };
@@ -159,6 +158,7 @@ impl App {
                 self.search_or_open(&typed, ctx);
             }
             Some(Press::Ask) => self.web.asking = if self.web.asking.is_some() { None } else { Some(String::new()) },
+            Some(Press::Print) => self.print_web(tab),
             Some(Press::Size(larger)) => {
                 let size = self.settings.web_size * if larger { 1.15 } else { 1.0 / 1.15 };
                 self.settings.web_size = size.clamp(0.5, 3.0);
@@ -507,9 +507,7 @@ impl App {
                     self.cookie_banner(ui, tab, question, ctx);
                 }
                 let space = Rect::from_min_max(pos2(ui.max_rect().left(), ui.cursor().top() + 4.0), ui.max_rect().max);
-                ui.painter().rect_filled(space, 0.0, Color32::WHITE);
-                ui.painter().text(space.center(), eframe::egui::Align2::CENTER_CENTER, "Opening the page…", look.text(22.0), look.ink);
-                self.web.place(tab, space);
+                self.web_view(ui, tab, space);
             });
         if take {
             if let Some(key) = self.web.popup.as_mut().and_then(|popup| popup.copied.take()) {

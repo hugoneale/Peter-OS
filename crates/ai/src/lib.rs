@@ -1,12 +1,16 @@
-//! Talks to an AI service of the user's choice. Every service here speaks the
-//! same common language, so a new one needs only an address, a key and a model.
+//! Talks to an AI service of the user's choice. Most speak the same common
+//! language, so a new one needs only an address, a key and a model. Claude and
+//! OpenAI have their own, which is turned into the common one.
 //!
 //! Nothing in this crate can act on the computer. It returns words, or the name
 //! of one of a few fixed actions, and the program decides what to do with them.
 
 mod chat;
+pub mod chatgpt;
+mod claude;
 pub mod keys;
 pub mod login;
+mod openai;
 mod services;
 pub mod tools;
 

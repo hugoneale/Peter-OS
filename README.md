@@ -21,9 +21,15 @@ Letters and money records are kept.
 
 ## SafeSerf
 
-A web browser inside Companion, on the engine GNOME Web uses (WebKitGTK), which
-Fedora keeps up to date. It runs as a separate program, so a bad page cannot take
-the desktop down with it.
+Our own web browser, drawn by Companion itself. Pages, scroll bars, lists and
+questions are all part of the Companion window, whatever browser or settings the
+computer has. The engine that works out the page is WebKitGTK, the one GNOME Web
+uses, which Fedora keeps safe with updates. It runs as a separate program with no
+window of its own, so a bad page cannot take the desktop down with it.
+
+- **Cookies** are asked about once, in Companion's own words. After that the
+  questions websites put up are answered for you. Where a website offers no way to
+  say no, you are told.
 
 - Always asks for the protected version of a site. A link to one without it opens
   only after a warning. A site with a faulty certificate cannot be opened.
@@ -36,7 +42,8 @@ the desktop down with it.
 - **Ask** lets the AI read the words on the page. Banks, email, and sites that have
   been signed in to need a yes first. Pictures of pages are off until turned on in
   Settings, and need a yes each time.
-- If it fails three times in five minutes, pages open in the normal browser.
+- If a page stops it, it starts again by itself and brings the pages back. If that
+  happens three times in five minutes, it closes them so you can carry on.
 
 ## Connected devices, albums and backups
 
@@ -67,9 +74,29 @@ Voices: Kokoro (Apache 2.0). Hearing: Moonshine and Silero (MIT).
 ## AI
 
 Settings, **AI assistant**. "Get a key from Groq" opens Groq in a window inside
-Companion; sign in, make a key, press its Copy button, then **Use this key**.
-OpenRouter has a sign-in button. Ollama runs on this computer. "Add another service" takes
-any address that works like OpenAI's. AI is off until somebody chooses it.
+Companion; sign in, make a key, press its Copy button, then **Use this key**. If you have
+copied a key already, **Paste my key** does the rest. AI is off until somebody
+chooses it.
+
+| Service | How to connect | Cost |
+| --- | --- | --- |
+| Groq | Key | Free to start |
+| ChatGPT | Sign in | Uses your own Plus or Pro plan |
+| Claude | Key | Paid as you use it. Starts with Claude Opus 5.6; smaller, cheaper models are in the list |
+| OpenAI | Key | Paid as you use it |
+| Gemini | Key | In the UK and Europe Google allows only keys with billing turned on |
+| OpenRouter | Sign in or key | Some models are free |
+| Ollama | Nothing needed | Free, runs on this computer |
+
+"Add another service" takes any other address that works like OpenAI's.
+
+Signing in with ChatGPT follows [OpenAI's rules](https://developers.openai.com/siwc/token-sharing-open-source)
+for programs that run on the user's own computer. Before Companion or its add-ons
+are sold, OpenAI has to agree through the form on that page. Until then it can be
+taken out by removing one line, `chatgpt`, from `crates/ai/src/services.rs`.
+
+These services are reached with one small shared piece of code rather than each
+company's own kit, because the same conversation has to work with all of them.
 
 - Short, familiar requests never reach the AI. They are free and stay here.
 - The AI is told the name of the open screen and a list of parts it may ask for.

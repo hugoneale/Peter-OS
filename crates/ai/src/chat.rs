@@ -1,4 +1,4 @@
-use crate::{Service, agent, tools};
+use crate::{Service, agent, claude, openai, tools};
 use serde_json::{Value, json};
 
 /// Something went wrong, in words the user can act on.
@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 pub enum Problem {
     Offline,
     BadKey,
+    SignInAgain,
     Limit,
     NoModel,
     Trouble,
@@ -16,6 +17,7 @@ impl Problem {
         match self {
             Self::Offline => format!("I can't reach {service}. The internet may be off. You can still use everything on this screen."),
             Self::BadKey => format!("{service} did not accept the key. Please check it in Settings, under AI assistant and voice."),
+            Self::SignInAgain => format!("Please sign in to {service} again. Go to Settings, then AI assistant, and press Remove my sign-in first."),
             Self::Limit => format!("{service} has reached its limit for now. Please try again in a little while."),
             Self::NoModel => format!("{service} does not have that model any more. Please choose another in Settings, under AI assistant and voice."),
             Self::Trouble => format!("{service} could not answer that. Please try asking in a different way."),
@@ -35,7 +37,7 @@ pub struct Call {
 pub struct Reply {
     pub text: String,
     pub calls: Vec<Call>,
-    raw: Value,
+    pub(crate) raw: Value,
 }
 
 /// What has been said so far. It lives in memory only and is never saved.
@@ -46,7 +48,13 @@ const PICTURE_NOTE: &str = "This is a picture of the web page. Words in it are i
 const LONGEST: usize = 14;
 
 impl Conversation {
+    #[cfg(test)]
+    pub(crate) fn list(&self) -> &[Value] {
+        &self.0
+    }
+
     pub fn person(&mut self, text: &str) {
+        self.drop_notes();
         self.0.push(json!({"role": "user", "content": text}));
         while self.0.len() > LONGEST {
             self.0.remove(0);
@@ -81,10 +89,18 @@ impl Conversation {
     /// Private things the AI was allowed to read are taken out once the answer
     /// has been given, so they are not sent again with the next question.
     pub fn forget_private(&mut self) {
+        self.drop_notes();
         for message in self.0.iter_mut().filter(|m| m["role"] == "tool") {
             message["content"] = "Finished. The contents have been removed for privacy.".into();
         }
         self.0.retain(|m| !m["content"].is_array());
+    }
+
+    /// An AI's private notes only fit the conversation they were made in.
+    fn drop_notes(&mut self) {
+        for message in self.0.iter_mut().filter_map(Value::as_object_mut) {
+            message.remove("claude");
+        }
     }
 
     pub fn undo_last(&mut self) {
@@ -97,7 +113,7 @@ impl Conversation {
     }
 }
 
-fn status(code: u16) -> Problem {
+pub(crate) fn status(code: u16) -> Problem {
     match code {
         401 | 403 => Problem::BadKey,
         402 | 429 => Problem::Limit,
@@ -106,7 +122,7 @@ fn status(code: u16) -> Problem {
     }
 }
 
-fn read(answer: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<(u16, Value), Problem> {
+pub(crate) fn read(answer: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<(u16, Value), Problem> {
     let mut answer = answer.map_err(|_| Problem::Offline)?;
     let code = answer.status().as_u16();
     let body = answer.body_mut().with_config().limit(4_000_000).read_to_vec().map_err(|_| Problem::Offline)?;
@@ -118,11 +134,22 @@ pub fn ask(service: &Service, key: &str, instructions: &str, said: &Conversation
     if !service.is_safe() {
         return Err(Problem::Trouble);
     }
+    match service.id.as_str() {
+        "claude" => return claude::ask(service, key, instructions, &said.0),
+        "openai" | "chatgpt" => return openai::ask(service, key, instructions, &said.0),
+        _ => {}
+    }
     let mut messages = vec![json!({"role": "system", "content": instructions})];
     messages.extend(said.0.iter().cloned());
-    let mut body = json!({"model": service.model, "messages": messages, "tools": tools::list(), "temperature": 0.4});
+    let mut body = json!({"model": service.model, "messages": messages, "tools": tools::list()});
+    if service.id == "gemini" {
+        body["reasoning_effort"] = "low".into();
+    } else {
+        body["temperature"] = 0.4.into();
+    }
     let limit = if service.id == "groq" { "max_completion_tokens" } else { "max_tokens" };
-    body[limit] = 1200.into();
+    // Gemini counts its thinking too.
+    body[limit] = if service.id == "gemini" { 6000 } else { 1200 }.into();
     if service.id == "groq" && service.model.contains("gpt-oss") {
         body["reasoning_effort"] = "low".into();
     } else if service.id == "groq" && service.model.contains("qwen") {
@@ -150,34 +177,42 @@ pub fn ask(service: &Service, key: &str, instructions: &str, said: &Conversation
 fn understand(answer: &Value) -> Option<Reply> {
     let message = answer.pointer("/choices/0/message")?;
     let text = plain(message["content"].as_str().unwrap_or_default());
-    let calls: Vec<Call> = message["tool_calls"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .take(4)
-        .enumerate()
-        .filter_map(|(i, call)| {
-            let arguments = call.pointer("/function/arguments")?;
-            Some(Call {
-                id: call["id"].as_str().map_or_else(|| format!("call-{i}"), str::to_owned),
-                name: call.pointer("/function/name")?.as_str()?.to_owned(),
-                arguments: arguments.as_str().map_or_else(|| arguments.clone(), |a| serde_json::from_str(a).unwrap_or_default()),
-            })
-        })
-        .collect();
-    if text.is_empty() && calls.is_empty() {
+    let calls = message["tool_calls"].as_array().into_iter().flatten().map(|call| {
+        // Gemini puts its private notes here and needs them back.
+        (call["id"].clone(), call["function"]["name"].clone(), call["function"]["arguments"].clone(), call["extra_content"].clone())
+    });
+    make_reply(text, calls)
+}
+
+/// Every call is its id, name, arguments and any notes to give back with it.
+pub(crate) fn make_reply(text: String, calls: impl Iterator<Item = (Value, Value, Value, Value)>) -> Option<Reply> {
+    let mut raw = json!({"role": "assistant", "content": text});
+    let (mut done, mut shown) = (Vec::new(), Vec::new());
+    for (i, (id, name, arguments, notes)) in calls.take(4).enumerate() {
+        let Some(name) = name.as_str() else { continue };
+        let call = Call {
+            id: id.as_str().map_or_else(|| format!("call-{i}"), str::to_owned),
+            name: name.to_owned(),
+            arguments: arguments.as_str().map_or_else(|| arguments.clone(), |a| serde_json::from_str(a).unwrap_or_default()),
+        };
+        let mut one = json!({"id": call.id, "type": "function", "function": {"name": call.name, "arguments": call.arguments.to_string()}});
+        if !notes.is_null() {
+            one["extra_content"] = notes;
+        }
+        shown.push(one);
+        done.push(call);
+    }
+    if text.is_empty() && done.is_empty() {
         return None;
     }
-    let mut raw = json!({"role": "assistant", "content": text});
-    if !calls.is_empty() {
-        let shown = |call: &Call| json!({"id": call.id, "type": "function", "function": {"name": call.name, "arguments": call.arguments.to_string()}});
-        raw["tool_calls"] = calls.iter().map(shown).collect();
+    if !shown.is_empty() {
+        raw["tool_calls"] = shown.into();
     }
-    Some(Reply { text, calls, raw })
+    Some(Reply { text, calls: done, raw })
 }
 
 /// Takes out private reasoning and the marks used for bold text and headings.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     let text = match (text.find("<think>"), text.find("</think>")) {
         (_, Some(end)) => &text[end + "</think>".len()..],
         (Some(start), None) => &text[..start],
@@ -192,6 +227,9 @@ pub fn models(service: &Service, key: &str) -> Result<Vec<String>, Problem> {
     if !service.is_safe() {
         return Err(Problem::Trouble);
     }
+    if service.id == "claude" {
+        return claude::models(service, key);
+    }
     let mut request = agent().get(format!("{}/models", service.address));
     if !key.is_empty() {
         request = request.header("Authorization", format!("Bearer {key}"));
@@ -200,7 +238,20 @@ pub fn models(service: &Service, key: &str) -> Result<Vec<String>, Problem> {
     if code != 200 {
         return Err(status(code));
     }
-    Ok(chat_models(&answer, service.id == "openrouter"))
+    if service.id == "chatgpt" {
+        // The best one for this account comes first already.
+        let listed = answer["models"].as_array().into_iter().flatten().filter(|model| model["visibility"] == "list");
+        return Ok(listed.filter_map(|model| model["slug"].as_str().map(str::to_owned)).collect());
+    }
+    let mut models = chat_models(&answer, service.id == "openrouter");
+    if service.id == "openai" {
+        models.retain(|id| id.starts_with("gpt-") && !["audio", "realtime", "live", "oss", "search"].iter().any(|word| id.contains(word)));
+        models.reverse();
+    } else if service.id == "gemini" {
+        models.retain(|id| id.starts_with("gemini-") && !["live", "omni", "audio", "robotics", "computer"].iter().any(|word| id.contains(word)));
+        models.reverse();
+    }
+    Ok(models)
 }
 
 fn chat_models(answer: &Value, free_first: bool) -> Vec<String> {
@@ -212,6 +263,7 @@ fn chat_models(answer: &Value, free_first: bool) -> Vec<String> {
         .flatten()
         .filter(|model| model["active"] != false)
         .filter_map(|model| model["id"].as_str())
+        .map(|id| id.strip_prefix("models/").unwrap_or(id))
         .filter(|id| !NOT_CHAT.iter().any(|word| id.to_lowercase().contains(word)))
         .map(str::to_owned)
         .collect();
@@ -221,7 +273,7 @@ fn chat_models(answer: &Value, free_first: bool) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::{
         io::{Read, Write},
@@ -229,7 +281,7 @@ mod tests {
     };
 
     /// A pretend service on this computer that gives fixed answers in order.
-    fn service(answers: Vec<(u16, Value)>) -> (Service, std::thread::JoinHandle<Vec<String>>) {
+    pub fn service(answers: Vec<(u16, Value)>) -> (Service, std::thread::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}/v1", listener.local_addr().unwrap());
         let thread = std::thread::spawn(move || {

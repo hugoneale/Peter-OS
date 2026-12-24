@@ -126,12 +126,13 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(ctx: &egui::Context, data: &Path, folders: Folders, window: u64) -> Self {
+    pub fn new(ctx: &egui::Context, data: &Path, folders: Folders, web: bool) -> Self {
         let store = Store::new(data);
         let (settings, _) = store.load::<Settings>("settings");
         let settings = settings.cleaned();
         install_fonts(ctx, settings.lettering);
-        let (services, _) = store.load("assistant");
+        let (mut services, _) = store.load::<companion_ai::Services>("assistant");
+        services.complete();
         let (favourites, _) = store.load("favourites");
         let downloads = folders.downloads.clone().unwrap_or_else(|| data.join("downloads"));
         let voice_folder = data.join("voice");
@@ -149,7 +150,7 @@ impl App {
             background_of: None,
             dialog: None,
             ask: String::new(),
-            web: Web::new(data.join("safeserf"), downloads, window, favourites, settings.cookies),
+            web: Web::new(data.join("safeserf"), downloads, web, favourites, settings.cookies),
             money: MoneyForm::default(),
             list: FileList::default(),
             photos: Photos::new(ctx),
@@ -584,7 +585,7 @@ impl App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.dialog = Some(Dialog::ReturnToWindows);
         }
-        let in_front = ctx.input(|i| i.viewport().focused) != Some(false) || self.web.focused;
+        let in_front = ctx.input(|i| i.viewport().focused) != Some(false);
         let next = if self.mood() == Mood::Ready { 1000 } else { 200 };
         ctx.request_repaint_after(Duration::from_millis(next));
         if in_front {
@@ -752,7 +753,10 @@ impl App {
             self.popup(&ctx);
         }
         self.dialog(&ctx);
-        self.place_web(&ctx);
+        if self.dialog.is_none() {
+            self.web_boxes(&ctx);
+        }
+        self.web_rest();
     }
 
     fn navigation(&mut self, ui: &mut Ui) {

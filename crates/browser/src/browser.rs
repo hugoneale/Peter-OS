@@ -1,6 +1,7 @@
+use crate::hands::{self, Held};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use companion_core::{
-    browse::{Command, CookieQuestion, Cookies, Event, FIRST_PAGE_TAB, Login, Tab, host},
+    browse::{Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_PAGE_TAB, Login, Question, Tab, host},
     files::Kind,
     safety,
 };
@@ -13,10 +14,10 @@ use std::{
     rc::Rc,
 };
 use webkit2gtk::{
-    CacheModel, CookieAcceptPolicy, HardwareAccelerationPolicy, LoadEvent, NavigationPolicyDecision, PolicyDecision, PolicyDecisionType, PrintOperation,
-    ResponsePolicyDecision, ScriptDialogType, SnapshotOptions, SnapshotRegion, UserContentInjectedFrames,
-    UserContentManager, UserScript, UserScriptInjectionTime, WebContext, WebView, WebsiteDataManager, WebsiteDataTypes,
-    CookieManagerExt, DownloadExt, NavigationPolicyDecisionExt, PermissionRequestExt, PolicyDecisionExt, PrintOperationExt,
+    CacheModel, CookieAcceptPolicy, HardwareAccelerationPolicy, FileChooserRequest, LoadEvent, NavigationPolicyDecision, OptionMenu, PolicyDecision, PolicyDecisionType, PrintOperation,
+    ResponsePolicyDecision, ScriptDialog, ScriptDialogType, SnapshotOptions, SnapshotRegion, UserContentInjectedFrames,
+    UserContentManager, UserScript, UserScriptInjectionTime, UserStyleLevel, UserStyleSheet, WebContext, WebView, WebsiteDataManager, WebsiteDataTypes,
+    CookieManagerExt, DownloadExt, FileChooserRequestExt, OptionMenuExt, NavigationPolicyDecisionExt, PermissionRequestExt, PolicyDecisionExt, PrintOperationExt,
     ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, URIResponseExt, UserContentManagerExt, WebContextExt, WebViewExt,
     WebsiteDataManagerExt, WebsiteDataManagerExtManual,
 };
@@ -26,7 +27,21 @@ const APART: &str = "companion";
 const MOST_TABS: usize = 12;
 
 struct Browser {
-    window: gtk::Window,
+    window: gtk::OffscreenWindow,
+    shown: Cell<Tab>,
+    size: Cell<(u32, u32)>,
+    held: Cell<Held>,
+    cursor: Cell<Cursor>,
+    /// The file that the pictures of the page go into.
+    canvas: std::fs::File,
+    /// Something has changed since the last picture.
+    changed: Cell<bool>,
+    /// The last picture has not been taken yet.
+    waiting: Cell<bool>,
+    half: Cell<u32>,
+    list: RefCell<Option<OptionMenu>>,
+    files: RefCell<Option<FileChooserRequest>>,
+    question: RefCell<Option<ScriptDialog>>,
     stack: gtk::Stack,
     context: WebContext,
     pages: RefCell<HashMap<Tab, WebView>>,
@@ -52,18 +67,19 @@ fn tell(event: &Event) {
     }
 }
 
-/// Arguments: the data folder, the downloads folder, and the main window.
+/// Arguments: the data folder, the downloads folder, and the file for pictures.
 pub fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [data, downloads, parent, rest @ ..] = &args[..] else {
+    let [data, downloads, canvas, rest @ ..] = &args[..] else {
         eprintln!("This is part of Companion Desktop, and is started by it.");
         return;
     };
     if gtk::init().is_err() {
         return;
     }
-    let browser = Rc::new(Browser::new(Path::new(data), downloads.into(), !rest.iter().any(|a| a == "--without-sandbox")));
-    browser.start(parent.parse().ok());
+    let Ok(canvas) = std::fs::OpenOptions::new().write(true).open(canvas) else { return };
+    let browser = Rc::new(Browser::new(Path::new(data), downloads.into(), canvas, !rest.iter().any(|a| a == "--without-sandbox")));
+    browser.start();
     BROWSER.with(|slot| *slot.borrow_mut() = Some(browser));
     std::thread::spawn(|| {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -82,7 +98,7 @@ pub fn run() {
 }
 
 impl Browser {
-    fn new(data: &Path, downloads: PathBuf, sandbox: bool) -> Self {
+    fn new(data: &Path, downloads: PathBuf, canvas: std::fs::File, sandbox: bool) -> Self {
         let folder = |name: &str| data.join(name).to_string_lossy().into_owned();
         let manager = WebsiteDataManager::builder().base_data_directory(folder("site-data")).base_cache_directory(folder("cache")).build();
         // Stops advertisers following somebody from one site to another.
@@ -96,15 +112,22 @@ impl Browser {
             cookies.set_accept_policy(CookieAcceptPolicy::NoThirdParty);
             cookies.set_persistent_storage(&folder("cookies.sqlite"), webkit2gtk::CookiePersistentStorage::Sqlite);
         }
-        let window = gtk::Window::new(gtk::WindowType::Toplevel);
-        window.set_title("SafeSerf");
-        window.set_decorated(false);
-        window.set_skip_taskbar_hint(true);
-        window.set_type_hint(gdk::WindowTypeHint::Utility);
+        let window = gtk::OffscreenWindow::new();
         let stack = gtk::Stack::new();
         window.add(&stack);
         Self {
             window,
+            shown: Cell::new(0),
+            size: Cell::new((800, 600)),
+            held: Cell::default(),
+            cursor: Cell::default(),
+            canvas,
+            changed: Cell::new(false),
+            waiting: Cell::new(false),
+            half: Cell::new(0),
+            list: RefCell::default(),
+            files: RefCell::default(),
+            question: RefCell::default(),
             stack,
             context,
             pages: RefCell::default(),
@@ -117,31 +140,19 @@ impl Browser {
         }
     }
 
-    fn start(self: &Rc<Self>, parent: Option<u64>) {
-        self.window.realize();
-        self.stack.show();
-        // Keeps the page above the main screen, and no other program.
-        let parent = parent.zip(self.window.window()).zip(gdk::Display::default());
-        if let Some(((id, own), display)) = parent {
-            if let Ok(display) = display.downcast::<gdkx11::X11Display>() {
-                // The safe version of this stops the program if the window has gone.
-                let main: Option<gdk::Window> = unsafe {
-                    glib::translate::from_glib_full(gdkx11::ffi::gdk_x11_window_foreign_new_for_display(display.as_ptr(), id).cast())
-                };
-                if let Some(main) = main {
-                    own.set_transient_for(&main);
-                }
+    fn start(self: &Rc<Self>) {
+        // The page's window is never on the screen, and some parts of GTK ask the
+        // screen about it. By default an answer of "no such window" would stop the
+        // program. SAFETY: called once, after GTK has started.
+        unsafe { gdk::ffi::gdk_error_trap_push() };
+        self.window.show_all();
+        let browser = Rc::downgrade(self);
+        self.window.connect_damage_event(move |_, _| {
+            if let Some(browser) = browser.upgrade() {
+                browser.has_changed();
             }
-        }
-        self.window.connect_focus_in_event(|_, _| {
-            tell(&Event::Focus(true));
-            glib::Propagation::Proceed
+            false
         });
-        self.window.connect_focus_out_event(|_, _| {
-            tell(&Event::Focus(false));
-            glib::Propagation::Proceed
-        });
-        self.window.connect_delete_event(|_, _| glib::Propagation::Stop);
         let browser = Rc::downgrade(self);
         self.context.connect_download_started(move |_, download| {
             let Some(browser) = browser.upgrade() else { return };
@@ -200,32 +211,72 @@ impl Browser {
                 let view = self.view(tab).unwrap_or_else(|| self.add(tab, None));
                 view.load_uri(&address);
             }
-            Command::Show { tab, x, y, width, height, zoom } => {
+            Command::Show { tab, width, height, zoom } => {
                 let Some(view) = self.view(tab) else { return };
-                let scale = self.window.scale_factor().max(1);
-                view.set_zoom_level(zoom / f64::from(scale));
+                self.shown.set(tab);
+                view.set_zoom_level(zoom);
                 self.stack.set_visible_child(&view);
-                self.window.move_(x / scale, y / scale);
-                self.window.resize((width / scale).max(1), (height / scale).max(1));
-                let hidden = !self.window.is_visible();
-                self.window.show();
-                if hidden {
-                    // Some window managers place a new window themselves.
-                    self.window.move_(x / scale, y / scale);
-                    self.window.present();
-                    view.grab_focus();
+                self.size.set((width.max(1), height.max(1)));
+                self.window.set_default_size(width as i32, height as i32);
+                self.window.resize(width as i32, height as i32);
+                self.stack.set_size_request(width as i32, height as i32);
+                self.has_changed();
+            }
+            Command::Hide => self.shown.set(0),
+            Command::Taken => {
+                self.waiting.set(false);
+                if self.changed.replace(false) {
+                    self.has_changed();
                 }
             }
-            Command::Hide => self.window.hide(),
+            Command::Mouse { x, y, what } => {
+                let Some(view) = self.view(self.shown.get()) else { return };
+                let mut held = self.held.get();
+                hands::mouse(&view, &mut held, x, y, what);
+                self.held.set(held);
+                // The page answers a moment later.
+                let browser = Rc::downgrade(self);
+                glib::timeout_add_local_once(std::time::Duration::from_millis(40), move || {
+                    let Some(browser) = browser.upgrade() else { return };
+                    let cursor = hands::cursor(&view);
+                    if browser.cursor.replace(cursor) != cursor {
+                        tell(&Event::Cursor(cursor));
+                    }
+                });
+            }
+            Command::Key(key) => drop(self.view(self.shown.get()).map(|view| hands::key(&view, &key))),
+            Command::Type(text) => drop(self.view(self.shown.get()).map(|view| hands::typed(&view, &text))),
+            Command::Edit(what) => drop(self.view(self.shown.get()).map(|view| view.execute_editing_command(&what))),
+            Command::Focus(on) => drop(self.view(self.shown.get()).map(|view| hands::focus(&self.window, &view, on))),
+            Command::Pick(choice) => {
+                if let Some(list) = self.list.take() {
+                    match choice {
+                        Some(index) => list.activate_item(index),
+                        None => list.close(),
+                    }
+                }
+            }
+            Command::GiveFiles(files) => {
+                if let Some(request) = self.files.take() {
+                    let files: Vec<_> = files.iter().map(|file| file.to_string_lossy()).collect();
+                    if files.is_empty() { request.cancel() } else { request.select_files(&files.iter().map(|file| &**file).collect::<Vec<_>>()) }
+                }
+            }
+            Command::Reply { yes, text } => {
+                if let Some(question) = self.question.take() {
+                    match question.dialog_type() {
+                        ScriptDialogType::Prompt if yes => question.prompt_set_text(&text),
+                        ScriptDialogType::Confirm | ScriptDialogType::BeforeUnloadConfirm => question.confirm_set_confirmed(yes),
+                        _ => {}
+                    }
+                    question.close();
+                }
+            }
+            Command::SavePdf { tab, path } => self.save_pdf(tab, path),
             Command::Close { tab } => self.close(tab),
             Command::Back { tab } => drop(self.view(tab).map(|view| view.go_back())),
             Command::Forward { tab } => drop(self.view(tab).map(|view| view.go_forward())),
             Command::Reload { tab } => drop(self.view(tab).map(|view| view.reload())),
-            Command::Print { tab } => {
-                if let Some(view) = self.view(tab) {
-                    PrintOperation::new(&view).run_dialog(Some(&self.window));
-                }
-            }
             Command::Fill { tab, host, user, password } => {
                 let Some(view) = self.view(tab) else { return };
                 let details = [host, user, password].map(|text| serde_json::Value::from(text).to_string()).join(",");
@@ -262,6 +313,74 @@ impl Browser {
                 }
             }
         }
+    }
+
+    /// Draws the page once everything that is happening now has finished.
+    fn has_changed(self: &Rc<Self>) {
+        let already = self.changed.replace(true);
+        if self.waiting.get() || already {
+            return;
+        }
+        let browser = Rc::downgrade(self);
+        glib::timeout_add_local_once(std::time::Duration::from_millis(8), move || {
+            if let Some(browser) = browser.upgrade() {
+                browser.draw();
+            }
+        });
+    }
+
+    fn draw(&self) {
+        if self.waiting.get() || !self.changed.replace(false) || self.shown.get() == 0 {
+            return;
+        }
+        let (width, height) = self.size.get();
+        let (Some(surface), Ok(mut picture)) = (self.window.surface(), cairo::ImageSurface::create(cairo::Format::Rgb24, width as i32, height as i32)) else { return };
+        if self.window.allocated_width() != width as i32 || self.window.allocated_height() != height as i32 {
+            // Still changing size. Another picture follows when it has.
+            return;
+        }
+        let painted = cairo::Context::new(&picture).and_then(|context| {
+            context.set_source_surface(&surface, 0.0, 0.0)?;
+            context.paint()
+        });
+        let row = picture.stride() as usize;
+        let Ok(data) = picture.data() else { return };
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        for line in data.chunks(row) {
+            pixels.extend(line[..width as usize * 4].as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], 255]));
+        }
+        // Two halves, so that one is never changed while it is being read.
+        let half = 1 - self.half.get().min(1);
+        use std::os::unix::fs::FileExt;
+        if painted.is_ok() && self.canvas.write_all_at(&pixels, u64::from(half) * pixels.len() as u64).is_ok() {
+            self.half.set(half);
+            self.waiting.set(true);
+            tell(&Event::Frame { tab: self.shown.get(), half, width, height });
+        }
+    }
+
+    fn save_pdf(&self, tab: Tab, path: PathBuf) {
+        let failed = |path: &Path| tell(&Event::PdfSaved { tab, path: path.into(), ok: false });
+        let Some(view) = self.view(tab) else { return failed(&path) };
+        let settings = gtk::PrintSettings::new();
+        settings.set_printer("Print to File");
+        settings.set("output-file-format", Some("pdf"));
+        settings.set("output-uri", Some(&gio::File::for_path(&path).uri()));
+        let paper = gtk::PageSetup::new();
+        paper.set_paper_size(&gtk::PaperSize::new(Some("iso_a4")));
+        let print = PrintOperation::new(&view);
+        print.set_print_settings(&settings);
+        print.set_page_setup(&paper);
+        let bad = Rc::new(Cell::new(false));
+        let was_bad = bad.clone();
+        print.connect_failed(move |_, _| bad.set(true));
+        let keep = RefCell::new(Some(print.clone()));
+        print.connect_finished(move |_| {
+            tell(&Event::PdfSaved { tab, path: path.clone(), ok: !was_bad.get() });
+            // It must last until it has finished.
+            keep.take();
+        });
+        print.print();
     }
 
     fn answer_cookies(&self, view: &WebView) {
@@ -302,6 +421,7 @@ impl Browser {
             &[],
             &[],
         ));
+        scripts.add_style_sheet(&UserStyleSheet::new(include_str!("bars.css"), UserContentInjectedFrames::AllFrames, UserStyleLevel::User, &[], &[]));
         scripts.register_script_message_handler_in_world(APART, APART);
         let mut builder = WebView::builder().user_content_manager(&scripts);
         builder = match opener {
@@ -346,17 +466,6 @@ impl Browser {
         let dialogs = Rc::new(Cell::new(0u8));
         let count = dialogs.clone();
         let browser = Rc::downgrade(self);
-        view.connect_scroll_event(|_, event| {
-            // One click of a mouse wheel moves the page too little to be useful.
-            // Touchpads send parts of a click, and are left as they are.
-            unsafe {
-                let event: *mut gdk::ffi::GdkEventScroll = event.as_ptr().cast();
-                if (*event).delta_y != 0.0 && (*event).delta_y.fract() == 0.0 {
-                    (*event).delta_y *= 2.2;
-                }
-            }
-            glib::Propagation::Proceed
-        });
         view.connect_load_changed(move |view, event| {
             if event == LoadEvent::Committed {
                 count.set(0);
@@ -412,11 +521,46 @@ impl Browser {
             true
         });
         let count = dialogs.clone();
+        let browser = Rc::downgrade(self);
         view.connect_script_dialog(move |_, dialog| {
             // A page that keeps opening boxes is trying to trap somebody.
             count.set(count.get().saturating_add(1));
-            count.get() > 3 && dialog.dialog_type() != ScriptDialogType::BeforeUnloadConfirm
+            let kind = match dialog.dialog_type() {
+                ScriptDialogType::Confirm => Question::YesOrNo,
+                ScriptDialogType::Prompt => Question::Type,
+                ScriptDialogType::BeforeUnloadConfirm => Question::Leave,
+                _ => Question::Tell,
+            };
+            let Some(browser) = browser.upgrade().filter(|_| count.get() <= 3 || kind == Question::Leave) else { return true };
+            let text = dialog.message().unwrap_or_default().chars().take(600).collect();
+            let start = if kind == Question::Type { dialog.prompt_get_default_text().unwrap_or_default().into() } else { String::new() };
+            if let Some(before) = browser.question.replace(Some(dialog.clone())) {
+                before.close();
+            }
+            tell(&Event::Question { kind, text, start });
+            true
         });
+        let browser = Rc::downgrade(self);
+        view.connect_show_option_menu(move |_, menu, _, _| {
+            let Some(browser) = browser.upgrade() else { return false };
+            let items = (0..menu.n_items()).filter_map(|index| menu.item(index)).map(|mut item| Choice {
+                name: item.label().unwrap_or_default().into(),
+                on: item.is_enabled() && !item.is_group_label(),
+                chosen: item.is_selected(),
+            });
+            tell(&Event::List { items: items.collect() });
+            *browser.list.borrow_mut() = Some(menu.clone());
+            true
+        });
+        let browser = Rc::downgrade(self);
+        view.connect_run_file_chooser(move |_, request| {
+            let Some(browser) = browser.upgrade() else { return false };
+            tell(&Event::WantsFiles { many: request.selects_multiple() });
+            *browser.files.borrow_mut() = Some(request.clone());
+            true
+        });
+        // Menus of the browser's own would open outside the page.
+        view.connect_context_menu(|_, _, _, _| true);
         let browser = Rc::downgrade(self);
         view.connect_decide_policy(move |_, decision, kind| {
             let Some(browser) = browser.upgrade() else { return false };

@@ -6,12 +6,15 @@ Small releases, each usable on its own.
 | --- | --- |
 | 0.2 (done) | Background, new menu, setup, realistic voice, talking, AI services, PIN, encrypted money records |
 | 0.3 (done) | SafeSerf as a real browser, saved passwords, the AI reading web pages, a sign-in window for AI services, the new Home page |
-| 0.4 (done) | Connected devices, photo albums, automatic backups to a drive |
+| 0.4 (done) | SafeSerf drawn by Companion itself, one cookie notice, Claude, ChatGPT and Gemini, connected devices, photo albums, automatic backups to a drive |
 | 0.5 | The print window, our own PDF viewer, "Is this a scam?" |
 | 0.6 | Email for BT, Yahoo, Gmail and others, with new messages shown on Home |
 | 0.7 | Calendar and reminders, with what is coming up shown on Home. Simple photo editor |
 | 0.8 | Letters, spreadsheets and slides, on LibreOffice's engine behind our own simple screens |
 | 0.9 | Trusted helper, video calls, and simple controls for Wi-Fi and volume |
+| 0.10 | Add-on store with the first four guides |
+| 0.11 | Pictures again: numbered pages, sections, folders, drag and drop |
+| 0.12 | Smart search, and Home that turns into a conversation |
 
 ## A rule for the whole app
 
@@ -126,7 +129,40 @@ medicine reminders for today and tomorrow. At most three show at once, the most
 pressing first, and pressing one opens it. With a PIN chosen, Home shows how many
 messages there are but not who sent them.
 
-## Later: add-on store
+## 0.11 Pictures
+
+- **Numbered pages** along the bottom, with Back and Next, instead of one long page.
+- **Sections** by the folder the pictures are from, each with its name and place at
+  the top, and by year.
+- **Drag and drop** pictures onto a folder to move them, with Undo. Ticking and
+  "Move to" does the same for anybody who can't drag.
+- **New folder** wherever pictures are shown.
+
+## 0.12 Smart search and Home
+
+**The index.** Documents, letters and pictures are turned into numbers that stand
+for what they mean, so the right one can be found from an ordinary question. This
+happens on the computer, and the index is kept encrypted with the other records.
+The AI never gets the index. It gets the few passages that answer the question,
+after a yes.
+
+- *"I want to see a photo of my grandson."* A person has to be named once, on one
+  picture. After that Companion shows the ones it thinks are the same person, and
+  each can be corrected.
+- *"Can I see photos from 2015?"* Uses the date inside the picture.
+- *"What was the price on my latest energy bill?"* The answer is on the left and the
+  bill on the right, with the place highlighted.
+- *"Can you organise photos of my children?"* Shows the folders it would make and
+  what would go in each. Nothing moves until the user agrees, and it can be undone.
+
+**Home** stays as it is until something is typed. Then it becomes a conversation
+on the left, with the photograph, document or page it is about on the right. Back
+to Home is always one press.
+
+**Email and money** are read only while those parts are open, so they stay out of
+the index unless that is changed on purpose.
+
+## 0.10 Add-on store
 
 Optional paid add-ons, installed from a store inside Companion. The same kind of
 content can still be reached free through SafeSerf.

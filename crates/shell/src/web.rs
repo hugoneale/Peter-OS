@@ -1,9 +1,9 @@
 //! SafeSerf from the main screen's side: starting the browser, its tabs, and
 //! where on the screen the page goes.
 
-use crate::app::App;
-use companion_core::browse::{Command, CookieQuestion, Cookies, Event, FIRST_TAB, Favourites, Login, Logins, Tab, host};
-use eframe::egui::{self, Context, Rect, ViewportCommand};
+use crate::{app::App, widgets::{self, Style}};
+use companion_core::browse::{Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_TAB, Favourites, Key, Login, Logins, Question, Tab, host};
+use eframe::egui::{self, Context, Rect};
 use std::{
     io::{BufRead, BufReader, Write},
     path::PathBuf,
@@ -46,6 +46,8 @@ pub enum View {
 }
 
 struct Running {
+    /// The pictures of the page arrive in this file, which is only in memory.
+    canvas: tempfile::NamedTempFile,
     child: Child,
     commands: ChildStdin,
     events: Receiver<Event>,
@@ -70,8 +72,8 @@ pub struct Popup {
 pub struct Web {
     folder: PathBuf,
     downloads: PathBuf,
-    /// The main window, so the page can stay attached to it.
-    parent: u64,
+    /// Whether pages can be shown here at all.
+    possible: bool,
     running: Option<Running>,
     faults: Vec<Instant>,
     pub pages: Vec<Page>,
@@ -86,23 +88,33 @@ pub struct Web {
     pub typed: String,
     pub editing: bool,
     pub popup: Option<Popup>,
-    pub focused: bool,
+    /// The keyboard is being used in the page.
+    focused: bool,
+    /// The newest picture of a page.
+    picture: Option<(Tab, egui::TextureHandle)>,
+    cursor: Cursor,
+    /// Where the mouse last was on the page.
+    mouse: egui::Pos2,
+    /// A list, a box or a request for files that a page has opened.
+    pub list: Option<Vec<Choice>>,
+    pub question: Option<(Question, String, String)>,
+    pub wants_files: Option<(bool, String)>,
     cookies: Cookies,
     pub large: bool,
     /// A question about the page, while the box for one is open.
     pub asking: Option<String>,
-    /// Where this frame wants the page, and where it is now.
-    wanted: Option<(Tab, Rect)>,
     shown: Option<Command>,
+    /// This frame has shown a page.
+    wanted: bool,
 }
 
 impl Web {
-    pub fn new(folder: PathBuf, downloads: PathBuf, parent: u64, favourites: Favourites, cookies: Cookies) -> Self {
+    pub fn new(folder: PathBuf, downloads: PathBuf, possible: bool, favourites: Favourites, cookies: Cookies) -> Self {
         Self {
             cookies,
             folder,
             downloads,
-            parent,
+            possible,
             running: None,
             faults: Vec::new(),
             pages: Vec::new(),
@@ -117,10 +129,16 @@ impl Web {
             editing: false,
             popup: None,
             focused: false,
+            picture: None,
+            cursor: Cursor::Arrow,
+            mouse: egui::Pos2::ZERO,
+            list: None,
+            question: None,
+            wants_files: None,
             large: false,
             asking: None,
-            wanted: None,
             shown: None,
+            wanted: false,
         }
     }
 
@@ -132,7 +150,7 @@ impl Web {
 
     /// The tests must not open real windows.
     pub fn is_possible(&self) -> bool {
-        cfg!(all(target_os = "linux", not(test))) && self.parent != 0 && self.faults.len() < 3 && (self.running.is_some() || Self::program().is_some())
+        cfg!(all(target_os = "linux", not(test))) && self.possible && (self.running.is_some() || Self::program().is_some())
     }
 
     fn start(&mut self, ctx: &Context) -> bool {
@@ -143,12 +161,13 @@ impl Web {
             return false;
         }
         let Some(program) = Self::program() else { return false };
+        let memory = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|folder| folder.is_dir());
+        let Ok(canvas) = tempfile::NamedTempFile::with_prefix_in("companion-page-", memory.unwrap_or_else(std::env::temp_dir)) else { return false };
         let mut command = std::process::Command::new(program);
-        command.arg(&self.folder).arg(&self.downloads).arg(self.parent.to_string()).env("GDK_BACKEND", "x11");
-        if !self.faults.is_empty() {
-            // Some graphics drivers cannot share pictures between programs.
-            command.env("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-        }
+        command.arg(&self.folder).arg(&self.downloads).arg(canvas.path());
+        // The page is drawn at the size this screen asks for, whatever the
+        // computer's own settings are.
+        command.env("GDK_BACKEND", "x11").env("GDK_SCALE", "1").env("GDK_DPI_SCALE", "1").env("GTK_IM_MODULE", "gtk-im-context-simple").env("NO_AT_BRIDGE", "1");
         let Ok(mut child) = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return false };
         let (Some(commands), Some(out)) = (child.stdin.take(), child.stdout.take()) else { return false };
         let (send, events) = channel();
@@ -163,7 +182,7 @@ impl Web {
             drop(send);
             ctx.request_repaint();
         });
-        self.running = Some(Running { child, commands, events });
+        self.running = Some(Running { canvas, child, commands, events });
         self.shown = None;
         self.tell(&Command::Cookies(self.cookies));
         true
@@ -267,11 +286,57 @@ impl Web {
             self.tell(&Command::WatchCopying(false));
         }
     }
+}
 
-    /// Asks for the page to fill this part of the screen, for this frame.
-    pub fn place(&mut self, tab: Tab, rect: Rect) {
-        self.wanted = Some((tab, rect));
+impl Web {
+    fn painted(&mut self, tab: Tab, half: u32, width: u32, height: u32, ctx: &Context) {
+        use std::os::unix::fs::FileExt;
+        let size = width as usize * height as usize * 4;
+        let mut pixels = vec![0; size];
+        let read = self.running.as_ref().is_some_and(|running| running.canvas.as_file().read_exact_at(&mut pixels, u64::from(half) * size as u64).is_ok());
+        if read && size > 0 {
+            let image = egui::ColorImage::from_rgba_premultiplied([width as usize, height as usize], &pixels);
+            match &mut self.picture {
+                Some((of, picture)) => {
+                    *of = tab;
+                    picture.set(image, egui::TextureOptions::NEAREST);
+                }
+                None => self.picture = Some((tab, ctx.load_texture("web page", image, egui::TextureOptions::NEAREST))),
+            }
+        }
+        self.tell(&Command::Taken);
     }
+
+    fn focus(&mut self, on: bool) {
+        if std::mem::replace(&mut self.focused, on) != on {
+            self.tell(&Command::Focus(on));
+        }
+    }
+}
+
+/// The name the X Window System has for a key. Letters arrive as words that were
+/// typed, unless Ctrl or Alt is held.
+fn key_name(key: egui::Key, held: bool) -> Option<String> {
+    use egui::Key as K;
+    let name = match key {
+        K::ArrowUp => "Up",
+        K::ArrowDown => "Down",
+        K::ArrowLeft => "Left",
+        K::ArrowRight => "Right",
+        K::PageUp => "Page_Up",
+        K::PageDown => "Page_Down",
+        K::Home => "Home",
+        K::End => "End",
+        K::Enter => "Return",
+        K::Tab => "Tab",
+        K::Escape => "Escape",
+        K::Backspace => "BackSpace",
+        K::Delete => "Delete",
+        K::Insert => "Insert",
+        _ if held && key.name().len() == 1 => return Some(key.name().to_lowercase()),
+        _ => return None,
+    };
+    Some(name.to_owned())
 }
 
 impl Drop for Web {
@@ -327,19 +392,26 @@ impl App {
     fn web_stopped(&mut self, ctx: &Context) {
         self.web.running = None;
         self.web.focused = false;
+        self.web.picture = None;
+        self.web.shown = None;
+        self.web.list = None;
+        self.web.question = None;
+        self.web.wants_files = None;
         self.web.popup = None;
         self.page_read(None);
         self.web.faults.retain(|at| at.elapsed() < Duration::from_secs(300));
         self.web.faults.push(Instant::now());
         let old = std::mem::take(&mut self.web.pages);
         self.web.current = None;
-        if self.web.is_possible() {
+        // The same page may be the reason, so after three times it stays closed.
+        if self.web.faults.len() < 3 {
             for page in old.iter().filter(|page| !page.address.is_empty()) {
                 self.web.open(&page.address, true, false, ctx);
             }
             self.say("SafeSerf had a problem and has started again. Your pages are coming back.");
         } else {
-            self.say("SafeSerf keeps having a problem, so web pages will open in your usual browser for now.");
+            self.web.faults.clear();
+            self.say("One of those pages keeps stopping SafeSerf, so I have closed them. You can carry on with a different page.");
         }
     }
 
@@ -428,7 +500,15 @@ impl App {
                     page.cookies = question;
                 }
             }
-            Event::Focus(on) => self.web.focused = on,
+            Event::Frame { tab, half, width, height } => self.web.painted(tab, half, width, height, ctx),
+            Event::Cursor(cursor) => self.web.cursor = cursor,
+            Event::List { items } => self.web.list = Some(items),
+            Event::WantsFiles { many } => {
+                self.web.wants_files = Some((many, String::new()));
+                self.look_for_files(ctx);
+            }
+            Event::Question { kind, text, start } => self.web.question = Some((kind, text, start)),
+            Event::PdfSaved { path, ok, .. } => self.print_page(&path, ok),
             Event::Copied(text) => {
                 let shape = |text: &str| text.len() >= 20 && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
                 if let Some(popup) = self.web.popup.as_mut().filter(|popup| popup.wants_key && shape(text.trim())) {
@@ -453,39 +533,242 @@ impl App {
         }
     }
 
-    /// Moves the real page to where this frame left room for it.
-    pub fn place_web(&mut self, ctx: &Context) {
-        let wanted = self.web.wanted.take().filter(|_| self.dialog.is_none());
-        let command = match wanted {
-            None => Command::Hide,
-            Some((tab, rect)) => {
-                let scale = ctx.pixels_per_point();
-                let corner = ctx.input(|i| i.viewport().inner_rect).map_or(egui::Vec2::ZERO, |inner| inner.min.to_vec2());
-                let at = (rect.min + corner).to_vec2() * scale;
-                let size = rect.size() * scale;
-                Command::Show {
-                    tab,
-                    x: at.x.round() as i32,
-                    y: at.y.round() as i32,
-                    width: size.x.round() as i32,
-                    height: size.y.round() as i32,
-                    // Halfway between the size of everything else here and what the
-                    // website expects, so that its buttons still fit on the screen.
-                    zoom: f64::from(scale.sqrt().max(scale * 0.8) * self.look.scale.sqrt() * self.settings.web_size),
-                }
+    /// Draws the page here, and passes on what the mouse and keyboard do to it.
+    pub fn web_view(&mut self, ui: &mut egui::Ui, tab: Tab, rect: Rect) {
+        let look = self.look;
+        let ctx = ui.ctx().clone();
+        let scale = ctx.pixels_per_point();
+        let size = (rect.size() * scale).round();
+        // Halfway between the size of everything else here and what the website
+        // expects, so that its buttons still fit on the screen.
+        let zoom = f64::from(scale.sqrt().max(scale * 0.8) * look.scale.sqrt() * self.settings.web_size);
+        let show = Command::Show { tab, width: size.x as u32, height: size.y as u32, zoom };
+        self.web.wanted = true;
+        if self.web.shown.as_ref() != Some(&show) {
+            self.web.tell(&show);
+            self.web.shown = Some(show);
+        }
+        let page = ui.interact(rect, egui::Id::unique(("web page", tab)), egui::Sense::click_and_drag());
+        page.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Group, true, "Web page"));
+        match &self.web.picture {
+            Some((of, picture)) if *of == tab => {
+                // Drawn at its own size while the window changes, not stretched.
+                let area = Rect::from_min_size(rect.min, picture.resolution_vec2() / scale);
+                ui.painter().rect_filled(rect, 0.0, egui::Color32::WHITE);
+                ui.painter().with_clip_rect(rect).image(picture.id(), area, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
             }
+            _ => {
+                ui.painter().rect_filled(rect, 0.0, egui::Color32::WHITE);
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Opening the page…", look.text(22.0), egui::Color32::BLACK);
+            }
+        }
+        if page.has_focus() {
+            ui.painter().rect_stroke(rect, 0.0, egui::Stroke::new(3.0, look.warning), egui::StrokeKind::Inside);
+        }
+        self.web_mouse(&page, rect, scale);
+        self.web_keys(&page, &ctx);
+    }
+
+    fn web_mouse(&mut self, page: &egui::Response, rect: Rect, scale: f32) {
+        use companion_core::browse::Mouse;
+        let ctx = &page.ctx;
+        let pointer = ctx.input(|i| i.pointer.latest_pos());
+        let inside = page.contains_pointer() || page.is_pointer_button_down_on();
+        let Some(at) = pointer.filter(|_| inside) else {
+            if self.web.mouse != egui::Pos2::ZERO {
+                self.web.mouse = egui::Pos2::ZERO;
+                self.web.tell(&Command::Mouse { x: 0.0, y: 0.0, what: Mouse::Leave });
+            }
+            return;
         };
-        if self.web.running.is_none() || self.web.shown.as_ref() == Some(&command) {
+        ctx.set_cursor_icon(match self.web.cursor {
+            Cursor::Arrow => egui::CursorIcon::Default,
+            Cursor::Hand => egui::CursorIcon::PointingHand,
+            Cursor::Text => egui::CursorIcon::Text,
+        });
+        let place = |at: egui::Pos2| (f64::from((at.x - rect.left()) * scale), f64::from((at.y - rect.top()) * scale));
+        // Every press is passed on by itself, so quick double clicks are not lost.
+        let events = ctx.input(|i| i.events.clone());
+        for event in events {
+            match event {
+                egui::Event::PointerMoved(at) if self.web.mouse != at => {
+                    self.web.mouse = at;
+                    let (x, y) = place(at);
+                    self.web.tell(&Command::Mouse { x, y, what: Mouse::Move });
+                }
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, .. } if !pressed || rect.contains(pos) => {
+                    if pressed {
+                        page.request_focus();
+                        self.web.focus(true);
+                    }
+                    let (x, y) = place(pos);
+                    self.web.tell(&Command::Mouse { x, y, what: if pressed { Mouse::Press } else { Mouse::Release } });
+                }
+                egui::Event::MouseWheel { unit, delta, modifiers, .. } if !modifiers.ctrl => {
+                    let (x, y) = place(at);
+                    // In clicks of the wheel. One click moves the page by about an inch
+                    // more than most browsers do.
+                    let clicks = match unit {
+                        egui::MouseWheelUnit::Point => delta / 40.0,
+                        egui::MouseWheelUnit::Line => delta * 2.2,
+                        egui::MouseWheelUnit::Page => delta * 10.0,
+                    };
+                    self.web.tell(&Command::Mouse { x, y, what: Mouse::Wheel { right: f64::from(-clicks.x), down: f64::from(-clicks.y) } });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn web_keys(&mut self, page: &egui::Response, ctx: &Context) {
+        let focused = page.has_focus();
+        self.web.focus(focused);
+        if !focused {
             return;
         }
-        let was_showing = matches!(self.web.shown, Some(Command::Show { .. }));
-        self.web.tell(&command);
-        if command == Command::Hide && was_showing {
-            // The keyboard comes back to this window.
-            ctx.send_viewport_cmd(ViewportCommand::Focus);
-            self.web.focused = false;
+        // These keys belong to the page while it is being used. Ctrl and Tab go on
+        // to the next button, so that nobody using only a keyboard gets stuck.
+        ctx.memory_mut(|memory| {
+            memory.set_focus_lock_filter(page.id, egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true });
+        });
+        for event in ctx.input(|i| i.events.clone()) {
+            match event {
+                egui::Event::Text(text) => self.web.tell(&Command::Type(text)),
+                egui::Event::Ime(egui::ImeEvent::Commit(text)) => self.web.tell(&Command::Type(text)),
+                egui::Event::Copy => self.web.tell(&Command::Edit("Copy".into())),
+                egui::Event::Cut => self.web.tell(&Command::Edit("Cut".into())),
+                egui::Event::Paste(_) => self.web.tell(&Command::Edit("Paste".into())),
+                egui::Event::Key { key: egui::Key::Tab, pressed: true, modifiers, .. } if modifiers.ctrl => {
+                    page.surrender_focus();
+                    ctx.memory_mut(|memory| memory.move_focus(if modifiers.shift { egui::FocusDirection::Previous } else { egui::FocusDirection::Next }));
+                }
+                egui::Event::Key { key, pressed, modifiers, .. } => {
+                    let held = modifiers.ctrl || modifiers.alt;
+                    if let Some(name) = key_name(key, held) {
+                        self.web.tell(&Command::Key(Key { name, down: pressed, ctrl: modifiers.ctrl, shift: modifiers.shift, alt: modifiers.alt }));
+                    }
+                }
+                _ => {}
+            }
         }
-        self.web.shown = Some(command);
+    }
+
+    /// After everything has been drawn: a page nobody can see is not kept busy.
+    pub fn web_rest(&mut self) {
+        if !std::mem::take(&mut self.web.wanted) && self.web.shown.is_some() {
+            self.web.focus(false);
+            self.web.tell(&Command::Hide);
+            self.web.shown = None;
+        }
+    }
+
+    /// Lists, questions and requests for files, which pages can't open themselves.
+    pub fn web_boxes(&mut self, ctx: &Context) {
+        let look = self.look;
+        let frame = || egui::Frame::new().fill(look.surface).stroke(egui::Stroke::new(5.0, look.ink)).corner_radius(18).inner_margin(30);
+        let show = |ui: egui::Id, add: &mut dyn FnMut(&mut egui::Ui)| {
+            egui::Modal::new(ui).frame(frame()).backdrop_color(egui::Color32::from_black_alpha(170)).show(ctx, |ui| {
+                ui.set_width(620.0);
+                add(ui);
+            }).should_close()
+        };
+        if let Some(list) = self.web.list.clone() {
+            let mut picked = None;
+            let left = show(egui::Id::unique("page list"), &mut |ui| {
+                widgets::ink(ui, &look, "Choose one", 26.0, true);
+                egui::ScrollArea::vertical().max_height(430.0).show(ui, |ui| {
+                    for (index, item) in list.iter().enumerate() {
+                        if !item.on {
+                            widgets::ink(ui, &look, &item.name, 18.0, true);
+                        } else if widgets::choice(ui, &look, &item.name, "", item.chosen, true).clicked() {
+                            picked = Some(Some(index as u32));
+                        }
+                    }
+                });
+                if widgets::button(ui, &look, None, "Leave it as it is", Style::Outline).clicked() {
+                    picked = Some(None);
+                }
+            });
+            if let Some(choice) = picked.or(left.then_some(None)) {
+                self.web.list = None;
+                self.web.tell(&Command::Pick(choice));
+            }
+        }
+        if let Some((kind, text, mut typed)) = self.web.question.clone() {
+            let mut answer = None;
+            let left = show(egui::Id::unique("page question"), &mut |ui| {
+                let title = if kind == Question::Leave { "Leave this page?" } else { "The website says" };
+                widgets::ink(ui, &look, title, 26.0, true);
+                let text = if kind == Question::Leave { "Something you typed on it may not be saved." } else { &text };
+                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| widgets::ink(ui, &look, text, 20.0, false));
+                if kind == Question::Type {
+                    widgets::field(ui, &look, "Your answer", &mut typed, 560.0, false);
+                }
+                let (yes, no) = match kind {
+                    Question::Tell => ("OK", None),
+                    Question::YesOrNo => ("OK, yes", Some("Cancel")),
+                    Question::Type => ("Send", Some("Cancel")),
+                    Question::Leave => ("Leave the page", Some("Stay on it")),
+                };
+                if widgets::button(ui, &look, None, yes, Style::Main).clicked() {
+                    answer = Some(true);
+                }
+                if no.is_some_and(|no| widgets::button(ui, &look, None, no, Style::Outline).clicked()) {
+                    answer = Some(false);
+                }
+            });
+            match answer.or(left.then_some(false)) {
+                Some(yes) => {
+                    self.web.question = None;
+                    self.web.tell(&Command::Reply { yes, text: typed });
+                }
+                None => self.web.question = Some((kind, text, typed)),
+            }
+        }
+        if let Some((many, mut search)) = self.web.wants_files.clone() {
+            let find = search.to_lowercase();
+            let files: Vec<_> = self.files.iter().filter(|item| item.name.to_lowercase().contains(&find)).take(30).cloned().collect();
+            let mut answer = None;
+            let left = show(egui::Id::unique("page files"), &mut |ui| {
+                widgets::ink(ui, &look, "The website asks for a file", 26.0, true);
+                widgets::ink(ui, &look, "Only send files to people and websites that you trust.", 20.0, false);
+                widgets::field(ui, &look, "Type a word from its name", &mut search, 560.0, false);
+                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                    for item in &files {
+                        let about = format!("{} in {}", item.kind.name(), item.folder);
+                        if widgets::row(ui, &look, crate::pages::devices::kind_icon(Some(item.kind)), &item.name, &about, "Send").clicked() {
+                            answer = Some(vec![item.path.clone()]);
+                        }
+                    }
+                });
+                if widgets::button(ui, &look, None, "Don't send anything", Style::Outline).clicked() {
+                    answer = Some(Vec::new());
+                }
+            });
+            match answer.or(left.then(Vec::new)) {
+                Some(files) => {
+                    self.web.wants_files = None;
+                    self.web.tell(&Command::GiveFiles(files));
+                }
+                None => self.web.wants_files = Some((many, search)),
+            }
+        }
+    }
+
+    /// Asks for the page as it would be printed.
+    pub fn print_web(&mut self, tab: Tab) {
+        let path = self.web.folder.join("to print.pdf");
+        self.web.tell(&Command::SavePdf { tab, path });
+        self.say("I am getting the page ready to print.");
+    }
+
+    fn print_page(&mut self, path: &std::path::Path, ok: bool) {
+        match companion_platform::print_file(path) {
+            Ok(()) if ok => self.say("I have sent the page to the printer."),
+            _ if !ok => self.say("I could not get this page ready to print."),
+            Ok(()) => {}
+            Err(why) => self.say(why),
+        }
     }
 
     // ---- Passwords --------------------------------------------------------

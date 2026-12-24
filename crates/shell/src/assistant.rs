@@ -10,7 +10,7 @@ use companion_voice::{Heard, Speech, download::Download};
 use eframe::egui::Context;
 use std::{
     collections::VecDeque,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::mpsc::{Receiver, channel},
     time::{Duration, Instant},
 };
@@ -54,6 +54,11 @@ pub struct ServiceForm {
     pub pasting: Option<Instant>,
     pub adding: bool,
     pub all_models: bool,
+}
+
+/// A key is used as it is. A ChatGPT sign-in may have to be renewed first.
+fn open_door(service: &Service, folder: &Path, key: String) -> Result<String, Problem> {
+    if service.only_signs_in() { ai::chatgpt::current(folder, &key).ok_or(Problem::SignInAgain) } else { Ok(key) }
 }
 
 /// Hands-free talking, until the user ends it.
@@ -223,16 +228,21 @@ impl App {
 
     pub fn remove_key(&mut self) {
         self.brain.forget();
-        self.brain.key = None;
+        let key = self.brain.key.take().unwrap_or_default();
         self.brain.checked = None;
         self.brain.models.clear();
         let (folder, id) = (self.brain.folder.clone(), self.brain.services.current.clone());
-        std::thread::spawn(move || ai::keys::remove(&folder, &id));
+        std::thread::spawn(move || {
+            let _ = ai::keys::remove(&folder, &id);
+            if id == ai::chatgpt::ID {
+                ai::chatgpt::sign_out(&key);
+            }
+        });
     }
 
     pub fn sign_in(&mut self, ctx: &Context) {
         let (ctx, ctx_) = (ctx.clone(), ctx);
-        match ai::login::start(move || ctx.request_repaint()) {
+        match ai::login::start(&self.brain.services.current, &self.brain.folder, move || ctx.request_repaint()) {
             Ok(login) => match self.open_sign_in(&login.page, ctx_) {
                 Ok(()) => {
                     self.brain.login = Some(login);
@@ -246,7 +256,7 @@ impl App {
 
     fn open_sign_in(&mut self, page: &str, ctx: &Context) -> Result<(), String> {
         let title = format!("Sign in to {}", self.brain.name());
-        if self.web.open_popup(page, &title, "Sign in, then press Authorise. This window closes by itself.", false, ctx) {
+        if self.web.open_popup(page, &title, "Sign in, then say yes when it asks. This window closes by itself.", false, ctx) {
             return Ok(());
         }
         platform::open_web(page)
@@ -255,10 +265,10 @@ impl App {
     /// Asks the service which models it has. This also proves the key works.
     pub fn check_service(&mut self, ctx: &Context) {
         let Some(service) = self.brain.services.current().cloned() else { return };
-        let (key, ctx) = (self.brain.key.clone().unwrap_or_default(), ctx.clone());
+        let (key, ctx, folder) = (self.brain.key.clone().unwrap_or_default(), ctx.clone(), self.brain.folder.clone());
         let (send, receive) = channel();
         std::thread::spawn(move || {
-            let _ = send.send(ai::models(&service, &key));
+            let _ = send.send(open_door(&service, &folder, key).and_then(|key| ai::models(&service, &key)));
             ctx.request_repaint();
         });
         self.brain.checked = None;
@@ -309,10 +319,11 @@ impl App {
         self.brain.rounds += 1;
         self.brain.read_something = false;
         let key = self.brain.key.clone().unwrap_or_default();
+        let folder = self.brain.folder.clone();
         let (instructions, said, ctx) = (self.instructions(), self.brain.said.clone(), ctx.clone());
         let (send, receive) = channel();
         std::thread::spawn(move || {
-            let _ = send.send(ai::ask(&service, &key, &instructions, &said));
+            let _ = send.send(open_door(&service, &folder, key).and_then(|key| ai::ask(&service, &key, &instructions, &said)));
             ctx.request_repaint();
         });
         self.brain.thinking = Some(receive);

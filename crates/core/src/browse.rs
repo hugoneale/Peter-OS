@@ -15,14 +15,30 @@ pub const FIRST_PAGE_TAB: Tab = 2;
 pub enum Command {
     /// `accepted` means the user has seen the warning about this address.
     Open { tab: Tab, address: String, accepted: bool },
-    /// Puts the page over this part of the screen, in real pixels.
-    Show { tab: Tab, x: i32, y: i32, width: i32, height: i32, zoom: f64 },
+    /// Draws this page, at this size in real pixels, into the shared file.
+    Show { tab: Tab, width: u32, height: u32, zoom: f64 },
     Hide,
+    /// The last picture has been taken, so the next may be drawn.
+    Taken,
+    Mouse { x: f64, y: f64, what: Mouse },
+    Key(Key),
+    Type(String),
+    /// Copy, Cut, Paste or SelectAll.
+    Edit(String),
+    /// Whether the keyboard is being used in the page.
+    Focus(bool),
+    /// The choice made from the list of a page, if any.
+    Pick(Option<u32>),
+    /// The files to give to a page that asked for some. Empty means none.
+    GiveFiles(Vec<std::path::PathBuf>),
+    /// The answer to a question a page asked in a box of its own.
+    Reply { yes: bool, text: String },
+    /// Saves the page as it would be printed.
+    SavePdf { tab: Tab, path: std::path::PathBuf },
     Close { tab: Tab },
     Back { tab: Tab },
     Forward { tab: Tab },
     Reload { tab: Tab },
-    Print { tab: Tab },
     Fill { tab: Tab, host: String, user: String, password: String },
     ReadText { tab: Tab },
     TakePicture { tab: Tab },
@@ -52,10 +68,63 @@ pub enum Event {
     Picture { tab: Tab, jpeg: Option<String> },
     Saved { name: String },
     NotSaved { name: String },
-    Focus(bool),
+    /// A new picture of the page is in this half of the shared file.
+    Frame { tab: Tab, half: u32, width: u32, height: u32 },
+    Cursor(Cursor),
+    /// A list to choose from, below this place on the page.
+    List { items: Vec<Choice> },
+    /// The page would like some files, such as for an attachment.
+    WantsFiles { many: bool },
+    Question { kind: Question, text: String, start: String },
+    PdfSaved { tab: Tab, path: std::path::PathBuf, ok: bool },
     /// This page is asking about cookies, and nothing has been pressed.
     CookieQuestion { tab: Tab, question: CookieQuestion },
     Copied(String),
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub enum Mouse {
+    Move,
+    Press,
+    Release,
+    Leave,
+    /// In clicks of a mouse wheel.
+    Wheel { right: f64, down: f64 },
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+pub struct Key {
+    /// The name that the X Window System uses, such as "Left".
+    pub name: String,
+    pub down: bool,
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Cursor {
+    #[default]
+    Arrow,
+    Hand,
+    Text,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+pub struct Choice {
+    pub name: String,
+    /// Some lines are only titles, or can't be chosen now.
+    pub on: bool,
+    pub chosen: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Question {
+    Tell,
+    YesOrNo,
+    Type,
+    /// The page has something that is not saved.
+    Leave,
 }
 
 /// What to say when a website asks about cookies.

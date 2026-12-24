@@ -4,6 +4,8 @@
 
 #[cfg(target_os = "linux")]
 mod browser;
+#[cfg(target_os = "linux")]
+mod hands;
 
 fn main() {
     #[cfg(target_os = "linux")]

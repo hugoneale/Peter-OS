@@ -274,6 +274,9 @@ impl App {
     fn connect_section(&mut self, ui: &mut Ui, ctx: &Context, service: &Service) {
         let look = self.look;
         widgets::subheading(ui, &look, &format!("Connect to {}", service.name));
+        if let Some(note) = service.note().filter(|_| !self.brain.has_key()) {
+            widgets::words(ui, &look, note);
+        }
         if self.brain.is_checking() {
             widgets::words(ui, &look, "Checking…");
         } else if let Some(result) = &self.brain.checked {
@@ -288,7 +291,7 @@ impl App {
                 if widgets::button(ui, &look, None, "Check the connection", Style::Main).clicked() {
                     self.check_service(ctx);
                 }
-                if widgets::button(ui, &look, None, "Remove my key", Style::Outline).clicked() {
+                if widgets::button(ui, &look, None, if service.only_signs_in() { "Remove my sign-in" } else { "Remove my key" }, Style::Outline).clicked() {
                     self.remove_key();
                 }
             });
@@ -301,6 +304,9 @@ impl App {
                     }
                 } else if widgets::button(ui, &look, None, &format!("Sign in to {}", service.name), Style::Main).clicked() {
                     self.sign_in(ctx);
+                }
+                if service.only_signs_in() {
+                    return;
                 }
                 widgets::words(ui, &look, "Or use a key instead:");
             }
@@ -383,7 +389,7 @@ impl App {
     fn add_service_form(&mut self, ui: &mut Ui, ctx: &Context) {
         let look = self.look;
         widgets::subheading(ui, &look, "Add another service");
-        widgets::words(ui, &look, "For a helper. Any service that works like OpenAI's will do, such as OpenAI itself or Mistral.");
+        widgets::words(ui, &look, "For a helper. Any service that works like OpenAI's will do, such as Mistral.");
         widgets::field(ui, &look, "Name", &mut self.brain.form.name, 620.0, true);
         widgets::field(ui, &look, "API address, such as https://api.example.com/v1", &mut self.brain.form.address, 620.0, true);
         ui.horizontal_wrapped(|ui| {

@@ -49,7 +49,7 @@ impl Computer {
         let mut harness = Harness::builder()
             .with_size([1280.0, 760.0])
             .with_max_steps(8)
-            .build_eframe(move |cc| App::new(&cc.egui_ctx, &data, folders, 0));
+            .build_eframe(move |cc| App::new(&cc.egui_ctx, &data, folders, false));
         settle(&mut harness);
         harness
     }

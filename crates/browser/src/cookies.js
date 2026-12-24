@@ -74,8 +74,11 @@
   };
 
   let rule = top ? '' : 'wait', tries = 0, told = '', pressed = 0;
+  // What a frame is asking, and how many frames there were at the time.
+  let framed = '', frames = 0;
   const report = (state) => {
-    if (state === told) return;
+    // A frame says it again each time, in case nobody was listening yet.
+    if (state === told && top) return;
     told = state;
     if (top) window.companionTab ? say(state) : (told = '');
     else window.top.postMessage({ companionCookies: 'found', state }, '*');
@@ -83,6 +86,8 @@
   const look = () => {
     const found = find();
     if (!found) {
+      if (window.frames.length < frames) framed = '';
+      if (framed) return report(framed);
       if (told && told !== 'gone') report('gone');
       return;
     }
@@ -100,6 +105,7 @@
     pressed = 0;
     if (top && told && told !== 'gone' && chosen !== 'ask') report('gone');
     told = '';
+    if (chosen !== 'ask') framed = '';
     look();
     if (top) for (let i = 0; i < window.frames.length; i++) window.frames[i].postMessage({ companionCookies: 'answer', rule: chosen }, '*');
   };
@@ -107,7 +113,10 @@
     const kind = event.data && event.data.companionCookies;
     if (top && kind === 'found') {
       if (rule && rule !== 'ask' && event.data.state === 'asking') event.source?.postMessage({ companionCookies: 'answer', rule }, '*');
-      if (!rule || rule === 'ask' || ['only-yes', 'stuck', 'gone'].includes(event.data.state)) report(event.data.state);
+      if (event.data.state === 'gone') framed = '';
+      else if (!rule || rule === 'ask' || event.data.state !== 'asking') framed = event.data.state;
+      frames = window.frames.length;
+      look();
     } else if (!top && kind === 'answer' && ['yes', 'no'].includes(event.data.rule)) {
       if (rule !== event.data.rule) answer(event.data.rule);
     }
@@ -115,7 +124,7 @@
   // Questions often arrive late, but not for ever.
   const again = () => {
     look();
-    if (++tries < 24) setTimeout(again, tries < 10 ? 400 : 1500);
+    if (++tries < 24 || (told && told !== 'gone')) setTimeout(again, tries < 10 ? 400 : 1500);
   };
   setTimeout(again, 200);
 })();
