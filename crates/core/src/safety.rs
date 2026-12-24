@@ -82,6 +82,47 @@ pub fn words_warning(text: &str) -> Option<&'static str> {
     None
 }
 
+/// When a sender's name belongs to a company but their address does not.
+pub fn name_warning(name: &str, host: &str) -> Option<String> {
+    let host = host.to_lowercase();
+    let words: Vec<String> = name.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_owned).collect();
+    let joined = words.concat();
+    let (brand, _) = COPIED.iter().find(|(brand, own)| {
+        let named = words.iter().any(|word| word == brand) || brand.len() >= 9 && joined.contains(brand);
+        named && !own.iter().any(|site| belongs(&host, site)) && !host.ends_with(".gov.uk")
+    })?;
+    Some(format!("The name says “{brand}”, but it came from {host}, which is not one of their addresses that I know."))
+}
+
+/// Signs of a scam in an email or text message.
+pub fn message_warning(text: &str) -> Option<&'static str> {
+    let text = text.to_lowercase();
+    if text.len() > 12_000 {
+        return None;
+    }
+    let any = |list: &[&str]| list.iter().any(|phrase| text.contains(phrase));
+    if any(&["gift card", "itunes card", "steam card", "google play card"]) && any(&["send me", "buy some", "buy me", "scratch", "photo of the", "picture of the", "pay the", "fine"]) {
+        return Some("It talks about paying or sending gift cards. No real company or government asks for that.");
+    }
+    if any(&["anydesk", "teamviewer", "remote access", "ultraviewer"]) {
+        return Some("It wants somebody to control your computer. Never allow that because of an email or a call.");
+    }
+    if any(&["new number", "new phone number", "dropped my phone", "lost my phone"]) && any(&["hi mum", "hi dad", "hello mum", "hello dad", "hi grandma", "hi nan", "hi grandad"]) {
+        return Some("People often pretend to be family with a new number. Ring them on the number you already have.");
+    }
+    let hurry = any(&["within 24 hours", "immediately", "urgent", "final notice", "will be suspended", "will be closed", "has been suspended", "has been limited", "act now", "legal action"]);
+    if hurry && any(&["verify your", "confirm your", "update your payment", "update your bank", "your password", "your pin", "card details", "security code", "bank details", "click the link", "click here"]) {
+        return Some("It tells you to hurry and asks for your details. That is a very common trick. Take your time, and ring the company on a number you already have.");
+    }
+    if any(&["bitcoin", "crypto", "forex"]) && any(&["guaranteed", "double your", "risk-free", "risk free", "recorded you", "your webcam"]) {
+        return Some("It talks about digital money in a way that is a very common trick. Do not pay or reply.");
+    }
+    if any(&["lottery", "you have won", "inheritance", "next of kin", "unclaimed funds"]) && any(&["claim", "transfer", "fee", "bank"]) {
+        return Some("It promises money you were not expecting. That is a very common trick.");
+    }
+    None
+}
+
 /// Whether the words on this site are likely to be private, such as a bank or
 /// email. The AI must ask before it reads one of these.
 pub fn is_private_site(host: &str) -> bool {
@@ -119,6 +160,17 @@ mod tests {
         assert!(words_warning("Pay the fine today with a gift card").is_some());
         assert!(words_warning("How to grow tomatoes. Call into your garden centre for a gift card.").is_none());
         assert!(words_warning("Weather today: sunny").is_none());
+    }
+
+    #[test]
+    fn copied_senders_and_tricks_in_messages_are_noticed() {
+        assert!(name_warning("PayPal Service", "odd.example").is_some());
+        assert!(name_warning("Royal Mail Delivery", "parcel.example").is_some());
+        assert!(name_warning("PayPal", "mail.paypal.co.uk").is_none());
+        assert!(name_warning("Ann Lee", "example.com").is_none());
+        assert!(message_warning("URGENT: your account will be closed. Click here to confirm your password").is_some());
+        assert!(message_warning("Hi Mum, I dropped my phone, this is my new number").is_some());
+        assert!(message_warning("Shall we have lunch on Sunday? Your parcel came.").is_none());
     }
 
     #[test]

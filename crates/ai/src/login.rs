@@ -38,7 +38,7 @@ impl Drop for Login {
     }
 }
 
-pub(crate) fn secret() -> Option<String> {
+pub fn secret() -> Option<String> {
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).ok()?;
     Some(URL_SAFE_NO_PAD.encode(bytes))
@@ -50,7 +50,7 @@ pub fn start(id: &str, folder: &Path, wake: impl Fn() + Send + 'static) -> Resul
 }
 
 /// Waits on another thread for the browser to come back, then finishes.
-pub(crate) fn login(
+pub fn login(
     page: String,
     listener: TcpListener,
     wake: impl Fn() + Send + 'static,
@@ -69,9 +69,9 @@ pub(crate) fn login(
 }
 
 /// The parts of the address the browser came back to.
-pub(crate) type Visit = Vec<(String, String)>;
+pub type Visit = Vec<(String, String)>;
 
-pub(crate) fn part<'a>(visit: &'a Visit, name: &str) -> Option<&'a str> {
+pub fn part<'a>(visit: &'a Visit, name: &str) -> Option<&'a str> {
     visit.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
 }
 
@@ -120,16 +120,31 @@ fn answer(mut stream: TcpStream, accept: &impl Fn(&str) -> Option<Visit>) -> Opt
     visit
 }
 
-pub(crate) fn visit(request: &str, wanted: &str) -> Option<Visit> {
+pub fn visit(request: &str, wanted: &str) -> Option<Visit> {
     let target = request.strip_prefix("GET /")?.split(' ').next()?;
     let (path, query) = target.split_once('?')?;
-    let clean = |text: &str| text.chars().all(|c| c.is_ascii_alphanumeric() || "-_.~+: ".contains(c));
-    let parts = query.split('&').filter_map(|part| part.split_once('=')).map(|(key, value)| {
-        let value = value.replace('+', " ").replace("%20", " ").replace("%3A", ":").replace("%3a", ":");
-        (key.to_owned(), value)
-    });
+    // Only ordinary letters and signs. Nothing here is ever put in a page.
+    let clean = |text: &str| text.chars().all(|c| c == ' ' || c.is_ascii_graphic() && !"<>\"'\\".contains(c));
+    let parts = query.split('&').filter_map(|part| part.split_once('=')).filter_map(|(key, value)| Some((key.to_owned(), decode(value)?)));
     let visit: Visit = parts.filter(|(_, value)| !value.is_empty() && clean(value)).collect();
     (path == wanted).then_some(visit)
+}
+
+/// `None` for anything that is not proper.
+fn decode(text: &str) -> Option<String> {
+    let text = text.replace('+', " ");
+    let mut bytes = text.bytes();
+    let mut plain = Vec::new();
+    while let Some(byte) = bytes.next() {
+        plain.push(match byte {
+            b'%' => {
+                let pair = [bytes.next()?, bytes.next()?];
+                u8::from_str_radix(std::str::from_utf8(&pair).ok()?, 16).ok()?
+            }
+            other => other,
+        });
+    }
+    String::from_utf8(plain).ok()
 }
 
 fn exchange(code: &str, verifier: &str) -> Result<String, &'static str> {
@@ -153,6 +168,7 @@ mod tests {
         assert_eq!(code("GET /abc?code=x-1 HTTP/1.1\r\n", "abc").as_deref(), Some("x-1"));
         assert_eq!(code("GET /other?code=x-1 HTTP/1.1\r\n", "abc"), None);
         assert_eq!(code("GET /abc?code=%0a HTTP/1.1\r\n", "abc"), None);
+        assert_eq!(code("GET /abc?code=4%2F0Ab-c&state=x HTTP/1.1\r\n", "abc").as_deref(), Some("4/0Ab-c"));
         assert_eq!(code("GET /favicon.ico HTTP/1.1\r\n", "abc"), None);
     }
 }
