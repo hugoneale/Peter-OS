@@ -968,6 +968,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
+name = "cobs"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
+dependencies = [
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "codespan-reporting"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -995,7 +1004,7 @@ checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
 
 [[package]]
 name = "companion_ai"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1010,7 +1019,7 @@ dependencies = [
 
 [[package]]
 name = "companion_browser"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "base64 0.22.1",
  "companion_core",
@@ -1023,7 +1032,7 @@ dependencies = [
 
 [[package]]
 name = "companion_core"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -1039,7 +1048,7 @@ dependencies = [
 
 [[package]]
 name = "companion_feeds"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "chrono",
  "companion_core",
@@ -1051,7 +1060,7 @@ dependencies = [
 
 [[package]]
 name = "companion_mail"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1075,7 +1084,7 @@ dependencies = [
 
 [[package]]
 name = "companion_office"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "companion_core",
  "libc",
@@ -1084,18 +1093,20 @@ dependencies = [
 
 [[package]]
 name = "companion_paper"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "image",
  "krilla",
+ "roxmltree",
  "skrifa 0.42.1",
  "tempfile",
  "windows 0.101.0",
+ "zip",
 ]
 
 [[package]]
 name = "companion_platform"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "rustix 1.1.7",
  "serde",
@@ -1104,8 +1115,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "companion_sense"
+version = "0.12.0"
+dependencies = [
+ "chrono",
+ "serde",
+]
+
+[[package]]
 name = "companion_shell"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "ab_glyph",
  "chrono",
@@ -1115,11 +1134,13 @@ dependencies = [
  "companion_mail",
  "companion_paper",
  "companion_platform",
+ "companion_sense",
  "companion_voice",
  "eframe",
  "egui_extras",
  "egui_kittest",
  "image",
+ "postcard",
  "serde",
  "serde_json",
  "tempfile",
@@ -1127,7 +1148,7 @@ dependencies = [
 
 [[package]]
 name = "companion_voice"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "bzip2 0.6.1",
  "cpal",
@@ -1768,6 +1789,18 @@ checksum = "81529a8267210f2d5956e1b248113915992b98046a2815a1e3e9989bf30e2c75"
 dependencies = [
  "bytemuck",
 ]
+
+[[package]]
+name = "embedded-io"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef1a6892d9eef45c8fa6b9e0086428a2cca8491aca8f787c534a3d6d0bcb3ced"
+
+[[package]]
+name = "embedded-io"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 
 [[package]]
 name = "encoding_rs"
@@ -4394,6 +4427,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
 dependencies = [
  "portable-atomic",
+]
+
+[[package]]
+name = "postcard"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5431b3dcfdf6d1985c87d11f267a171c0dec0a8cd544c6727b747d36365f1fca"
+dependencies = [
+ "cobs",
+ "embedded-io 0.4.0",
+ "embedded-io 0.6.1",
+ "serde",
 ]
 
 [[package]]

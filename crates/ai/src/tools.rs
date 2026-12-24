@@ -14,6 +14,13 @@ pub enum Action {
     AddMoney { what: String, pence: i64, money_in: bool },
     /// Read one more part of the context tree.
     LookCloser(String),
+    /// A few lines from the user's own documents, after they agree.
+    LookInside(String),
+    /// Found and shown on this computer. The AI is not told what was found.
+    ShowPhotos(String),
+    OrganisePhotos(String),
+    /// Email or money records, which are asked about every time.
+    LookIn { email: bool, words: String },
 }
 
 const PAGES: [(&str, Page); 12] = [
@@ -51,6 +58,14 @@ pub(crate) fn list() -> Value {
         tool("open_page", "Show one of the screens of this desktop.", json!({"page": {"type": "string", "enum": pages}}), &["page"]),
         tool("find_files", "Look for a file or photo on this computer. The user sees the results.",
             json!({"words": {"type": "string", "description": "One or two words likely to be in its name"}, "kind": {"type": "string", "enum": kinds}}), &["words"]),
+        tool("search_my_files", "Read the few lines of the user's own documents that answer a question, such as what a bill or a letter says. The user is asked first.",
+            json!({"question": {"type": "string", "description": "What to look for, such as: latest energy bill total"}}), &["question"]),
+        tool("show_photos", "Show the user their own photographs, by person, year or place.",
+            json!({"words": {"type": "string", "description": "Such as: of Tom, or from 2015, or of my grandson last summer"}}), &["words"]),
+        tool("organise_photos", "Show the user which folders their photographs could go into. Nothing moves until they agree.",
+            json!({"words": {"type": "string", "description": "Such as: of my children, or by year"}}), &["words"]),
+        tool("look_in_email", "Look for emails about something. The user is asked first.", json!({"words": {"type": "string", "description": "One or two words likely to be in the email"}}), &["words"]),
+        tool("look_in_money", "Add up what the user wrote down spending on something. The user is asked first.", json!({"words": {"type": "string", "description": "Such as: food"}}), &["words"]),
         tool("write_letter", "Start a new letter for the user to fill in.", json!({}), &[]),
         tool("search_web", "Put a search on the internet screen, ready for the user to press Search.", json!({"words": {"type": "string"}}), &["words"]),
         tool("show_spending", "Tell the user how much they have spent this month.", json!({}), &[]),
@@ -94,6 +109,11 @@ pub fn action(call: &crate::Call) -> Option<Action> {
             };
             return Some(Action::AddMoney { what: text("what")?, pence: (pounds * 100.0).round() as i64, money_in });
         }
+        "search_my_files" => return Some(Action::LookInside(text("question")?)),
+        "show_photos" => return Some(Action::ShowPhotos(text("words")?)),
+        "organise_photos" => return Some(Action::OrganisePhotos(text("words")?)),
+        "look_in_email" => return Some(Action::LookIn { email: true, words: text("words")? }),
+        "look_in_money" => return Some(Action::LookIn { email: false, words: text("words")? }),
         "look_closer" => return Some(Action::LookCloser(text("part")?)),
         _ => return None,
     }))
@@ -119,7 +139,7 @@ mod tests {
 
     #[test]
     fn every_action_offered_is_understood() {
-        let details = json!({"page": "home", "words": "a", "bigger": true, "part": "letter", "what": "a", "pounds": 1, "direction": "spent"});
+        let details = json!({"page": "home", "words": "a", "bigger": true, "part": "letter", "question": "a", "what": "a", "pounds": 1, "direction": "spent"});
         for tool in list().as_array().unwrap() {
             let name = tool.pointer("/function/name").unwrap().as_str().unwrap();
             assert!(act(name, details.clone()).is_some(), "{name}");

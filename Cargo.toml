@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/platform", "crates/voice", "crates/ai", "crates/browser", "crates/mail", "crates/paper", "crates/feeds", "crates/office", "crates/shell"]
+members = ["crates/core", "crates/platform", "crates/voice", "crates/ai", "crates/browser", "crates/mail", "crates/paper", "crates/feeds", "crates/office", "crates/sense", "crates/shell"]
 
 [workspace.package]
-version = "0.11.0"
+version = "0.12.0"
 edition = "2024"
 license = "UNLICENSED"
 publish = false
@@ -16,6 +16,7 @@ companion_ai = { path = "crates/ai" }
 companion_mail = { path = "crates/mail" }
 companion_paper = { path = "crates/paper" }
 companion_feeds = { path = "crates/feeds" }
+companion_sense = { path = "crates/sense" }
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "json"] }
 sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
@@ -30,3 +31,6 @@ opt-level = 2
 # The voice and photo code is far too slow to test without this.
 [profile.dev.package."*"]
 opt-level = 2
+
+[profile.dev.package.companion_sense]
+opt-level = 3

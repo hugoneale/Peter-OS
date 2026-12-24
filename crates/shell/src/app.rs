@@ -45,7 +45,7 @@ pub enum Dialog {
     ReplaceWindows,
     AddMoney { what: String, pence: i64, money_in: bool },
     /// May this private part be sent to the AI service?
-    Share { part: &'static str, name: &'static str },
+    Share { part: &'static str, name: String },
     /// May the AI ask this service, which is not the AI itself? Holds what it is
     /// for and exactly what would be sent.
     UseLink { service: String, what: String, sending: String },
@@ -63,6 +63,11 @@ pub enum Dialog {
     RemoveEmailAccount(String),
     /// A link in an email, which goes to this address.
     OpenLink(String),
+    /// Before Home looks in email or money, every time.
+    LookIn(crate::chat::Private),
+    /// Before faces are looked for in photographs.
+    KnowFaces,
+    ForgetLearnt,
 }
 
 /// What the assistant is doing. Always shown in words.
@@ -112,6 +117,10 @@ pub struct App {
     pub news: News,
     pub days: Days,
     pub circle: crate::people::Circle,
+    /// What is known about the user's own files.
+    pub recall: crate::recall::Recall,
+    /// Home as a conversation.
+    pub chat: crate::chat::Chat,
     pub guides: crate::guides::Guides,
     /// The internet, sound and brightness.
     pub around: crate::around::Around,
@@ -200,6 +209,7 @@ impl App {
         let (recent, _) = store.load::<Recent>("recent");
         let look = Look::new(&settings);
         look.apply(ctx);
+        let scratch = fresh_scratch(data);
         let mut app = Self {
             look,
             page: Page::Home,
@@ -229,7 +239,9 @@ impl App {
             wait_to_read: false,
             printing: None,
             printers: Printers::default(),
-            scratch: fresh_scratch(data),
+            recall: crate::recall::Recall::new(data, &scratch, ctx),
+            chat: Default::default(),
+            scratch,
             devices: Devices::new(ctx, store.load("backup").0),
             letter: None,
             desk: crate::office::Desk::new(data.join("office"), web),
@@ -298,6 +310,10 @@ impl App {
     /// when the user has asked for that or is talking with it.
     pub fn say(&mut self, text: impl Into<String>) {
         self.caption = text.into();
+        // A question in the middle of the screen speaks for itself.
+        if self.page == Page::Home && self.chat.is_open() && self.dialog.is_none() {
+            self.chat.add(false, &self.caption);
+        }
         // The tests press every button, which would otherwise be read out.
         if (self.settings.speak || self.is_talking()) && !cfg!(test) {
             self.read_aloud(&self.caption);
@@ -422,6 +438,9 @@ impl App {
             self.letter = None;
         }
         self.photos.close();
+        if self.chat.is_open() {
+            self.end_chat();
+        }
         self.stop_looking(ctx);
         self.devices.screen = devices::Screen::Files;
         self.devices.browse = None;
@@ -613,6 +632,7 @@ impl App {
         match self.page {
             Page::Money => self.open_money(),
             Page::Email => self.open_email(ctx),
+            Page::Home if self.chat.looking.is_some() => self.look_now(ctx),
             _ => {}
         }
     }
@@ -625,7 +645,7 @@ impl App {
 
     /// Whether something on the screen needs the PIN.
     fn shows_private(&self) -> bool {
-        matches!(self.page, Page::Money | Page::Email | Page::Settings) || self.web.view != View::Pages || self.page == Page::Scam && self.scam.private
+        self.chat.looking.is_some() || matches!(self.page, Page::Money | Page::Email | Page::Settings) || self.web.view != View::Pages || self.page == Page::Scam && self.scam.private
     }
 
     /// With a PIN, private records lock when they are left, and after a few
@@ -736,6 +756,8 @@ impl App {
         self.around_work(ctx);
         self.people_work(ctx);
         self.guides_work();
+        self.recall_work();
+        self.chat_work(ctx);
         self.reader_work(ctx);
         self.work_work(ctx);
         self.email_work(ctx);
@@ -1143,6 +1165,24 @@ impl App {
                 format!("For: {what}.\n{}\n\n{service} is a service you connected. I will ask again next time.", if sending.is_empty() { "Nothing of yours would be sent.".to_owned() } else { format!("This is what I would send:\n{sending}") }),
                 vec![("Yes, this once", Style::Main), ("No", Style::Plain)],
             ),
+            Dialog::LookIn(place) => (
+                if *place == crate::chat::Private::Email { "May I look in your email?" } else { "May I look in My Money?" },
+                match self.chat.looking.as_ref().is_some_and(crate::chat::Looking::is_for_ai) {
+                    true => format!("Only to answer this question. {service} would be sent what I find, and it is on the internet. It is locked again afterwards, and I will ask again next time."),
+                    false => "Only to answer this question, and only on this computer. It is locked again afterwards, and I will ask again next time.".into(),
+                },
+                vec![("Yes, this once", Style::Main), ("No", Style::Plain)],
+            ),
+            Dialog::KnowFaces => (
+                "Shall I learn who is in your pictures?",
+                "I would look for faces in your photographs, so that you can ask for pictures of somebody. All of it stays on this computer, in secret code. No company is sent anything. You can switch it off in Settings, under Privacy and PIN.".into(),
+                vec![("Yes, please", Style::Main), ("No, thank you", Style::Plain)],
+            ),
+            Dialog::ForgetLearnt => (
+                "Forget what I have learnt?",
+                "The names you gave to faces go, and what I know about your documents. Your files and pictures are not touched.".into(),
+                vec![("Yes, forget it", Style::Danger), ("Keep it", Style::Plain)],
+            ),
             Dialog::ForgetWeb => (
                 "Forget where you have been?",
                 "Every website will forget you, so you will have to sign in again. The searches and pages I remember go too. Your favourites and saved passwords stay.".into(),
@@ -1271,6 +1311,9 @@ impl App {
         if let Dialog::UseLink { .. } = dialog {
             return self.link_answered(picked == 0, ctx);
         }
+        if let Dialog::LookIn(_) = dialog {
+            return self.look_answered(picked == 0, ctx);
+        }
         if picked == last {
             return;
         }
@@ -1308,7 +1351,18 @@ impl App {
                     self.say(format!("I have written down {} for “{what}”.", pounds(pence)));
                 }
             }
-            Dialog::Share { .. } | Dialog::UseLink { .. } => {}
+            Dialog::Share { .. } | Dialog::UseLink { .. } | Dialog::LookIn(_) => {}
+            Dialog::KnowFaces => {
+                self.settings.know_faces = true;
+                self.settings_changed(ctx);
+                self.open_sheet(Sheet::Faces);
+            }
+            Dialog::ForgetLearnt => {
+                self.forget_learnt();
+                self.settings.know_faces = false;
+                self.settings_changed(ctx);
+                self.say("I have forgotten it all.");
+            }
             Dialog::SendEmail(_) => self.send_email(),
             Dialog::EraseEmail => self.erase_email(),
             Dialog::ThrowEmailAway => self.throw_draft_away(),

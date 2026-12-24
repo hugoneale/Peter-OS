@@ -62,6 +62,12 @@ impl Pdf {
     pub fn words(&self, page: usize) -> Vec<Paragraph> {
         engine::words(&self.path, page)
     }
+
+    /// Where these words are on a page: left, top, width and height, as parts
+    /// of the page. A run over two lines is two places.
+    pub fn places(&self, page: usize, words: &str) -> Vec<[f32; 4]> {
+        engine::places(&self.path, page, words)
+    }
 }
 
 #[cfg(not(windows))]
@@ -144,6 +150,12 @@ mod engine {
         let found = run("pdftotext", b"", |tool| { tool.args(["-f", &number, "-l", &number, "-bbox-layout"]).arg(full(path)).arg("-"); });
         found.map(|(_, out, _)| super::layout::paragraphs(&String::from_utf8_lossy(&out))).unwrap_or_default()
     }
+
+    pub fn places(path: &Path, page: usize, words: &str) -> Vec<[f32; 4]> {
+        let number = (page + 1).to_string();
+        let found = run("pdftotext", b"", |tool| { tool.args(["-f", &number, "-l", &number, "-bbox-layout"]).arg(full(path)).arg("-"); });
+        found.map(|(_, out, _)| super::layout::places(&String::from_utf8_lossy(&out), words)).unwrap_or_default()
+    }
 }
 
 /// Turns the places of words on a page back into paragraphs.
@@ -191,6 +203,38 @@ mod layout {
         blocks.iter_mut().for_each(|block| block.retain(|line| !line.text.is_empty()));
         blocks.retain(|block| !block.is_empty());
         blocks
+    }
+
+    pub fn places(page: &str, wanted: &str) -> Vec<[f32; 4]> {
+        let tidy = |word: &str| word.trim_matches(['.', ',', ';', ':', '(', ')']).to_lowercase();
+        let wanted: Vec<String> = wanted.split_whitespace().map(tidy).filter(|word| !word.is_empty()).collect();
+        let (mut width, mut height) = (0.0, 0.0);
+        let mut words: Vec<(String, [f32; 4])> = Vec::new();
+        for row in page.lines().map(str::trim) {
+            if row.starts_with("<page") {
+                (width, height) = (number(row, "width"), number(row, "height"));
+            } else if let Some((tag, word)) = row.strip_prefix("<word").and_then(|row| row.split_once('>')) {
+                let word = tidy(&plain(word.strip_suffix("</word>").unwrap_or(word)));
+                if !word.is_empty() {
+                    words.push((word, [number(tag, "xMin"), number(tag, "yMin"), number(tag, "xMax"), number(tag, "yMax")]));
+                }
+            }
+        }
+        if wanted.is_empty() || width <= 0.0 || height <= 0.0 {
+            return Vec::new();
+        }
+        let mut found: Vec<[f32; 4]> = Vec::new();
+        for run in words.windows(wanted.len()).filter(|run| run.iter().zip(&wanted).all(|((word, _), wanted)| word == wanted)) {
+            let start = found.len();
+            for (_, place) in run {
+                match found[start..].last_mut() {
+                    // The same line, a little further on.
+                    Some(last) if place[0] >= last[0] && place[1] < last[3] && place[3] > last[1] => *last = [last[0], last[1].min(place[1]), place[2].max(last[2]), last[3].max(place[3])],
+                    _ => found.push(*place),
+                }
+            }
+        }
+        found.iter().map(|at| [at[0] / width, at[1] / height, (at[2] - at[0]) / width, (at[3] - at[1]) / height]).collect()
     }
 
     pub fn paragraphs(page: &str) -> Vec<Paragraph> {
@@ -246,6 +290,12 @@ mod layout {
             assert_eq!(found.iter().map(|p| p.heading).collect::<Vec<_>>(), [true, false, false, false], "{found:?}");
             assert!(found[1].text.contains("examine it") && found[1].text.contains("£42.10 & keep") && found[1].text.ends_with("it again."));
             assert_eq!((found[2].text.as_str(), found[3].text.as_str()), ("10 High Street", "Norwich"));
+
+            let word = |x: u32, y: u32, word: &str| format!("<word xMin=\"{x}\" yMin=\"{y}\" xMax=\"{}\" yMax=\"{}\">{word}</word>\n", x + 20, y + 10);
+            let page = format!("<page width=\"200\" height=\"100\">\n{}{}{}{}", word(10, 20, "Total:"), word(40, 21, "to"), word(100, 40, "pay"), word(100, 60, "£42.10."));
+            assert_eq!(places(&page, "total to pay"), [[0.05, 0.2, 0.25, 0.11], [0.5, 0.4, 0.1, 0.1]]);
+            assert_eq!(places(&page, "£42.10").len(), 1);
+            assert!(places(&page, "£42").is_empty());
         }
     }
 }
@@ -291,6 +341,10 @@ mod engine {
     }
 
     pub fn words(_: &Path, _: usize) -> Vec<Paragraph> {
+        Vec::new()
+    }
+
+    pub fn places(_: &Path, _: usize, _: &str) -> Vec<[f32; 4]> {
         Vec::new()
     }
 }

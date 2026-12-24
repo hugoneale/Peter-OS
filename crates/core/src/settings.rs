@@ -226,6 +226,11 @@ pub struct Settings {
     pub typing: Typing,
     /// Whether private screens lock as soon as they are left.
     pub lock_on_leaving: bool,
+    /// Whether documents are read, on this computer, so that Home can answer
+    /// questions about them.
+    pub know_files: bool,
+    /// Whether faces are looked for in photographs. Off until the user says yes.
+    pub know_faces: bool,
     /// How many quiet minutes a private screen stays open.
     pub lock_minutes: u32,
     /// The user has been asked whether they want a PIN, and said not now.
@@ -261,6 +266,8 @@ impl Default for Settings {
             needs: Needs::default(),
             typing: Typing::default(),
             lock_on_leaving: true,
+            know_files: true,
+            know_faces: false,
             lock_minutes: 2,
             pin_offered: false,
         }

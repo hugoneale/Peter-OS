@@ -1,7 +1,10 @@
 //! The assistant: short, familiar requests are handled here on the computer.
 //! Everything else goes to the AI service the user chose, if they chose one.
 
-use crate::app::{App, Dialog};
+use crate::{
+    app::{App, Dialog},
+    chat::Private,
+};
 use chrono::Local;
 use companion_ai::{self as ai, Call, Conversation, Problem, Reply, Service, Services, login::Login, tools::Action};
 use companion_core::{browse::Command, intent::{self, Intent}};
@@ -14,6 +17,9 @@ use std::{
     sync::mpsc::{Receiver, channel},
     time::{Duration, Instant},
 };
+
+/// The few lines from inside the user's documents that answer a question.
+const INSIDE: &str = "inside";
 
 type Waiting<T> = Option<Receiver<T>>;
 
@@ -133,6 +139,10 @@ impl Brain {
 
     pub fn take_call(&mut self) -> Option<Call> {
         self.calls.pop_front()
+    }
+
+    pub fn asked(&self) -> &str {
+        &self.question
     }
 
     pub fn questions(&self) -> usize {
@@ -501,7 +511,7 @@ impl App {
                         Some(part) if part.private && !stays_here => {
                             // Waits here until the user answers.
                             self.brain.calls.push_front(call);
-                            self.ask_first(Dialog::Share { part: part.id, name: part.name });
+                            self.ask_first(Dialog::Share { part: part.id, name: part.name.to_owned() });
                             return;
                         }
                         Some(part) if part.is_web() => {
@@ -514,6 +524,42 @@ impl App {
                         }
                         None => "There is no such part at the moment.".into(),
                     }
+                }
+                Some(Action::LookInside(question)) => {
+                    self.brain.read_something = true;
+                    self.go_home_to_talk(ctx);
+                    match self.passages_for_ai(&question) {
+                        None => "Nothing about that was found in the user's documents.".into(),
+                        Some((names, _)) if !self.brain.stays_here() => {
+                            // Waits here until the user answers.
+                            self.brain.calls.push_front(call);
+                            self.ask_first(Dialog::Share { part: INSIDE, name: format!("a few lines from {names}") });
+                            return;
+                        }
+                        Some((names, text)) => {
+                            self.brain.note(format!("a few lines from {names}"));
+                            self.show_passage(&question, ctx);
+                            text
+                        }
+                    }
+                }
+                Some(Action::ShowPhotos(words)) => {
+                    self.go_home_to_talk(ctx);
+                    self.answer_here(&format!("photos {words}"), ctx);
+                    "Done. The user has been told on the screen.".into()
+                }
+                Some(Action::OrganisePhotos(words)) => {
+                    self.go_home_to_talk(ctx);
+                    self.answer_here(&format!("organise photos {words}"), ctx);
+                    "The user is being shown the folders, and asked to agree.".into()
+                }
+                Some(Action::LookIn { email, words }) => {
+                    self.brain.read_something = true;
+                    self.go_home_to_talk(ctx);
+                    // Asked every time, even when the AI is on this computer.
+                    let place = if email { Private::Email } else { Private::Money };
+                    self.may_look(place, words, Some(call), ctx);
+                    return;
                 }
                 None => {
                     self.brain.read_something = true;
@@ -536,6 +582,19 @@ impl App {
     /// The user's answer about one private part, for this question only.
     pub fn shared(&mut self, id: &str, yes: bool, ctx: &Context) {
         let Some(call) = self.brain.calls.pop_front() else { return };
+        if id == INSIDE {
+            let question = match ai::tools::action(&call) {
+                Some(Action::LookInside(question)) => question,
+                _ => String::new(),
+            };
+            let found = self.passages_for_ai(&question).filter(|_| yes);
+            if let Some((names, _)) = &found {
+                self.brain.note(format!("a few lines from {names}"));
+                self.show_passage(&question, ctx);
+            }
+            self.brain.said.result(&call, &found.map_or_else(|| "The user said no. Answer without it.".into(), |(_, text)| text));
+            return self.do_calls(ctx);
+        }
         if yes && self.part(id).is_some_and(|part| part.is_web()) {
             return self.fetch_page(call, id);
         }
@@ -661,7 +720,7 @@ impl App {
                 talk.quiet_tries = 0;
                 // Somebody who paused and then carried on is still asking one thing.
                 let whole = if self.brain.is_thinking() { format!("{} {words}", self.brain.question) } else { words };
-                self.request(&whole, ctx);
+                if self.page == companion_core::intent::Page::Home { self.search_everything(&whole, ctx) } else { self.request(&whole, ctx) }
             }
             Heard::Silence => self.end_talking("I have stopped listening, because it has gone quiet. Press Talk whenever you need me."),
             Heard::Trouble(why) => self.end_talking(&why),

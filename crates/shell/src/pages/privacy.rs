@@ -117,6 +117,10 @@ impl App {
                 let forgotten = self.pin.forgotten;
                 self.pin = PinForm::default();
                 self.vault_opened(ctx);
+                if self.page == companion_core::intent::Page::Home {
+                    // The answer has been given instead.
+                    return;
+                }
                 self.say(if forgotten { "Your records are open. You can choose a new PIN in Settings, under Privacy and PIN." } else { "Thank you. That is right." });
             }
             Unlock::Wrong => self.say(wrong),
@@ -157,6 +161,9 @@ impl App {
             if self.vault.has_pin() && self.settings.setup_done {
                 self.lock_choices(ui);
             }
+            if self.settings.setup_done {
+                self.learning_choices(ui);
+            }
             return;
         }
         let question = if self.pin.first.is_some() { "Type the same PIN again" } else { "Choose a PIN of 4 to 8 numbers" };
@@ -182,6 +189,26 @@ impl App {
         if widgets::button(ui, &look, None, "Cancel", Style::Outline).clicked() {
             self.pin = PinForm::default();
         }
+    }
+
+    /// What Companion may work out from the user's own files.
+    fn learning_choices(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        let ctx = ui.ctx().clone();
+        widgets::subheading(ui, &look, "Knowing your own files");
+        let (files, faces) = (self.settings.know_files, self.settings.know_faces);
+        let tiles = [
+            Tile { icon: Some(Icon::Document), title: "Look inside my documents", about: "So that Home can answer questions about them. Kept on this computer", kind: Kind::Switch(files) },
+            Tile { icon: Some(Icon::People), title: "Know people in my pictures", about: "So that you can ask for somebody. Kept on this computer", kind: Kind::Switch(faces) },
+            Tile { icon: Some(Icon::Lock), title: "Forget what I have learnt", about: "Your files are not touched", kind: Kind::Action("Forget it") },
+        ];
+        match layout::tiles(ui, &look, 300.0, 3, &tiles) {
+            Some(0) => self.settings.know_files = !files,
+            Some(1) => self.settings.know_faces = !faces,
+            Some(_) => self.dialog = Some(Dialog::ForgetLearnt),
+            None => return,
+        }
+        self.settings_changed(&ctx);
     }
 
     /// When private screens lock by themselves.

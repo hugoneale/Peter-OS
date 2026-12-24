@@ -55,6 +55,13 @@ pub struct Reader {
     aloud: Option<(usize, Instant)>,
     follow: bool,
     choosing_looks: bool,
+    /// Words to be marked, and the page they are on.
+    mark: Option<(usize, String)>,
+    /// Where they are, as parts of the page.
+    marks: Vec<[f32; 4]>,
+    marking: Option<Receiver<Vec<[f32; 4]>>>,
+    /// The mark has still to be brought into view.
+    jump: bool,
 }
 
 fn ending(path: &Path) -> String {
@@ -105,6 +112,81 @@ impl Reader {
             aloud: None,
             follow: false,
             choosing_looks: false,
+            mark: None,
+            marks: Vec::new(),
+            marking: None,
+            jump: false,
+        }
+    }
+
+    /// A document beside a conversation, open at a page with some words marked.
+    pub fn beside(path: &Path, page: usize, mark: &str, scratch: &Path, ctx: &Context) -> Self {
+        let mut reader = Self::new(path);
+        reader.mark = (!mark.is_empty()).then(|| (page, mark.to_owned()));
+        let (path, scratch) = (path.to_owned(), scratch.to_owned());
+        reader.opening = Some(away(move || load(&path, None, &scratch), ctx));
+        reader
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// What was asked for has come. Something wrong is given back.
+    fn opened(&mut self, ctx: &Context) -> Option<Trouble> {
+        self.receive(ctx);
+        match ready(&mut self.opening)? {
+            Ok((kind, words)) => {
+                self.pages = if let Kind::Pdf(pdf) = &kind { pdf.pages } else { 1 };
+                if matches!(kind, Kind::Words) {
+                    self.words = Some((0, words));
+                }
+                if let Some((page, mark)) = self.mark.clone() {
+                    self.jump = true;
+                    self.page = page.min(self.pages - 1);
+                    if let Kind::Pdf(pdf) = &kind {
+                        let pdf = pdf.clone();
+                        // A letter's pages are only known now, so all of them are tried.
+                        let whole = self.office;
+                        let page = self.page;
+                        self.marking = Some(away(
+                            move || {
+                                let pages = if whole { 0..pdf.pages.min(20) } else { page..page + 1 };
+                                pages.map(|page| (page, pdf.places(page, &mark))).find(|(_, places)| !places.is_empty()).map(|(page, places)| std::iter::once([page as f32, 0.0, 0.0, 0.0]).chain(places).collect()).unwrap_or_default()
+                            },
+                            ctx,
+                        ));
+                    }
+                }
+                self.kind = Some(kind);
+                None
+            }
+            Err(trouble) => {
+                self.trouble = Some(trouble);
+                Some(trouble)
+            }
+        }
+    }
+
+    /// The document by itself, with only what is needed to turn its pages.
+    pub fn show_beside(&mut self, ui: &mut Ui, look: &Look, settings: companion_core::settings::Reading) {
+        self.opened(&ui.ctx().clone());
+        match (&self.kind, self.trouble) {
+            (None, Some(trouble)) => widgets::words(ui, look, trouble.words()),
+            (None, None) => widgets::words(ui, look, "Opening it…"),
+            (Some(Kind::Words), _) => self.reading_view(ui, look, companion_core::settings::Reading { size: settings.size.min(22.0), ..settings }),
+            _ => {
+                let mut page = self.page;
+                crate::layout::page_turner(ui, look, &mut page, self.pages);
+                if page != self.page {
+                    self.turn(page);
+                }
+                self.page_view(ui, look, settings.tint);
+            }
         }
     }
 
@@ -164,6 +246,14 @@ impl Reader {
         if let Some((page, words)) = self.fetching.as_ref().and_then(|(page, wait)| Some((*page, wait.try_recv().ok()?))) {
             self.fetching = None;
             self.words = Some((page, words));
+        }
+        if let Some(places) = ready(&mut self.marking)
+            && let Some((first, places)) = places.split_first()
+        {
+            // The first only says which page they are on.
+            self.page = (first[0] as usize).min(self.pages - 1);
+            self.mark = self.mark.take().map(|(_, words)| (self.page, words));
+            self.marks = places.to_vec();
         }
         if let Some((drawn, picture)) = self.drawing.as_ref().and_then(|(drawn, wait)| Some((*drawn, wait.try_recv().ok()?))) {
             self.drawing = None;
@@ -227,24 +317,10 @@ impl App {
     pub fn reader_work(&mut self, ctx: &Context) {
         let speaking = self.is_speaking();
         let Some(reader) = &mut self.reader else { return };
-        reader.receive(ctx);
-        if let Some(opened) = ready(&mut reader.opening) {
-            match opened {
-                Ok((kind, words)) => {
-                    reader.pages = if let Kind::Pdf(pdf) = &kind { pdf.pages } else { 1 };
-                    if matches!(kind, Kind::Words) {
-                        reader.words = Some((0, words));
-                    }
-                    reader.kind = Some(kind);
-                }
-                Err(trouble) => {
-                    let again = reader.trouble == Some(trouble);
-                    reader.trouble = Some(trouble);
-                    let words = if again { "That password did not work. Please try it again." } else { trouble.words() };
-                    self.say(words);
-                    return;
-                }
-            }
+        let before = reader.trouble;
+        if let Some(trouble) = reader.opened(ctx) {
+            let words = if before == Some(trouble) { "That password did not work. Please try it again." } else { trouble.words() };
+            return self.say(words);
         }
         // On to the next paragraph, and the next page after the last one.
         let Some((at, since)) = reader.aloud else { return };
@@ -519,11 +595,26 @@ impl Reader {
             true => format!("Page {} of {}, a picture with no words that can be read", self.page + 1, self.pages),
             false => format!("Page {} of {}. {words}", self.page + 1, self.pages),
         };
+        let marks: &[[f32; 4]] = if self.mark.as_ref().is_some_and(|(page, _)| *page == self.page) { &self.marks } else { &[] };
+        let mut jump = self.jump && !marks.is_empty();
+        let jumped = jump;
         ScrollArea::both().id_salt(("page", self.page)).auto_shrink(false).show(ui, |ui| {
             let (rect, response) = ui.allocate_exact_size(size.max(vec2(room.x - 24.0, 0.0)), Sense::hover());
-            egui::Image::new(picture).paint_at(ui, Rect::from_center_size(rect.center(), size));
+            let paper = Rect::from_center_size(rect.center(), size);
+            egui::Image::new(picture).paint_at(ui, paper);
+            for place in marks {
+                let rect = Rect::from_min_size(paper.min + vec2(place[0], place[1]) * size, vec2(place[2], place[3]) * size).expand(3.0);
+                // A thick line as well as a colour, for anybody who can't see the colour.
+                ui.painter().rect(rect, 6.0, Color32::from_rgba_unmultiplied(255, 214, 60, 90), Stroke::new(3.0, Color32::from_rgb(176, 32, 32)), egui::StrokeKind::Outside);
+                if std::mem::take(&mut jump) {
+                    ui.scroll_to_rect(rect, Some(Align::Center));
+                }
+            }
             response.widget_info(|| WidgetInfo::labeled(Role::Image, true, &name));
         });
+        if jumped {
+            self.jump = false;
+        }
     }
 
     fn reading_view(&mut self, ui: &mut Ui, look: &Look, settings: companion_core::settings::Reading) {
@@ -535,7 +626,13 @@ impl Reader {
             Tint::Dark => (Color32::from_rgb(18, 18, 18), Color32::from_rgb(245, 240, 225), Color32::from_rgb(30, 74, 110)),
         };
         let follow = std::mem::take(&mut self.follow);
-        let aloud = self.aloud.map(|(at, _)| at);
+        // Something being read out, or else the words that answer a question.
+        let marked = || {
+            let first = self.mark.as_ref()?.1.lines().next()?.trim();
+            self.page_words()?.iter().position(|paragraph| paragraph.text.contains(first))
+        };
+        let aloud = self.aloud.map(|(at, _)| at).or_else(marked);
+        let follow = follow || std::mem::take(&mut self.jump);
         Frame::new().fill(paper).corner_radius(10).inner_margin(Margin { left: 26, right: 6, top: 10, bottom: 10 }).show(ui, |ui| {
             ScrollArea::vertical().id_salt(("words", self.page)).auto_shrink(false).show(ui, |ui| {
                 let Some(words) = self.page_words() else {

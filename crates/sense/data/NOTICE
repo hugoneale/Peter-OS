@@ -1,0 +1,11 @@
+words.txt, words.bin
+  The 40,000 commonest words of wink-embeddings-sg-100d, made smaller.
+  Copyright (c) GRAYPE Systems Private Limited. MIT licence.
+  Those are made from GloVe (Pennington, Socher, Manning), which is given to
+  the public domain under the PDDL.
+
+faces.txt, faces.bin
+  The tiny face detector, small landmark and recognition weights of
+  @vladmandic/face-api. Copyright (c) Vladimir Mandic, Vincent Mühler. MIT
+  licence. The recognition weights come from dlib by Davis King, which gives
+  them to the public domain.

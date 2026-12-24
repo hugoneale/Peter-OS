@@ -307,6 +307,16 @@ pub struct Drawer {
 }
 
 impl Drawer {
+    /// One that doesn't need the PIN, for things worked out from files that
+    /// anybody at this computer could open anyway.
+    pub fn with(folder: PathBuf, key: [u8; 32]) -> Self {
+        Self { folder, key }
+    }
+
+    pub fn new_key() -> io::Result<[u8; 32]> {
+        random()
+    }
+
     pub fn put(&self, name: &str, data: &[u8]) -> io::Result<()> {
         let nonce = random::<24>()?;
         let sealed = XChaCha20Poly1305::new((&self.key).into())

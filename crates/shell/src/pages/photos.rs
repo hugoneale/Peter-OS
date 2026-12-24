@@ -50,6 +50,8 @@ pub struct Photos {
     pub choosing: Option<Vec<PathBuf>>,
     pub naming: Option<(Naming, String)>,
     wrong: Option<String>,
+    /// Somebody being given a name, and what has been typed.
+    pub naming_face: Option<(companion_sense::faces::Face, String)>,
     /// What the last move did, so that it can be put back.
     undo: Option<Moved>,
     lists: Option<(u64, Arc<Vec<Item>>, Arc<Vec<Album>>)>,
@@ -62,12 +64,14 @@ pub enum View {
     All,
     Folders,
     Years,
+    People,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Place {
     Folder(PathBuf),
     Year(i32),
+    Person(String),
 }
 
 /// A folder or a year, as it is shown among the others.
@@ -106,7 +110,7 @@ impl Photos {
             }
         });
         Self { page: 0, showing: None, zoom: 1.0, pictures: HashMap::new(),
- order: VecDeque::new(), view: View::All, place: None, shelf: 0, choosing: None, naming: None, wrong: None, undo: None, lists: None, wanted, loaded }
+ order: VecDeque::new(), view: View::All, place: None, shelf: 0, choosing: None, naming: None, naming_face: None, wrong: None, undo: None, lists: None, wanted, loaded }
     }
 
     pub fn close(&mut self) {
@@ -130,6 +134,33 @@ impl Photos {
             if let Some(oldest) = self.order.pop_front() {
                 self.pictures.remove(&oldest);
             }
+        }
+    }
+
+    pub fn open_one(&mut self, path: &Path) {
+        self.showing = Some(path.into());
+        self.zoom = 1.0;
+    }
+
+    /// The photograph that is open.
+    pub fn open_now(&self) -> Option<PathBuf> {
+        self.showing.clone()
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.undo.is_some()
+    }
+
+    /// One face, cut out of the photograph that is open, with a little around it.
+    pub fn face(&mut self, ui: &mut Ui, path: &Path, place: companion_sense::faces::Place, name: &str) {
+        let (rect, response) = ui.allocate_exact_size(vec2(150.0, 150.0), Sense::hover());
+        response.widget_info(|| WidgetInfo::labeled(Role::Image, true, name));
+        if let Some(Picture::Ready(texture)) = self.pictures.get(&(path.to_owned(), LARGE)) {
+            let shape = texture.resolution_vec2();
+            let middle = pos2(place.left + place.width / 2.0, place.top + place.height / 2.0);
+            let size = (place.width * shape.x).max(place.height * shape.y) * 1.3;
+            let part = Rect::from_center_size(middle, vec2(size / shape.x, size / shape.y)).intersect(Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)));
+            egui::Image::new(texture).uv(part).corner_radius(12).paint_at(ui, rect);
         }
     }
 
@@ -217,9 +248,15 @@ impl App {
         }
         self.photos.receive(&ctx);
         let (every, folders) = self.photo_lists();
-        let photos: Vec<&Item> = match &self.photos.place {
+        let theirs;
+        let place = self.photos.place.clone();
+        let photos: Vec<&Item> = match &place {
             Some(Place::Folder(folder)) => every.iter().filter(|item| item.path.parent() == Some(folder)).collect(),
             Some(Place::Year(year)) => every.iter().filter(|item| item.taken.year() == *year).collect(),
+            Some(Place::Person(name)) => {
+                theirs = self.photos_of_people();
+                theirs.get(name).into_iter().flatten().collect()
+            }
             None => every.iter().collect(),
         };
         if let Some(at) = self.photos.showing.as_ref().and_then(|path| photos.iter().position(|p| p.path == *path)) {
@@ -227,7 +264,7 @@ impl App {
         }
         self.photo_heading(ui);
         self.copy_panel(ui);
-        let listing = self.photos.place.is_none() && self.photos.view != View::All;
+        let listing = place.is_none() && self.photos.view != View::All;
         if every.is_empty() && !listing {
             let text = if self.is_looking_for_files() { "Looking for your photographs…" } else { "I could not find any photographs on this computer. Plug in a camera, a phone or a stick, and I can copy them from it." };
             return widgets::words(ui, &look, text);
@@ -235,6 +272,7 @@ impl App {
         match self.photos.view {
             View::Folders if listing => self.photo_folders(ui, &folders),
             View::Years if listing => self.year_list(ui, &every),
+            View::People if listing => self.people_covers(ui),
             _ => self.photos_and_folders(ui, &photos, &folders),
         }
     }
@@ -247,7 +285,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             widgets::heading(ui, &look, "Pictures");
             ui.add_space(12.0);
-            for (name, view) in [("All", View::All), ("Folders", View::Folders), ("Years", View::Years)] {
+            for (name, view) in [("All", View::All), ("Folders", View::Folders), ("Years", View::Years), ("People", View::People)] {
                 let on = self.photos.view == view;
                 let words = if on { format!("• {name}") } else { name.to_owned() };
                 let shown = widgets::small(ui, &look, &words, if on { look.surface } else { look.navigation }, if on { look.ink } else { look.on_dark });
@@ -266,6 +304,12 @@ impl App {
                 Some(chosen) => {
                     if chosen > 0 && small(ui, &format!("Move {chosen} to…"), true) {
                         self.open_sheet(Sheet::MovePhotos);
+                    }
+                    if chosen > 0
+                        && let Some(Place::Person(name)) = self.photos.place.clone()
+                        && small(ui, &format!("Not {name}"), false)
+                    {
+                        self.not_this_person(&name);
                     }
                     if small(ui, "Stop choosing", false) {
                         self.photos.choosing = None;
@@ -306,6 +350,12 @@ impl App {
                             self.dialog = Some(Dialog::RemoveAlbum(name.clone()));
                         }
                     }
+                });
+            }
+            Some(Place::Person(name)) => {
+                ui.horizontal_wrapped(|ui| {
+                    widgets::subheading(ui, &look, &name);
+                    widgets::words(ui, &look, &format!("{count}. If one is somebody else, press Choose some, tick it, then press Not {name}."));
                 });
             }
             Some(Place::Year(year)) => {
@@ -496,6 +546,38 @@ impl App {
         if let Some(index) = self.covers(ui, &covers) {
             self.photos.look_at(View::Folders, Some(Place::Folder(folders[index].path.clone())));
         }
+    }
+
+    /// Everybody whose face has a name.
+    fn people_covers(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        let people = self.photos_of_people();
+        let left = self.recall.left();
+        widgets::words(ui, &look, &match (people.is_empty(), self.settings.know_faces) {
+            (true, _) => "Nobody has a name yet. Open a picture of somebody and press Who is this. After that, I can find them in your other pictures.".to_owned(),
+            (false, true) if left > 0 => format!("I am still looking through {}, so there may be more later.", crate::devices::files(left, "file", "files")),
+            _ => "The people you have told me about. I may get some wrong, and you can put them right.".to_owned(),
+        });
+        let mut names: Vec<&String> = people.keys().collect();
+        names.sort();
+        let covers: Vec<Cover> = names.iter().map(|name| Cover { name: (*name).clone(), count: people[*name].len(), photo: people[*name].first().cloned() }).collect();
+        if let Some(index) = self.covers(ui, &covers) {
+            self.photos.look_at(View::People, Some(Place::Person(names[index].clone())));
+        }
+    }
+
+    /// The ticked photographs are of somebody else.
+    fn not_this_person(&mut self, name: &str) {
+        let chosen = self.photos.choosing.take().unwrap_or_default();
+        for path in &chosen {
+            for face in self.recall.faces(path).unwrap_or_default() {
+                if self.recall.names.who(&face).is_some_and(|(who, _)| who == name) {
+                    self.recall.names.not(&face, Some(name));
+                }
+            }
+        }
+        self.recall.names_changed();
+        self.say(format!("Thank you. I have taken {} out of the ones of {name}. The pictures themselves are not changed.", crate::devices::files(chosen.len(), "photograph", "photographs")));
     }
 
     fn year_list(&mut self, ui: &mut Ui, photos: &[Item]) {
@@ -692,6 +774,7 @@ impl App {
                 item.path = to.clone();
                 item.folder = to.parent().and_then(Path::file_name).unwrap_or_default().to_string_lossy().into_owned();
             }
+            self.recall.moved(from, to);
             if self.settings.own_picture.as_ref() == Some(from) {
                 self.settings.own_picture = Some(to.clone());
             }
@@ -713,7 +796,14 @@ impl App {
         }
     }
 
-    fn undo_move(&mut self, ctx: &Context) {
+    /// After photographs were moved from somewhere else than this page.
+    pub fn keep_undo(&mut self, moved: Moved, ctx: &Context) {
+        self.moved(&moved, false);
+        self.photos.undo = Some(moved).filter(|moved| !moved.0.is_empty());
+        self.look_for_files(ctx);
+    }
+
+    pub fn undo_move(&mut self, ctx: &Context) {
         let Some(moved) = self.photos.undo.take() else { return };
         self.moved(&moved, true);
         let failed = albums::undo(moved);
@@ -730,6 +820,7 @@ impl App {
             if widgets::button(ui, &look, None, match self.photos.place {
                 Some(Place::Folder(_)) => "Back to the folder",
                 Some(Place::Year(_)) => "Back to the year",
+                Some(Place::Person(_)) => "Back to this person",
                 None => "Back to all photographs",
             }, Style::Plain).clicked() {
                 self.photos.showing = None;
@@ -747,6 +838,9 @@ impl App {
             });
             if widgets::button(ui, &look, Some(Icon::Palette), "Change this picture", Style::Plain).clicked() {
                 change = true;
+            }
+            if widgets::button(ui, &look, Some(Icon::People), "Who is this?", Style::Plain).clicked() {
+                if self.settings.know_faces { self.open_sheet(Sheet::Faces) } else { self.dialog = Some(Dialog::KnowFaces) }
             }
             if widgets::button(ui, &look, None, "Closer", Style::Outline).clicked() {
                 self.photos.zoom = (self.photos.zoom * 1.5).min(5.0);

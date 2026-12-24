@@ -10,6 +10,8 @@ krilla = "0.8"
 skrifa = "0.42"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "pnm"] }
 tempfile = "3"
+roxmltree = "0.21"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = ["Data_Pdf", "Foundation", "Foundation_Collections", "Storage", "Storage_Streams"] }

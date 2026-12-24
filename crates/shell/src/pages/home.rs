@@ -39,6 +39,9 @@ enum To {
 
 impl App {
     pub fn home_page(&mut self, ui: &mut Ui) {
+        if self.chat.is_open() {
+            return self.chat_page(ui);
+        }
         let look = self.look;
         let ctx = ui.ctx().clone();
         let name = self.settings.name.trim();
@@ -100,6 +103,11 @@ impl App {
             return self.say("Please type what you need first.");
         }
         self.searched(Where::Home, text);
+        self.ask_on_home(text);
+        // From the user's own files first: it is quick, private and free.
+        if self.answer_here(text, ctx) {
+            return;
+        }
         let known = intent::understand(text, intent::today()) != Intent::Unknown;
         let search = Search { text: text.trim().to_lowercase(), ..Search::default() };
         if self.files.iter().any(|item| search.matches(item)) && !known {

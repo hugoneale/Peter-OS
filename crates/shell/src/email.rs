@@ -309,7 +309,7 @@ impl App {
         // Without a PIN there is nothing to lock, so it goes on looking for new
         // email while other screens are used.
         let locks = self.vault.has_pin() && self.settings.lock_on_leaving;
-        if self.page != Page::Email && self.email.open && self.email.sending.is_none() && locks {
+        if self.page != Page::Email && self.email.open && self.email.sending.is_none() && locks && !self.is_looking(crate::chat::Private::Email) {
             self.close_email();
         }
     }
@@ -331,6 +331,10 @@ impl App {
                     if page.search.is_some() {
                         let count = page.total;
                         mailbox.list = Some(page);
+                        // Home says it in its own words.
+                        if self.is_looking(crate::chat::Private::Email) {
+                            return;
+                        }
                         self.say(match count {
                             0 => "I could not find any emails with that in them.".to_owned(),
                             1 => "I found one email.".to_owned(),

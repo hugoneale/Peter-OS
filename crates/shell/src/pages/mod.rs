@@ -1,6 +1,7 @@
 pub mod ai;
 pub mod around;
 pub mod calendar;
+mod chat;
 pub mod dates;
 pub mod devices;
 pub mod email;

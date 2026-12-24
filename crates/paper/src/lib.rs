@@ -3,12 +3,14 @@
 //! what is shown is what is printed.
 
 mod adjust;
+mod inside;
 mod pdf;
 mod sheets;
 mod write;
 
 pub use adjust::{Ink, colours_apart, dark, stronger};
 pub use image::RgbImage;
+pub use inside::inside;
 pub use pdf::{Pdf, Trouble};
 pub use sheets::{Changes, Sheets, Size, Source};
 pub use write::{Fonts, Style, pictures, words};

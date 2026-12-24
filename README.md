@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.11.0-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.12.0-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -164,6 +164,36 @@ an email that says what is wrong and, if you like, how the computer is: its vers
 internet, sound, disk space and backups. You see all of it before it goes, and it
 never holds money, emails or passwords. A helper who is beside you will find the same
 under "How this computer is". Nobody can see or control the screen from far away.
+
+## Asking on Home
+
+Type or say something on Home and it becomes a conversation, with the photographs,
+document or plan it is about on the right. **Back to Home** ends it. These are answered
+on this computer, without any AI service:
+
+* "What was the price on my latest energy bill?" finds the newest one by what it means,
+  not only by its name, says the amount and marks the place on the page. If the words
+  beside the amount don't say that it is what has to be paid, Companion says it isn't sure.
+* "When is my eye appointment letter for?" reads out the line that answers, with the letter beside it.
+* "Photos of my grandson", "photos from 2015", "Tom last summer". Open a picture, press
+  **Who is this?** and give a face a name once. **People** in Pictures shows who has been
+  recognised, and wrong ones can be taken out.
+* "Organise photos of my children" shows the folders it would make. Nothing moves until you say yes, and Undo puts it back.
+* "How much have I spent on food?" and "Did I get an email from the surgery?" ask before
+  looking, every time, and lock again afterwards. Email and money are never part of what is learnt.
+
+What is learnt from documents and faces is worked out in the background, at half speed,
+and kept encrypted in Companion's own folder. The key is beside it, so it is as private as
+the documents themselves. **Settings, Privacy and PIN** switches each part off or forgets it all.
+Looking for faces is off until you agree.
+
+If an AI service is connected, it never gets this index. When it needs something from a
+document, you are told which documents and asked, and it gets up to four short passages.
+
+Limits: letters scanned as pictures have no words to read. It can't tell what else is in a
+photograph, such as a dog or a boat, and goes by names, folders, dates and people. Faces
+seen from the side, or of small children who have grown, are often missed. On Windows,
+documents in PDF are found by name only for now.
 
 ## Hobbies: the store and its guides
 
