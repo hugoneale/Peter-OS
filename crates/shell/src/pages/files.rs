@@ -1,5 +1,6 @@
 use crate::{
     app::App,
+    devices::Screen,
     widgets::{self, Icon, Style},
 };
 use chrono::{Local, TimeDelta};
@@ -41,9 +42,25 @@ const MOST_SHOWN: usize = 30;
 
 impl App {
     pub fn files_page(&mut self, ui: &mut Ui) {
+        if self.devices.screen != Screen::Files {
+            return self.devices_page(ui);
+        }
         let look = self.look;
         widgets::heading(ui, &look, "My Files");
-        widgets::words(ui, &look, "Your letters, documents and photographs, newest first.");
+        self.copy_panel(ui);
+        if let Some(name) = self.devices.sending.as_ref().map(|device| device.name.clone()) {
+            widgets::words(ui, &look, &format!("Press Copy beside each file you would like on “{name}”."));
+            if widgets::button(ui, &look, None, "I have finished copying", Style::Main).clicked() {
+                self.devices.sending = None;
+                self.say(format!("When you want to take “{name}” out, press Connected devices, then Safe to remove."));
+            }
+        } else {
+            self.device_tiles(ui);
+            if widgets::button(ui, &look, Some(Icon::Stick), "Connected devices", Style::Plain).clicked() {
+                self.devices.screen = Screen::List;
+            }
+        }
+        widgets::subheading(ui, &look, "On this computer");
         let width = ui.available_width();
         widgets::field(ui, &look, "Type a word from its name", &mut self.list.text, width, true);
         if let Some(when) = self.list.base.when {
@@ -52,6 +69,8 @@ impl App {
                 Kind::Spreadsheet => "Spreadsheets",
                 Kind::Presentation => "Presentations",
                 Kind::Photo => "Photographs",
+                Kind::Film => "Films",
+                Kind::Music => "Music",
             });
             let from = when.from.format("%A, %-d %B");
             let dates = if when.from == when.to { format!("from {from}") } else { format!("from {from} to {}", when.to.format("%A, %-d %B")) };
@@ -157,10 +176,14 @@ impl App {
                         widgets::ink(ui, &look, &about, 18.0, false);
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let open = widgets::button(ui, &look, None, "Open", Style::Outline);
-                        ui.ctx().accesskit_node_builder(open.id, |node| node.set_label(format!("Open {}", item.name)));
-                        if open.clicked() {
-                            self.open_item(item, &ctx);
+                        let sending = self.devices.sending.as_ref().and_then(|device| Some((device.name.clone(), device.place.clone()?)));
+                        let action = if sending.is_some() { "Copy" } else { "Open" };
+                        if !widgets::named_button(ui, &look, action, &format!("{action} {}", item.name), Style::Outline).clicked() {
+                            return;
+                        }
+                        match sending {
+                            Some((name, place)) => self.copy_files(vec![item.path.clone()], place, format!("Copying “{}”", item.name), format!("on “{name}”"), &ctx),
+                            None => self.open_item(item, &ctx),
                         }
                     });
                 });

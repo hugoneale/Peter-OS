@@ -11,6 +11,8 @@ pub enum Kind {
     Spreadsheet,
     Presentation,
     Photo,
+    Film,
+    Music,
 }
 
 impl Kind {
@@ -21,6 +23,8 @@ impl Kind {
             "xls" | "xlsx" | "ods" | "csv" => Self::Spreadsheet,
             "ppt" | "pptx" | "odp" => Self::Presentation,
             "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp" | "heic" => Self::Photo,
+            "mp4" | "m4v" | "mov" | "avi" | "mkv" | "webm" | "mts" | "mpg" | "mpeg" | "3gp" => Self::Film,
+            "mp3" | "m4a" | "ogg" | "oga" | "opus" | "flac" | "wav" => Self::Music,
             _ => return None,
         })
     }
@@ -31,11 +35,13 @@ impl Kind {
             Self::Spreadsheet => "Spreadsheet",
             Self::Presentation => "Presentation",
             Self::Photo => "Photograph",
+            Self::Film => "Film",
+            Self::Music => "Music",
         }
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
     pub path: PathBuf,
     pub name: String,

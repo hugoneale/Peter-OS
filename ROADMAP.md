@@ -5,16 +5,37 @@ Small releases, each usable on its own.
 | Release | What it adds |
 | --- | --- |
 | 0.2 (done) | Background, new menu, setup, realistic voice, talking, AI services, PIN, encrypted money records |
-| 0.3 (this one) | SafeSerf as a real browser, saved passwords, the AI reading web pages, a sign-in window for AI services, the new Home page |
-| 0.4 | Connected devices, photo albums, automatic backups to a drive |
-| 0.5 | The print window, PDF viewer, "Is this a scam?" |
+| 0.3 (done) | SafeSerf as a real browser, saved passwords, the AI reading web pages, a sign-in window for AI services, the new Home page |
+| 0.4 (done) | Connected devices, photo albums, automatic backups to a drive |
+| 0.5 | The print window, our own PDF viewer, "Is this a scam?" |
 | 0.6 | Email for BT, Yahoo, Gmail and others, with new messages shown on Home |
 | 0.7 | Calendar and reminders, with what is coming up shown on Home. Simple photo editor |
 | 0.8 | Letters, spreadsheets and slides, on LibreOffice's engine behind our own simple screens |
 | 0.9 | Trusted helper, video calls, and simple controls for Wi-Fi and volume |
 
+## A rule for the whole app
+
+Everyday things open inside Companion. Files, PDFs, pictures, films, music,
+documents, email and web pages never send anybody to another program, because a
+strange window is the easiest way to get lost. Where something can't be opened
+here, Companion says so plainly instead of opening another program unasked.
+
 Connected devices come before backups because a backup needs somewhere to go. The
 PDF viewer comes with the print window because both draw the same pages.
+
+## 0.5 Our own PDF viewer
+
+- **Opens inside Companion**, from My Files, Documents, SafeSerf downloads,
+  devices, and later from email.
+- **Contrast.** As printed, stronger writing, or light writing on a dark page.
+- **Dyslexia.** A reading view sets the words again in the dyslexia friendly
+  letters, with wider spacing and shorter lines, at any size.
+- **Low vision.** The page can be made up to five times larger, and the reading
+  view follows the size chosen in Settings.
+- **Blind users.** Reads aloud a paragraph at a time and shows the place. Every
+  paragraph and heading is there for a screen reader. A scanned page is only a
+  picture, so Companion says that it can't read the words on it.
+- **Printing.** One Print button, straight to our own print window.
 
 ## 0.4 Connected devices
 

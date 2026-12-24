@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.3.0-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.4.0-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -37,6 +37,19 @@ the desktop down with it.
   been signed in to need a yes first. Pictures of pages are off until turned on in
   Settings, and need a yes each time.
 - If it fails three times in five minutes, pages open in the normal browser.
+
+## Connected devices, albums and backups
+
+- Anything plugged in appears at the top of **My Files**. **Connected devices**
+  lists everything, with Safe to remove and help if something is not working.
+- **Pictures, Albums** shows every folder inside Pictures. Moving photographs can
+  be undone, and removing an album keeps its photographs.
+- **Settings, Backups** copies Documents, Pictures and the locked records to a
+  drive you choose, once a day while it is plugged in. Older copies are kept in
+  `Companion Backup/Older copies` on the drive. The files there are ordinary
+  files, so they can be opened on any computer.
+- Phones and cameras need `gvfs-mtp`, `gvfs-gphoto2` and, for iPhones,
+  `gvfs-afc`. Fedora Workstation has these already.
 
 ## The realistic voice and talking
 

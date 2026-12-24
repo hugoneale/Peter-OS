@@ -1,4 +1,4 @@
-use super::files::day;
+use super::{devices::kind_icon, files::day};
 use crate::{
     app::{App, greeting},
     pages::settings::Part,
@@ -6,7 +6,7 @@ use crate::{
 };
 use chrono::Local;
 use companion_core::{
-    files::{Item, Kind, Search},
+    files::{Item, Search},
     intent::{self, Intent, Page},
 };
 use eframe::egui::{Align, Layout, RichText, Ui};
@@ -94,12 +94,7 @@ impl App {
                 widgets::ink(ui, &look, text, 20.0, false);
             }
             for item in &items {
-                let icon = match item.kind {
-                    Kind::Document => Icon::Document,
-                    Kind::Spreadsheet => Icon::Grid,
-                    Kind::Presentation => Icon::Slides,
-                    Kind::Photo => Icon::Photo,
-                };
+                let icon = kind_icon(Some(item.kind));
                 if widgets::row(ui, &look, icon, &item.name, &format!("{}, {}", item.folder, day(item.changed)), "Open").clicked() {
                     open = Some(item.clone());
                 }
@@ -119,6 +114,11 @@ impl App {
         let mut notices: Vec<(Icon, &str, String, Option<Part>)> = Vec::new();
         if let Some(percent) = self.low_battery() {
             notices.push((Icon::Power, "Plug in the computer", format!("The battery is at {percent}%"), None));
+        }
+        let plan = &self.devices.plan;
+        if plan.is_late(intent::today()) {
+            let about = format!("Plug in “{}” for a new backup", plan.drive_name);
+            notices.push((Icon::Backup, "Your backup is getting old", about, Some(Part::Backups)));
         }
         if self.brain.services.on && !self.brain.is_connected() && !self.brain.is_checking() {
             notices.push((Icon::Assistant, "Finish connecting the AI", format!("{} still needs something", self.brain.name()), Some(Part::Assistant)));

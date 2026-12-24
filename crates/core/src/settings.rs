@@ -1,3 +1,4 @@
+use crate::browse::Cookies;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -104,6 +105,10 @@ pub struct Settings {
     pub ai_sees_web: bool,
     /// Websites whose passwords must not be offered to be kept.
     pub never_save: Vec<String>,
+    /// How websites' cookie questions are answered.
+    pub cookies: Cookies,
+    /// Web pages larger or smaller than usual. 1 is as the website meant.
+    pub web_size: f32,
     /// Websites the user has signed in to. The AI must ask before it reads them.
     pub signed_in: Vec<String>,
     pub start_mode: StartMode,
@@ -128,6 +133,8 @@ impl Default for Settings {
             ai_reads_web: true,
             ai_sees_web: false,
             never_save: Vec::new(),
+            cookies: Cookies::NotChosen,
+            web_size: 1.0,
             signed_in: Vec::new(),
             start_mode: StartMode::OverWindows,
         }
@@ -186,6 +193,7 @@ impl Settings {
         } else {
             1.0
         };
+        self.web_size = if self.web_size.is_finite() { self.web_size.clamp(0.5, 3.0) } else { 1.0 };
         self.speech_rate = self.speech_rate.clamp(-10, 10);
         self
     }

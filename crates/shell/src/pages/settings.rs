@@ -10,7 +10,8 @@ use companion_core::{
 };
 use companion_platform as platform;
 use companion_voice::{Speech, VOICES, download};
-use eframe::egui::{Context, ProgressBar, Ui};
+use eframe::egui::{Context, Event, ProgressBar, Ui, ViewportCommand};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Part {
@@ -19,16 +20,18 @@ pub enum Part {
     Voice,
     Assistant,
     Privacy,
+    Backups,
     Starting,
 }
 
 impl Part {
-    const ALL: [(Self, Icon, &str, &str); 6] = [
+    const ALL: [(Self, Icon, &str, &str); 7] = [
         (Self::Reading, Icon::Eye, "Size and reading", "Bigger writing, clearer letters, your name"),
         (Self::Looks, Icon::Palette, "Colours and pictures", "Theme, background and menu colours"),
         (Self::Voice, Icon::Speaker, "Voice and talking", "Reading aloud, and who I sound like"),
         (Self::Assistant, Icon::Assistant, "AI assistant", "Which AI helps you, and what it may see"),
         (Self::Privacy, Icon::Lock, "Privacy and PIN", "Keep your records to yourself"),
+        (Self::Backups, Icon::Backup, "Backups", "A second copy of your files, on a drive"),
         (Self::Starting, Icon::Power, "Starting up", "Open Companion with the computer"),
     ];
 
@@ -92,6 +95,7 @@ impl App {
             Part::Voice => self.voice_section(ui),
             Part::Assistant => self.assistant_section(ui),
             Part::Privacy => self.pin_section(ui),
+            Part::Backups => self.backup_section(ui),
             Part::Starting => self.starting_section(ui),
         }
         if self.settings == before {
@@ -313,11 +317,29 @@ impl App {
                     }
                 }
             }
-            widgets::secret(ui, &look, "Or paste a key here", &mut self.brain.form.key, 620.0);
-            if widgets::button(ui, &look, None, "Connect", Style::Plain).clicked() {
-                let key = std::mem::take(&mut self.brain.form.key);
+            let field = widgets::secret(ui, &look, "Or put a key here", &mut self.brain.form.key, 620.0);
+            let pasted = self.brain.form.pasting.is_some().then(|| {
+                ui.input(|i| i.events.iter().find_map(|event| if let Event::Paste(text) = event { Some(text.trim().to_owned()) } else { None }))
+            });
+            if let Some(Some(key)) = pasted {
+                // One press does it all: paste, connect and check.
+                self.brain.form.pasting = None;
                 self.use_key(key, ctx);
+            } else if self.brain.form.pasting.is_some_and(|at| at.elapsed() > Duration::from_secs(1)) {
+                self.brain.form.pasting = None;
+                self.say("Nothing has been copied yet. Press the Copy button beside your key first, then come back and press Paste my key.");
             }
+            ui.horizontal_wrapped(|ui| {
+                if widgets::button(ui, &look, Some(Icon::Document), "Paste my key", Style::Main).clicked() {
+                    self.brain.form.pasting = Some(Instant::now());
+                    field.request_focus();
+                    ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
+                }
+                if !self.brain.form.key.is_empty() && widgets::button(ui, &look, None, "Connect", Style::Plain).clicked() {
+                    let key = std::mem::take(&mut self.brain.form.key);
+                    self.use_key(key, ctx);
+                }
+            });
         }
         self.model_choice(ui, service);
         let asked = self.brain.services.asked;

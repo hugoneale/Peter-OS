@@ -1,0 +1,622 @@
+//! Watching what is plugged in, and the slow work of opening, copying and
+//! backing up, which all happens away from the screen.
+
+use crate::app::App;
+use companion_core::{
+    albums,
+    backup::{self, Missing, Plan, Report, Source},
+    copying::{Done, Job, Progress},
+    files::{Item, Kind, scan},
+    intent::{Page, today},
+};
+use companion_platform::{self as platform, Device, JoinStep, Result};
+use eframe::egui::Context;
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        mpsc::{Receiver, Sender, channel},
+    },
+    time::{Duration, Instant},
+};
+
+/// One line in a folder on a device.
+#[derive(Clone)]
+pub struct Entry {
+    pub name: String,
+    pub path: PathBuf,
+    /// `None` for a folder.
+    pub kind: Option<Kind>,
+}
+
+pub struct Browse {
+    pub device: Device,
+    pub root: PathBuf,
+    pub folder: PathBuf,
+    /// `None` while it is being read, which is slow on phones.
+    pub entries: Option<Vec<Entry>>,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    /// My Files itself, with what is plugged in at the top.
+    #[default]
+    Files,
+    /// The list of everything connected.
+    List,
+    Browse,
+}
+
+pub enum Answer {
+    Opened(Device, Result<PathBuf>),
+    Removed(Device, Result<()>),
+    Folder(PathBuf, Vec<Entry>),
+    NewPhotos(Device, Vec<PathBuf>),
+    Looking(Result<()>),
+    Step(JoinStep, Sender<bool>),
+    Joined(Device, Result<()>),
+    Left(Device, Result<()>),
+    BackedUp(std::io::Result<Report>),
+    Missing(Option<Missing>),
+    Restored(usize, usize),
+}
+
+pub struct Copying {
+    pub title: String,
+    job: Job,
+    /// Shown when it is finished, such as "in the album “Christmas”".
+    place: String,
+}
+
+pub struct Devices {
+    pub list: Vec<Device>,
+    news: Receiver<Vec<Device>>,
+    look_again: Sender<()>,
+    /// The first look only finds what was already there.
+    settled: bool,
+    pub screen: Screen,
+    pub browse: Option<Browse>,
+    /// Choosing files to put on this device.
+    pub sending: Option<Device>,
+    pub busy: Option<String>,
+    answers: Receiver<Answer>,
+    answer: Sender<Answer>,
+    pub looking: Option<Instant>,
+    pub step: Option<(JoinStep, Sender<bool>)>,
+    pub copying: Option<Copying>,
+    /// Made safe to pull out, so its going needs no warning.
+    removed: Vec<String>,
+    pub plan: Plan,
+    pub backing: Option<Arc<Progress>>,
+    pub missing: Option<Missing>,
+    tried: Option<Instant>,
+}
+
+impl Devices {
+    pub fn new(ctx: &Context, plan: Plan) -> Self {
+        let (send, news) = channel();
+        let (look_again, wanted) = channel();
+        let (answer, answers) = channel();
+        let ctx = ctx.clone();
+        // The tests say what is connected, whatever computer they run on.
+        if !cfg!(test) {
+            std::thread::spawn(move || {
+                let mut last = None;
+                loop {
+                    let now = platform::devices();
+                    if last.as_ref() != Some(&now) {
+                        last = Some(now.clone());
+                        if send.send(now).is_err() {
+                            return;
+                        }
+                        ctx.request_repaint();
+                    }
+                    if wanted.recv_timeout(Duration::from_secs(3)) == Err(std::sync::mpsc::RecvTimeoutError::Disconnected) {
+                        return;
+                    }
+                }
+            });
+        }
+        Self {
+            list: Vec::new(),
+            news,
+            look_again,
+            settled: false,
+            screen: Screen::Files,
+            browse: None,
+            sending: None,
+            busy: None,
+            answers,
+            answer,
+            looking: None,
+            step: None,
+            copying: None,
+            removed: Vec::new(),
+            plan,
+            backing: None,
+            missing: None,
+            tried: None,
+        }
+    }
+
+    pub fn storage(&self) -> impl Iterator<Item = &Device> {
+        self.list.iter().filter(|device| device.kind.is_storage())
+    }
+
+    /// Runs something slow on another thread.
+    pub fn away(&self, ctx: &Context, work: impl FnOnce() -> Answer + Send + 'static) {
+        let (answer, ctx) = (self.answer.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = answer.send(work());
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.busy.is_some() || self.copying.is_some() || self.backing.is_some()
+    }
+
+    /// The chosen backup drive, if it is plugged in.
+    pub fn backup_drive(&self) -> Option<&Device> {
+        self.list.iter().find(|device| !self.plan.drive.is_empty() && device.drive.as_ref() == Some(&self.plan.drive))
+    }
+}
+
+/// "12 GB free", counted the way shops do.
+pub fn space(bytes: u64) -> String {
+    match bytes {
+        0..1_000_000 => "less than 1 MB".into(),
+        1_000_000..1_000_000_000 => format!("{} MB", bytes / 1_000_000),
+        _ if bytes < 10_000_000_000 => format!("{:.1} GB", bytes as f64 / 1e9),
+        _ => format!("{} GB", bytes / 1_000_000_000),
+    }
+}
+
+pub fn about(device: &Device) -> String {
+    let kind = device.kind.name();
+    match (device.free, device.size) {
+        _ if device.trouble.is_some() => format!("{kind}, can't be opened"),
+        (Some(free), _) if !device.read_only => format!("{kind}, {} free", space(free)),
+        (_, Some(size)) => format!("{kind}, {}", space(size)),
+        _ => kind.to_owned(),
+    }
+}
+
+fn read_folder(folder: &Path) -> Vec<Entry> {
+    let mut entries: Vec<Entry> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path();
+            if name.starts_with('.') || name == "System Volume Information" || name == "$RECYCLE.BIN" || name == "lost+found" {
+                return None;
+            }
+            // Links are not followed, as they can lead off the device.
+            let kind = if entry.file_type().ok()?.is_dir() { None } else { Some(Kind::of(&path)?) };
+            Some(Entry { name, path, kind })
+        })
+        .collect();
+    entries.sort_by_key(|entry| (entry.kind.is_some(), entry.name.to_lowercase()));
+    entries
+}
+
+impl App {
+    pub fn device_work(&mut self, ctx: &Context) {
+        while let Ok(list) = self.devices.news.try_recv() {
+            self.devices_changed(list);
+        }
+        while let Ok(answer) = self.devices.answers.try_recv() {
+            self.device_answer(answer, ctx);
+        }
+        if let Some(done) = self.devices.copying.as_ref().and_then(|copying| copying.job.finished()) {
+            if let Some(copying) = self.devices.copying.take() {
+                self.copied(done, &copying.place);
+                self.look_for_files(ctx);
+                self.refresh_folder(ctx);
+            }
+        }
+        if self.devices.looking.is_some_and(|since| since.elapsed() > Duration::from_secs(60)) {
+            self.stop_looking(ctx);
+        }
+        self.back_up_if_due(ctx);
+    }
+
+    pub fn devices_changed(&mut self, list: Vec<Device>) {
+        let old = std::mem::replace(&mut self.devices.list, list);
+        if !std::mem::replace(&mut self.devices.settled, true) {
+            return;
+        }
+        let has = |list: &[Device], id: &str| list.iter().any(|device| device.id == id);
+        let come: Vec<Device> = self.devices.storage().filter(|device| !has(&old, &device.id)).cloned().collect();
+        let gone: Vec<Device> = old.into_iter().filter(|device| device.kind.is_storage() && !has(&self.devices.list, &device.id)).collect();
+        for device in gone {
+            let safe = self.devices.removed.iter().any(|id| *id == device.id);
+            self.devices.removed.retain(|id| *id != device.id);
+            if self.devices.browse.as_ref().is_some_and(|browse| browse.device.id == device.id) {
+                self.devices.browse = None;
+                self.devices.screen = Screen::Files;
+            }
+            if self.devices.sending.as_ref().is_some_and(|sending| sending.id == device.id) {
+                self.devices.sending = None;
+            }
+            if !safe && device.place.is_some() && !device.read_only {
+                self.say(format!("“{}” was taken out before it was ready. It is probably fine, but check anything you had just copied to it. Next time, press Safe to remove first.", device.name));
+            }
+        }
+        if let Some(device) = come.last() {
+            self.say(format!("{} “{}” is connected. You will find it at the top of My Files.", device.kind.name(), device.name));
+        }
+    }
+
+    pub fn open_device(&mut self, device: &Device, ctx: &Context) {
+        if let Some(why) = &device.trouble {
+            return self.say(why.clone());
+        }
+        self.devices.busy = Some(format!("Opening “{}”…", device.name));
+        let device = device.clone();
+        self.devices.away(ctx, move || {
+            let place = platform::open_device(&device);
+            Answer::Opened(device, place)
+        });
+    }
+
+    pub fn remove_device(&mut self, device: &Device, ctx: &Context) {
+        if self.devices.copying.is_some() || self.devices.backing.is_some() {
+            return self.say("Files are still being copied. Please wait until that has finished.");
+        }
+        self.devices.browse = None;
+        self.devices.screen = if self.devices.screen == Screen::Browse { Screen::Files } else { self.devices.screen };
+        self.photos.close();
+        self.devices.busy = Some(format!("Getting “{}” ready to take out…", device.name));
+        // Listed first, because the drive can be gone before the answer comes.
+        self.devices.removed.push(device.id.clone());
+        let device = device.clone();
+        self.devices.away(ctx, move || {
+            let result = platform::remove_device(&device);
+            Answer::Removed(device, result)
+        });
+    }
+
+    pub fn show_folder(&mut self, folder: PathBuf, ctx: &Context) {
+        let Some(browse) = &mut self.devices.browse else { return };
+        browse.folder = folder.clone();
+        browse.entries = None;
+        self.devices.screen = Screen::Browse;
+        self.devices.away(ctx, move || {
+            let entries = read_folder(&folder);
+            Answer::Folder(folder, entries)
+        });
+    }
+
+    fn refresh_folder(&mut self, ctx: &Context) {
+        if let Some(folder) = self.devices.browse.as_ref().map(|browse| browse.folder.clone()) {
+            self.show_folder(folder, ctx);
+        }
+    }
+
+    fn device_answer(&mut self, answer: Answer, ctx: &Context) {
+        let _ = self.devices.look_again.send(());
+        match answer {
+            Answer::Opened(device, Ok(place)) => {
+                self.devices.busy = None;
+                if self.page != Page::Files {
+                    self.go(Page::Files, ctx);
+                }
+                self.say(format!("Here is “{}”.", device.name));
+                self.devices.browse = Some(Browse { device, root: place.clone(), folder: place.clone(), entries: None });
+                self.show_folder(place, ctx);
+            }
+            Answer::Opened(_, Err(why)) => {
+                self.devices.busy = None;
+                self.say(why);
+            }
+            Answer::Removed(device, result) => {
+                self.devices.busy = None;
+                match result {
+                    Ok(()) => self.say(format!("You can take “{}” out now.", device.name)),
+                    Err(why) => {
+                        self.devices.removed.retain(|id| *id != device.id);
+                        self.say(why);
+                    }
+                }
+            }
+            Answer::Folder(folder, entries) => {
+                if let Some(browse) = self.devices.browse.as_mut().filter(|browse| browse.folder == folder) {
+                    browse.entries = Some(entries);
+                }
+            }
+            Answer::NewPhotos(device, photos) => {
+                self.devices.busy = None;
+                if photos.is_empty() {
+                    return self.say("There are no new photographs. Everything on it is already in your Pictures.");
+                }
+                let album = format!("From {} {}", device.name, today().format("%-d %B %Y"));
+                self.copy_to_album(photos, &album, ctx);
+            }
+            Answer::Looking(result) => {
+                if let Err(why) = result {
+                    self.devices.looking = None;
+                    self.say(why);
+                }
+            }
+            Answer::Step(step, reply) => {
+                self.say(match &step {
+                    JoinStep::TypeCode(code) => format!("Type {code} on the new keyboard, then press Enter on it."),
+                    JoinStep::SameCode(code) => format!("Is the other device showing the number {code}?"),
+                });
+                self.devices.step = Some((step, reply));
+            }
+            Answer::Joined(device, result) => {
+                self.devices.busy = None;
+                self.devices.step = None;
+                self.say(match result {
+                    Ok(()) => format!("“{}” is connected and ready to use. It will come back by itself next time.", device.name),
+                    Err(why) => why,
+                });
+            }
+            Answer::Left(device, result) => {
+                self.devices.busy = None;
+                self.say(match result {
+                    Ok(()) => format!("“{}” is disconnected.", device.name),
+                    Err(why) => why,
+                });
+            }
+            Answer::BackedUp(result) => self.backed_up(result),
+            Answer::Missing(missing) => {
+                self.devices.busy = None;
+                if missing.is_none() {
+                    self.say("I could not find a backup on that drive.");
+                }
+                self.devices.missing = missing;
+            }
+            Answer::Restored(back, failed) => {
+                self.devices.busy = None;
+                self.devices.missing = None;
+                self.look_for_files(ctx);
+                self.say(if failed == 0 {
+                    format!("{} back where they belong.", files(back, "file is", "files are"))
+                } else {
+                    format!("{} back. {failed} could not be copied.", files(back, "file is", "files are"))
+                });
+            }
+        }
+    }
+
+    // ---- Copying ----------------------------------------------------------
+
+    pub fn copy_files(&mut self, files: Vec<PathBuf>, to: PathBuf, title: String, place: String, ctx: &Context) {
+        if self.devices.copying.is_some() {
+            return self.say("I am still copying. Please wait until that has finished.");
+        }
+        self.say(format!("{title}."));
+        let ctx = ctx.clone();
+        let job = Job::start(files, to, move || ctx.request_repaint());
+        self.devices.copying = Some(Copying { title, job, place });
+    }
+
+    pub fn copy_to_album(&mut self, photos: Vec<PathBuf>, album: &str, ctx: &Context) {
+        let Some(pictures) = self.folders.pictures.clone() else {
+            return self.say("I could not find your Pictures folder.");
+        };
+        // Copied twice in one day, the second lot goes in the same album.
+        let folder = match albums::create(&pictures, album) {
+            Ok(folder) => folder,
+            Err(_) => pictures.join(album.replace(['/', ':'], " ")),
+        };
+        let name = folder.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let count = photos.len();
+        self.copy_files(photos, folder, format!("Copying {}", files(count, "photograph", "photographs")), format!("in the album “{name}”, in Pictures"), ctx);
+    }
+
+    /// Photographs and films go to Pictures, and everything else to Documents.
+    pub fn copy_here(&mut self, path: PathBuf, kind: Kind, ctx: &Context) {
+        let visual = matches!(kind, Kind::Photo | Kind::Film);
+        let (folder, name) = if visual { (self.folders.pictures.clone(), "in Pictures") } else { (self.folders.documents.clone(), "in Documents") };
+        let Some(folder) = folder else { return self.say("I could not find where to put it.") };
+        let title = format!("Copying “{}”", path.file_stem().unwrap_or_default().to_string_lossy());
+        self.copy_files(vec![path], folder, title, name.into(), ctx);
+    }
+
+    /// Looks through the whole device for photographs that are not here yet.
+    pub fn copy_new_photos(&mut self, ctx: &Context) {
+        let Some(browse) = &self.devices.browse else { return };
+        let (device, root) = (browse.device.clone(), browse.root.clone());
+        let here: Vec<Item> = self.files.iter().filter(|item| matches!(item.kind, Kind::Photo | Kind::Film)).cloned().collect();
+        self.devices.busy = Some("Looking for new photographs. This can take a few minutes…".into());
+        self.devices.away(ctx, move || {
+            let mut found = scan(&[root]);
+            found.retain(|item| matches!(item.kind, Kind::Photo | Kind::Film));
+            Answer::NewPhotos(device, albums::not_yet_copied(&found, &here))
+        });
+    }
+
+    fn copied(&mut self, done: Done, place: &str) {
+        let mut text = match (done.copied.len(), done.already_there) {
+            (0, 0) if done.stopped => "I have stopped. Nothing was copied.".to_owned(),
+            (0, 0) => "I could not copy that.".to_owned(),
+            (0, _) => format!("That is already {place}, so I have not copied it again."),
+            (count, 0) => format!("{} now {place}.", files(count, "file is", "files are")),
+            (count, there) => format!("{} now {place}. {} there already.", files(count, "file is", "files are"), files(there, "was", "were").replace("1 was", "One was")),
+        };
+        if done.stopped && !done.copied.is_empty() {
+            text += " I stopped before the rest.";
+        }
+        if !done.failed.is_empty() {
+            text += &format!(" {} could not be copied. There may not be enough room, or the device may have come loose.", files(done.failed.len(), "file", "files"));
+        }
+        self.say(text);
+    }
+
+    pub fn copy_progress(&self) -> Option<(String, f32)> {
+        let copying = self.devices.copying.as_ref()?;
+        let (done, total) = (copying.job.done_so_far(), copying.job.total);
+        Some((format!("{}: {done} of {total}", copying.title), done as f32 / total.max(1) as f32))
+    }
+
+    pub fn stop_copying(&mut self) {
+        if let Some(copying) = &self.devices.copying {
+            copying.job.stop();
+        }
+    }
+
+    // ---- Wireless ---------------------------------------------------------
+
+    pub fn look_for_wireless(&mut self, ctx: &Context) {
+        self.devices.looking = Some(Instant::now());
+        self.say("I am looking for wireless devices. Switch yours on, and hold its pairing button until a light flashes.");
+        self.devices.away(ctx, || Answer::Looking(platform::look_for_wireless(true)));
+    }
+
+    pub fn stop_looking(&mut self, ctx: &Context) {
+        if self.devices.looking.take().is_some() {
+            self.devices.away(ctx, || Answer::Looking(platform::look_for_wireless(false).or(Ok(()))));
+        }
+    }
+
+    pub fn join_wireless(&mut self, device: &Device, ctx: &Context) {
+        self.stop_looking(ctx);
+        self.devices.busy = Some(format!("Connecting “{}”…", device.name));
+        let (device, steps, again) = (device.clone(), self.devices.answer.clone(), ctx.clone());
+        self.devices.away(ctx, move || {
+            let result = platform::join_wireless(&device, move |step| {
+                let (reply, answer) = channel();
+                // Only a number that must match needs an answer from the user.
+                let wait = matches!(step, JoinStep::SameCode(_));
+                let _ = steps.send(Answer::Step(step, reply));
+                again.request_repaint();
+                !wait || answer.recv_timeout(Duration::from_secs(60)).unwrap_or(false)
+            });
+            Answer::Joined(device, result)
+        });
+    }
+
+    pub fn leave_wireless(&mut self, device: &Device, ctx: &Context) {
+        self.devices.busy = Some(format!("Disconnecting “{}”…", device.name));
+        let device = device.clone();
+        self.devices.away(ctx, move || {
+            let result = platform::leave_wireless(&device);
+            Answer::Left(device, result)
+        });
+    }
+
+    // ---- Backups ----------------------------------------------------------
+
+    pub fn backup_sources(&self) -> Vec<Source> {
+        let folder = |name: &str, folder: &Option<PathBuf>| folder.clone().map(|folder| Source { name: name.into(), folder });
+        [folder("Documents", &self.folders.documents), folder("Pictures", &self.folders.pictures)].into_iter().flatten().collect()
+    }
+
+    fn save_plan(&mut self) {
+        if self.store.save("backup", &self.devices.plan).is_err() {
+            self.say("I could not save that. The disk may be full.");
+        }
+    }
+
+    pub fn choose_backup_drive(&mut self, device: &Device, ctx: &Context) {
+        let Some(drive) = device.drive.clone() else {
+            return self.say("I can't recognise this drive again later, so please choose a different one.");
+        };
+        self.devices.plan = Plan { drive, drive_name: device.name.clone(), last: None, incomplete: false };
+        self.devices.missing = None;
+        self.save_plan();
+        self.back_up(ctx);
+    }
+
+    pub fn stop_backups(&mut self) {
+        self.devices.plan = Plan::default();
+        self.save_plan();
+        self.say("Automatic backups are off. The copies already made are still on the drive.");
+    }
+
+    /// Once a day, when the chosen drive is there.
+    fn back_up_if_due(&mut self, ctx: &Context) {
+        let plan = &self.devices.plan;
+        let due = plan.last.is_none_or(|last| last < today()) || plan.incomplete;
+        let waited = self.devices.tried.is_none_or(|at| at.elapsed() > Duration::from_secs(1800));
+        if due && waited && !self.devices.is_busy() && self.devices.backup_drive().is_some() {
+            self.back_up(ctx);
+        }
+    }
+
+    pub fn back_up(&mut self, ctx: &Context) {
+        if self.devices.backing.is_some() {
+            return self.say("I am already making a backup.");
+        }
+        let Some(device) = self.devices.backup_drive().cloned() else {
+            let name = self.devices.plan.drive_name.clone();
+            return self.say(if name.is_empty() { "Please choose a drive for backups first.".to_owned() } else { format!("Please plug in “{name}” first.") });
+        };
+        self.save_letter();
+        self.devices.tried = Some(Instant::now());
+        let progress = Arc::new(Progress::default());
+        self.devices.backing = Some(progress.clone());
+        let (sources, records) = (self.backup_sources(), self.store.dir().to_owned());
+        let now = chrono::Local::now().format("%Y-%m-%d %H%M").to_string();
+        self.say(format!("I am making a backup on “{}”. You can carry on with something else.", device.name));
+        self.devices.away(ctx, move || {
+            let result = platform::open_device(&device).map_err(std::io::Error::other);
+            Answer::BackedUp(result.and_then(|place| backup::run(&sources, &records, &place, &now, &progress)))
+        });
+    }
+
+    fn backed_up(&mut self, result: std::io::Result<Report>) {
+        self.devices.backing = None;
+        let name = self.devices.plan.drive_name.clone();
+        match result {
+            Err(_) => return self.say(format!("I could not make a backup on “{name}”. It may be full, or only for reading.")),
+            Ok(report) if report.stopped => return self.say("I have stopped the backup. What was copied so far is kept."),
+            Ok(report) if report.full => {
+                self.devices.plan.incomplete = true;
+                self.say(format!("“{name}” is full, so the backup is not finished. A larger drive is needed."));
+            }
+            Ok(report) => {
+                self.devices.plan.last = Some(today());
+                self.devices.plan.incomplete = !report.failed.is_empty();
+                self.say(match (report.copied, report.failed.len()) {
+                    (0, 0) => "Your backup was already up to date.".to_owned(),
+                    (copied, 0) => format!("Your backup is finished. {} copied.", files(copied, "file was", "files were")),
+                    (copied, failed) => format!("Your backup is nearly complete. {} copied, but {failed} could not be.", files(copied, "file was", "files were")),
+                });
+            }
+        }
+        self.save_plan();
+    }
+
+    pub fn look_in_backup(&mut self, device: &Device, ctx: &Context) {
+        self.devices.busy = Some("Looking at the backup…".into());
+        let (device, sources) = (device.clone(), self.backup_sources());
+        self.devices.away(ctx, move || {
+            let place = platform::open_device(&device).ok();
+            Answer::Missing(place.and_then(|place| backup::what_is_missing(&sources, &place)))
+        });
+    }
+
+    pub fn restore_files(&mut self, ctx: &Context) {
+        let Some(missing) = self.devices.missing.clone() else { return };
+        self.devices.busy = Some("Bringing your files back…".into());
+        self.devices.away(ctx, move || {
+            let (back, failed) = backup::restore(&missing, &Progress::default());
+            Answer::Restored(back, failed)
+        });
+    }
+
+    /// The PIN and records go back to how they were in the backup.
+    pub fn restore_records(&mut self) {
+        let place = self.devices.backup_drive().and_then(|device| device.place.clone());
+        let now = chrono::Local::now().format("%Y-%m-%d %H%M").to_string();
+        let done = place.is_some_and(|place| backup::restore_records(&place, self.store.dir(), &now).is_ok());
+        self.reopen_vault();
+        self.say(if done {
+            "Your private records are back as they were in the backup. If you had a PIN then, use that one."
+        } else {
+            "I could not bring those back. Your records here have not been changed."
+        });
+    }
+}
+
+/// "1 file is" or "3 files are".
+pub fn files(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}

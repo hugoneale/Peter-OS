@@ -64,6 +64,96 @@ impl Folders {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DeviceKind {
+    Stick,
+    Drive,
+    Card,
+    Camera,
+    Phone,
+    Disc,
+    MusicDisc,
+    Headphones,
+    Keyboard,
+    Mouse,
+    Other,
+}
+
+impl DeviceKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Stick => "USB stick",
+            Self::Drive => "External drive",
+            Self::Card => "Memory card",
+            Self::Camera => "Camera",
+            Self::Phone => "Phone",
+            Self::Disc => "Disc",
+            Self::MusicDisc => "Music disc",
+            Self::Headphones => "Headphones or speaker",
+            Self::Keyboard => "Keyboard",
+            Self::Mouse => "Mouse",
+            Self::Other => "Device",
+        }
+    }
+
+    /// Whether it holds files.
+    pub fn is_storage(self) -> bool {
+        !matches!(self, Self::Headphones | Self::Keyboard | Self::Mouse | Self::Other)
+    }
+}
+
+/// Something plugged in, or joined without a wire.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Device {
+    /// Only means something to this crate.
+    pub id: String,
+    pub kind: DeviceKind,
+    pub name: String,
+    /// Where its files are, once it is open.
+    pub place: Option<PathBuf>,
+    pub size: Option<u64>,
+    pub free: Option<u64>,
+    /// Stays the same each time this drive is plugged in.
+    pub drive: Option<String>,
+    pub read_only: bool,
+    pub wireless: bool,
+    /// For wireless devices: joined to this computer before, and in use now.
+    pub known: bool,
+    pub connected: bool,
+    pub battery: Option<u8>,
+    /// Why its files can't be opened, in plain words.
+    pub trouble: Option<String>,
+}
+
+impl Device {
+    fn new(id: impl Into<String>, kind: DeviceKind, name: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            kind,
+            name: name.into(),
+            place: None,
+            size: None,
+            free: None,
+            drive: None,
+            read_only: false,
+            wireless: false,
+            known: true,
+            connected: true,
+            battery: None,
+            trouble: None,
+        }
+    }
+}
+
+/// What a wireless device needs before it will join.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum JoinStep {
+    /// Type this on the new keyboard, then press Enter on it.
+    TypeCode(String),
+    /// Is the same number showing on the other device?
+    SameCode(String),
+}
+
 /// What the microphone heard.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Heard {
@@ -84,10 +174,12 @@ fn allow(path: &std::path::Path) -> Result<()> {
     const SAFE: &[&str] = &[
         "doc", "docx", "rtf", "odt", "txt", "pdf", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp",
         "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic",
+        "mp4", "m4v", "mov", "avi", "mkv", "webm", "mts", "mpg", "mpeg", "3gp",
+        "mp3", "m4a", "ogg", "oga", "opus", "flac", "wav",
     ];
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
     if !SAFE.contains(&ext.as_str()) {
-        return Err("I only open documents and photographs. This is a different kind of file.".into());
+        return Err("I only open documents, photographs, films and music. This is a different kind of file.".into());
     }
     if !path.exists() {
         return Err("I can't find that file any more. It may have been moved or deleted.".into());

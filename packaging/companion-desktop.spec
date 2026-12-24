@@ -16,6 +16,8 @@ Recommends:     speech-dispatcher-utils
 # Lets the voice and microphone use whatever Fedora has chosen in Sound settings.
 Recommends:     (pipewire-alsa if pipewire)
 Recommends:     cups-client
+# Phones, cameras, USB sticks and wireless devices.
+Recommends:     udisks2 bluez gvfs-client gvfs-mtp gvfs-gphoto2 gvfs-afc
 Recommends:     (xorg-x11-server-Xwayland if gnome-shell)
 Suggests:       libreoffice-writer libreoffice-calc libreoffice-impress
 

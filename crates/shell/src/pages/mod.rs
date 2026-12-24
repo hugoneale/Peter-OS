@@ -1,3 +1,4 @@
+pub mod devices;
 pub mod email;
 pub mod files;
 pub mod help;

@@ -1,6 +1,9 @@
 //! Fedora and other Linux desktops. Only ordinary desktop tools are used, each
 //! started by name with fixed arguments and never through a shell.
 
+mod devices;
+pub use devices::*;
+
 use crate::{Battery, Folders, Heard, OfficeApp, Power, Result, allow, is_safe_address};
 use std::{
     env, fs,

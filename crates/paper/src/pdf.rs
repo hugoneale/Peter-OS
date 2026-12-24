@@ -1,0 +1,296 @@
+//! Reading PDF files. A PDF can come from anywhere, so on Linux it is read by
+//! Poppler in a program of its own: a damaged or hostile file can only stop
+//! that program, and never the desktop.
+
+use crate::Paragraph;
+use image::RgbImage;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Trouble {
+    /// It needs a password.
+    Locked,
+    Broken,
+    /// There is nothing but pictures in it.
+    NoWords,
+    Disk,
+    /// The program that reads PDFs is not on this computer.
+    Missing,
+}
+
+impl Trouble {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Locked => "This document needs a password.",
+            Self::Broken => "I can't read this document. It may be damaged. Try getting it again from where it came from.",
+            Self::NoWords => "This document is a picture of words, so I can't make the words larger by themselves. Try one of the other sizes.",
+            Self::Disk => "I could not get this ready. The disk may be full.",
+            Self::Missing => "The part of the computer that reads PDFs is missing. A helper can install “poppler-utils”.",
+        }
+    }
+}
+
+pub struct Pdf {
+    path: PathBuf,
+    pub pages: usize,
+    /// An unlocked copy, deleted when the document is closed.
+    _unlocked: Option<tempfile::NamedTempFile>,
+}
+
+impl Pdf {
+    pub fn open(path: &Path) -> Result<Self, Trouble> {
+        Ok(Self { pages: engine::pages(path)?, path: path.into(), _unlocked: None })
+    }
+
+    /// Makes an unlocked copy in a private folder for as long as it is open.
+    pub fn unlock(path: &Path, password: &str, scratch: &Path) -> Result<Self, Trouble> {
+        let copy = tempfile::Builder::new().suffix(".pdf").tempfile_in(scratch).map_err(|_| Trouble::Disk)?;
+        engine::unlock(path, password, copy.path())?;
+        Ok(Self { pages: engine::pages(copy.path())?, path: copy.path().into(), _unlocked: Some(copy) })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// `width` is in dots.
+    pub fn draw(&self, page: usize, width: u32) -> Option<RgbImage> {
+        engine::draw(&self.path, page, width.clamp(50, 6000))
+    }
+
+    /// The words on a page, in the order they are read.
+    pub fn words(&self, page: usize) -> Vec<Paragraph> {
+        engine::words(&self.path, page)
+    }
+}
+
+#[cfg(not(windows))]
+mod engine {
+    use super::*;
+    use std::{
+        io::{Read, Write},
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+
+    /// Runs one of the tools, but never for longer than a minute.
+    fn run(tool: &str, input: &[u8], build: impl FnOnce(&mut Command)) -> Result<(bool, Vec<u8>, String), Trouble> {
+        let mut command = Command::new(tool);
+        build(&mut command);
+        command.env("LC_ALL", "C.UTF-8").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = command.spawn().map_err(|_| Trouble::Missing)?;
+        if let Some(mut pipe) = child.stdin.take() {
+            let _ = pipe.write_all(input);
+        }
+        let (mut out, mut complaints) = (child.stdout.take(), child.stderr.take());
+        let read = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = out.as_mut().map(|out| out.read_to_end(&mut bytes));
+            bytes
+        });
+        let read_complaints = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            // A damaged file can cause endless complaints.
+            let _ = complaints.as_mut().map(|pipe| pipe.take(100_000).read_to_end(&mut bytes));
+            String::from_utf8_lossy(&bytes).into_owned()
+        });
+        let started = Instant::now();
+        let ok = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status.success(),
+                Ok(None) if started.elapsed() < Duration::from_secs(60) => std::thread::sleep(Duration::from_millis(4)),
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break false;
+                }
+            }
+        };
+        Ok((ok, read.join().unwrap_or_default(), read_complaints.join().unwrap_or_default()))
+    }
+
+    /// A name that starts with a dash must not be taken for an instruction.
+    fn full(path: &Path) -> PathBuf {
+        std::path::absolute(path).unwrap_or_else(|_| path.into())
+    }
+
+    pub fn pages(path: &Path) -> Result<usize, Trouble> {
+        let (ok, out, complaint) = run("pdfinfo", b"", |tool| drop(tool.arg(full(path))))?;
+        if complaint.contains("Incorrect password") {
+            return Err(Trouble::Locked);
+        }
+        let out = String::from_utf8_lossy(&out);
+        let pages = out.lines().find_map(|line| line.strip_prefix("Pages:")).and_then(|count| count.trim().parse().ok());
+        pages.filter(|pages| ok && *pages > 0).ok_or(Trouble::Broken)
+    }
+
+    /// The password goes through a pipe, where other programs can't see it.
+    pub fn unlock(path: &Path, password: &str, to: &Path) -> Result<(), Trouble> {
+        let (_, _, complaint) = run("qpdf", password.as_bytes(), |tool| drop(tool.arg("--password-file=-").arg("--decrypt").arg(full(path)).arg(to)))?;
+        if complaint.contains("invalid password") { Err(Trouble::Locked) } else { Ok(()) }
+    }
+
+    pub fn draw(path: &Path, page: usize, width: u32) -> Option<RgbImage> {
+        let number = (page + 1).to_string();
+        let (ok, out, _) = run("pdftoppm", b"", |tool| {
+            tool.args(["-f", &number, "-l", &number, "-scale-to-x", &width.to_string(), "-scale-to-y", "-1"]).arg(full(path));
+        })
+        .ok()?;
+        ok.then(|| image::load_from_memory(&out).ok()).flatten().map(|page| page.into_rgb8())
+    }
+
+    pub fn words(path: &Path, page: usize) -> Vec<Paragraph> {
+        let number = (page + 1).to_string();
+        let found = run("pdftotext", b"", |tool| drop(tool.args(["-f", &number, "-l", &number, "-bbox-layout"]).arg(full(path)).arg("-")));
+        found.map(|(_, out, _)| super::layout::paragraphs(&String::from_utf8_lossy(&out))).unwrap_or_default()
+    }
+}
+
+/// Turns the places of words on a page back into paragraphs.
+#[cfg(any(not(windows), test))]
+mod layout {
+    use super::Paragraph;
+
+    struct Line {
+        left: f32,
+        right: f32,
+        height: f32,
+        /// How wide its first word is.
+        first: f32,
+        text: String,
+    }
+
+    fn number(tag: &str, name: &str) -> f32 {
+        let from = tag.find(name).map(|at| at + name.len() + 2);
+        from.and_then(|from| tag.get(from..)).and_then(|rest| rest.split('"').next()).and_then(|value| value.parse().ok()).unwrap_or_default()
+    }
+
+    fn plain(text: &str) -> String {
+        text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&")
+    }
+
+    fn blocks(page: &str) -> Vec<Vec<Line>> {
+        let mut blocks: Vec<Vec<Line>> = Vec::new();
+        for row in page.lines().map(str::trim) {
+            if row.starts_with("<block") {
+                blocks.push(Vec::new());
+            } else if let (true, Some(block)) = (row.starts_with("<line"), blocks.last_mut()) {
+                block.push(Line { left: number(row, "xMin"), right: number(row, "xMax"), height: 0.0, first: 0.0, text: String::new() });
+            } else if let (true, Some(line)) = (row.starts_with("<word"), blocks.last_mut().and_then(|block| block.last_mut())) {
+                let Some((tag, word)) = row.split_once('>') else { continue };
+                let word = plain(word.strip_suffix("</word>").unwrap_or(word));
+                if line.text.is_empty() {
+                    line.first = number(tag, "xMax") - number(tag, "xMin");
+                } else {
+                    line.text.push(' ');
+                }
+                line.height = line.height.max(number(tag, "yMax") - number(tag, "yMin"));
+                line.text.push_str(&word);
+            }
+        }
+        blocks.iter_mut().for_each(|block| block.retain(|line| !line.text.is_empty()));
+        blocks.retain(|block| !block.is_empty());
+        blocks
+    }
+
+    pub fn paragraphs(page: &str) -> Vec<Paragraph> {
+        let blocks = blocks(page);
+        let mut heights: Vec<f32> = blocks.iter().flatten().flat_map(|line| std::iter::repeat_n(line.height, line.text.len() / 10 + 1)).collect();
+        heights.sort_by(f32::total_cmp);
+        let usual = heights.get(heights.len() / 2).copied().unwrap_or(12.0);
+        let mut found = Vec::new();
+        for block in &blocks {
+            let left = block.iter().map(|line| line.left).fold(f32::MAX, f32::min);
+            // How far lines that start here go across, anywhere on the page.
+            let edge = blocks.iter().flatten().filter(|line| (line.left - left).abs() < 12.0).map(|line| line.right).fold(0.0, f32::max);
+            let mut text = String::new();
+            for (index, line) in block.iter().enumerate() {
+                match text.strip_suffix('-') {
+                    Some(start) if line.text.starts_with(char::is_lowercase) => text = start.to_owned(),
+                    _ if !text.is_empty() => text.push(' '),
+                    _ => {}
+                }
+                text.push_str(&line.text);
+                // The line ended early on purpose if the next word would have fitted.
+                let ends = block.get(index + 1).is_none_or(|next| line.right + next.first + line.height * 0.4 < edge || (next.height - line.height).abs() > usual * 0.2);
+                if ends {
+                    let heading = line.height > usual * 1.18 && text.len() < 140;
+                    found.push(Paragraph { text: std::mem::take(&mut text), heading });
+                }
+            }
+        }
+        found
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn line(left: u32, right: u32, height: u32, words: &str) -> String {
+            let words: String = words.split(' ').map(|word| format!("<word xMin=\"0\" yMin=\"0\" xMax=\"{}\" yMax=\"{height}\">{word}</word>\n", word.len() * 6)).collect();
+            format!("<line xMin=\"{left}\" yMin=\"0\" xMax=\"{right}\" yMax=\"{height}\">\n{words}</line>\n")
+        }
+
+        #[test]
+        fn lines_join_into_paragraphs_and_addresses_do_not() {
+            let page = format!(
+                "<block xMin=\"50\">\n{}</block>\n<block>\n{}{}{}</block>\n<block>\n{}{}</block>",
+                line(50, 250, 22, "Your electricity bill"),
+                line(50, 540, 12, "We have read your meter and this is what we found when we came to exam-"),
+                line(50, 530, 12, "ine it on Tuesday. Please pay £42.10 &amp; keep this letter somewhere safe in case you need"),
+                line(50, 120, 12, "it again."),
+                line(50, 130, 12, "10 High Street"),
+                line(50, 100, 12, "Norwich"),
+            );
+            let found = paragraphs(&page);
+            assert_eq!(found.iter().map(|p| p.heading).collect::<Vec<_>>(), [true, false, false, false], "{found:?}");
+            assert!(found[1].text.contains("examine it") && found[1].text.contains("£42.10 & keep") && found[1].text.ends_with("it again."));
+            assert_eq!((found[2].text.as_str(), found[3].text.as_str()), ("10 High Street", "Norwich"));
+        }
+    }
+}
+
+/// Windows has a PDF reader of its own. It draws pages but does not give words.
+#[cfg(windows)]
+mod engine {
+    use super::*;
+    use windows::{
+        Data::Pdf::{PdfDocument, PdfPageRenderOptions},
+        Storage::{StorageFile, Streams::{DataReader, InMemoryRandomAccessStream}},
+        core::HSTRING,
+    };
+
+    fn open(path: &Path) -> Result<PdfDocument, Trouble> {
+        let file = || StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.join();
+        let document = PdfDocument::LoadFromFileAsync(&file().map_err(|_| Trouble::Broken)?).and_then(|wait| wait.join());
+        document.map_err(|why| if why.code().0 as u32 == 0x8007_052B { Trouble::Locked } else { Trouble::Broken })
+    }
+
+    pub fn pages(path: &Path) -> Result<usize, Trouble> {
+        open(path)?.PageCount().map(|count| count as usize).map_err(|_| Trouble::Broken)
+    }
+
+    pub fn unlock(_: &Path, _: &str, _: &Path) -> Result<(), Trouble> {
+        Err(Trouble::Locked)
+    }
+
+    pub fn draw(path: &Path, page: usize, width: u32) -> Option<RgbImage> {
+        let page = open(path).ok()?.GetPage(page as u32).ok()?;
+        let png = || -> windows::core::Result<Vec<u8>> {
+            let (stream, options) = (InMemoryRandomAccessStream::new()?, PdfPageRenderOptions::new()?);
+            options.SetDestinationWidth(width)?;
+            page.RenderWithOptionsToStreamAsync(&stream, &options)?.join()?;
+            let size = stream.Size()? as u32;
+            let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
+            reader.LoadAsync(size)?.join()?;
+            let mut bytes = vec![0; size as usize];
+            reader.ReadBytes(&mut bytes)?;
+            Ok(bytes)
+        };
+        image::load_from_memory(&png().ok()?).ok().map(|page| page.into_rgb8())
+    }
+
+    pub fn words(_: &Path, _: usize) -> Vec<Paragraph> {
+        Vec::new()
+    }
+}

@@ -2,7 +2,10 @@
 //! screen or the operating system beyond plain file access.
 
 pub mod activity;
+pub mod albums;
+pub mod backup;
 pub mod browse;
+pub mod copying;
 pub mod files;
 pub mod intent;
 pub mod letters;

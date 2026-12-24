@@ -28,6 +28,21 @@ pub enum Icon {
     Eye,
     Speaker,
     Palette,
+    Stick,
+    Drive,
+    Card,
+    Camera,
+    Phone,
+    Disc,
+    Headphones,
+    Keyboard,
+    Mouse,
+    Wireless,
+    Film,
+    Music,
+    Album,
+    Backup,
+    Tick,
 }
 
 impl Icon {
@@ -49,6 +64,73 @@ impl Icon {
             painter.circle_filled(at(x, y), r * size, colour);
         };
         match self {
+            Self::Stick => {
+                frame(0.3, 0.36, 0.4, 0.56);
+                line(&[(0.38, 0.36), (0.38, 0.08), (0.62, 0.08), (0.62, 0.36)]);
+                dot(0.5, 0.64, 0.06);
+            }
+            Self::Drive => {
+                frame(0.1, 0.24, 0.8, 0.52);
+                dot(0.74, 0.6, 0.06);
+                line(&[(0.22, 0.6), (0.5, 0.6)]);
+            }
+            Self::Card => {
+                line(&[(0.2, 0.92), (0.2, 0.3), (0.42, 0.08), (0.8, 0.08), (0.8, 0.92), (0.2, 0.92)]);
+                for x in [0.46, 0.57, 0.68] {
+                    line(&[(x, 0.18), (x, 0.34)]);
+                }
+            }
+            Self::Camera => {
+                line(&[(0.06, 0.84), (0.06, 0.28), (0.3, 0.28), (0.38, 0.16), (0.62, 0.16), (0.7, 0.28), (0.94, 0.28), (0.94, 0.84), (0.06, 0.84)]);
+                circle(0.5, 0.55, 0.17);
+            }
+            Self::Phone => {
+                frame(0.26, 0.06, 0.48, 0.88);
+                line(&[(0.44, 0.82), (0.56, 0.82)]);
+            }
+            Self::Disc => {
+                circle(0.5, 0.5, 0.42);
+                circle(0.5, 0.5, 0.11);
+            }
+            Self::Headphones => {
+                let points: Vec<_> = (0..=14).map(|i| (i as f32 / 14.0 * std::f32::consts::PI).sin_cos()).map(|(y, x)| (0.5 - 0.38 * x, 0.56 - 0.44 * y)).collect();
+                line(&points);
+                frame(0.08, 0.56, 0.16, 0.32);
+                frame(0.76, 0.56, 0.16, 0.32);
+            }
+            Self::Keyboard => {
+                frame(0.04, 0.26, 0.92, 0.48);
+                for x in [0.2, 0.35, 0.5, 0.65, 0.8] {
+                    dot(x, 0.42, 0.045);
+                }
+                line(&[(0.3, 0.6), (0.7, 0.6)]);
+            }
+            Self::Mouse => {
+                let body = Rect::from_min_size(at(0.26, 0.08), vec2(0.48, 0.84) * size);
+                painter.rect_stroke(body, size * 0.24, pen, StrokeKind::Middle);
+                line(&[(0.5, 0.2), (0.5, 0.4)]);
+            }
+            Self::Wireless => line(&[(0.26, 0.3), (0.74, 0.7), (0.5, 0.92), (0.5, 0.08), (0.74, 0.3), (0.26, 0.7)]),
+            Self::Film => {
+                frame(0.06, 0.18, 0.88, 0.64);
+                painter.add(Shape::convex_polygon(vec![at(0.4, 0.34), at(0.4, 0.66), at(0.66, 0.5)], colour, Stroke::NONE));
+            }
+            Self::Music => {
+                dot(0.28, 0.78, 0.13);
+                dot(0.74, 0.68, 0.13);
+                line(&[(0.38, 0.78), (0.38, 0.2), (0.84, 0.1), (0.84, 0.68)]);
+            }
+            Self::Album => {
+                line(&[(0.2, 0.16), (0.94, 0.16), (0.94, 0.7)]);
+                frame(0.06, 0.3, 0.74, 0.58);
+                line(&[(0.1, 0.82), (0.34, 0.58), (0.48, 0.7), (0.6, 0.56), (0.76, 0.76)]);
+            }
+            Self::Backup => {
+                line(&[(0.5, 0.06), (0.5, 0.56)]);
+                line(&[(0.3, 0.38), (0.5, 0.58), (0.7, 0.38)]);
+                line(&[(0.1, 0.6), (0.1, 0.9), (0.9, 0.9), (0.9, 0.6)]);
+            }
+            Self::Tick => line(&[(0.12, 0.54), (0.4, 0.82), (0.9, 0.2)]),
             Self::Home => {
                 line(&[(0.06, 0.5), (0.5, 0.1), (0.94, 0.5)]);
                 line(&[(0.18, 0.42), (0.18, 0.9), (0.82, 0.9), (0.82, 0.42)]);
@@ -541,4 +623,49 @@ pub fn search(ui: &mut Ui, look: &Look, label: &str, text: &mut String) -> bool 
         entered || pressed.inner.clicked()
     })
     .inner
+}
+
+/// A row that stands by itself on the background.
+pub fn row_card(ui: &mut Ui, look: &Look, icon: Icon, title: &str, about: &str, action: &str) -> Response {
+    panel(ui, look, |ui| row(ui, look, icon, title, about, action))
+}
+
+/// A picture with a title and a line beneath, for the top of a panel.
+pub fn titled(ui: &mut Ui, look: &Look, icon: Icon, title: &str, about: &str) {
+    ui.horizontal(|ui| {
+        let (area, _) = ui.allocate_exact_size(Vec2::splat(40.0 * look.scale.min(1.3)), Sense::hover());
+        icon.paint(ui.painter(), area, look.good);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ink(ui, look, title, 22.0, true);
+            ink(ui, look, about, 18.0, false);
+        });
+    });
+}
+
+/// A button whose short words need more explaining to a screen reader.
+pub fn named_button(ui: &mut Ui, look: &Look, label: &str, name: &str, style: Style) -> Response {
+    let response = button(ui, look, None, label, style);
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(name));
+    response
+}
+
+/// Where a folder is: "Pictures › Christmas 2025". Each part can be pressed to
+/// go back to it, except the last, which is already open.
+pub fn place(ui: &mut Ui, look: &Look, parts: &[(String, std::path::PathBuf)]) -> Option<std::path::PathBuf> {
+    let mut chosen = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("You are in:").font(look.text(18.0)).color(look.on_dark_soft));
+        for (index, (name, path)) in parts.iter().enumerate() {
+            if index > 0 {
+                ui.label(RichText::new("›").font(look.bold(22.0)).color(look.on_dark));
+            }
+            if index + 1 == parts.len() {
+                ui.label(RichText::new(name).font(look.bold(20.0)).color(look.on_dark));
+            } else if small(ui, look, name, look.navigation, look.on_dark).clicked() {
+                chosen = Some(path.clone());
+            }
+        }
+    });
+    chosen
 }

@@ -1,6 +1,6 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use companion_core::{
-    browse::{Command, Event, FIRST_PAGE_TAB, Login, Tab, host},
+    browse::{Command, CookieQuestion, Cookies, Event, FIRST_PAGE_TAB, Login, Tab, host},
     files::Kind,
     safety,
 };
@@ -13,7 +13,7 @@ use std::{
     rc::Rc,
 };
 use webkit2gtk::{
-    CacheModel, CookieAcceptPolicy, LoadEvent, NavigationPolicyDecision, PolicyDecision, PolicyDecisionType, PrintOperation,
+    CacheModel, CookieAcceptPolicy, HardwareAccelerationPolicy, LoadEvent, NavigationPolicyDecision, PolicyDecision, PolicyDecisionType, PrintOperation,
     ResponsePolicyDecision, ScriptDialogType, SnapshotOptions, SnapshotRegion, UserContentInjectedFrames,
     UserContentManager, UserScript, UserScriptInjectionTime, WebContext, WebView, WebsiteDataManager, WebsiteDataTypes,
     CookieManagerExt, DownloadExt, NavigationPolicyDecisionExt, PermissionRequestExt, PolicyDecisionExt, PrintOperationExt,
@@ -36,6 +36,7 @@ struct Browser {
     /// Protected addresses that were tried in place of plain ones.
     tried: Rc<RefCell<HashMap<String, String>>>,
     watching: Cell<bool>,
+    cookies: Cell<Cookies>,
     downloads: PathBuf,
 }
 
@@ -111,6 +112,7 @@ impl Browser {
             accepted: RefCell::default(),
             tried: Rc::default(),
             watching: Cell::new(false),
+            cookies: Cell::default(),
             downloads,
         }
     }
@@ -240,6 +242,18 @@ impl Browser {
                 }),
                 None => tell(&Event::Picture { tab, jpeg: None }),
             },
+            Command::Cookies(rule) => {
+                self.cookies.set(rule);
+                for view in self.pages.borrow().values() {
+                    self.answer_cookies(view);
+                }
+            }
+            Command::AnswerCookies { tab, yes } => {
+                if let Some(view) = self.view(tab) {
+                    let answer = if yes { "yes" } else { "no" };
+                    view.evaluate_javascript(&format!("companionAnswer('{answer}')"), Some(APART), None, gio::Cancellable::NONE, |_| {});
+                }
+            }
             Command::WatchCopying(on) => self.watching.set(on),
             Command::ClearCopied => gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD).set_text(""),
             Command::ForgetEverything => {
@@ -248,6 +262,15 @@ impl Browser {
                 }
             }
         }
+    }
+
+    fn answer_cookies(&self, view: &WebView) {
+        let rule = match self.cookies.get() {
+            Cookies::Essential => "no",
+            Cookies::Accept => "yes",
+            Cookies::NotChosen | Cookies::AskEachTime => "ask",
+        };
+        view.evaluate_javascript(&format!("window.companionAnswer?.('{rule}')"), Some(APART), None, gio::Cancellable::NONE, |_| {});
     }
 
     fn close(&self, tab: Tab) {
@@ -271,6 +294,14 @@ impl Browser {
             &[],
             &[],
         ));
+        scripts.add_script(&UserScript::for_world(
+            include_str!("cookies.js"),
+            UserContentInjectedFrames::AllFrames,
+            UserScriptInjectionTime::End,
+            APART,
+            &[],
+            &[],
+        ));
         scripts.register_script_message_handler_in_world(APART, APART);
         let mut builder = WebView::builder().user_content_manager(&scripts);
         builder = match opener {
@@ -280,6 +311,12 @@ impl Browser {
         let view = builder.build();
         if let Some(settings) = WebViewExt::settings(&view) {
             settings.set_enable_developer_extras(false);
+            // On some computers the graphics card leaves an old picture of the page
+            // on the screen, so that it seems not to answer. Drawing it without the
+            // card is a little slower and works everywhere.
+            if std::env::var_os("SAFESERF_USE_GRAPHICS_CARD").is_none() {
+                settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+            }
             settings.set_media_playback_requires_user_gesture(true);
             settings.set_javascript_can_open_windows_automatically(false);
             settings.set_enable_back_forward_navigation_gestures(false);
@@ -308,13 +345,33 @@ impl Browser {
         view.connect_uri_notify(changed);
         let dialogs = Rc::new(Cell::new(0u8));
         let count = dialogs.clone();
+        let browser = Rc::downgrade(self);
+        view.connect_scroll_event(|_, event| {
+            // One click of a mouse wheel moves the page too little to be useful.
+            // Touchpads send parts of a click, and are left as they are.
+            unsafe {
+                let event: *mut gdk::ffi::GdkEventScroll = event.as_ptr().cast();
+                if (*event).delta_y != 0.0 && (*event).delta_y.fract() == 0.0 {
+                    (*event).delta_y *= 2.2;
+                }
+            }
+            glib::Propagation::Proceed
+        });
         view.connect_load_changed(move |view, event| {
             if event == LoadEvent::Committed {
                 count.set(0);
                 tell(&Event::PasswordBox { tab, there: false });
             }
             changed(view);
+            if event == LoadEvent::Started || event == LoadEvent::Redirected {
+                if let Some(browser) = browser.upgrade() {
+                    browser.check_address(tab, view);
+                }
+            }
             if event == LoadEvent::Committed || event == LoadEvent::Finished {
+                if let Some(browser) = browser.upgrade() {
+                    browser.answer_cookies(view);
+                }
                 let name = format!("window.companionTab = {tab}; window.companionLook?.()");
                 view.evaluate_javascript(&name, Some(APART), None, gio::Cancellable::NONE, |_| {});
             }
@@ -361,9 +418,9 @@ impl Browser {
             count.get() > 3 && dialog.dialog_type() != ScriptDialogType::BeforeUnloadConfirm
         });
         let browser = Rc::downgrade(self);
-        view.connect_decide_policy(move |view, decision, kind| {
+        view.connect_decide_policy(move |_, decision, kind| {
             let Some(browser) = browser.upgrade() else { return false };
-            browser.decide(tab, view, decision, kind)
+            browser.decide(tab, decision, kind)
         });
         let browser = Rc::downgrade(self);
         view.connect_create(move |view, action| {
@@ -391,20 +448,24 @@ impl Browser {
         view
     }
 
-    /// Returns true when the decision has been made here.
-    fn decide(&self, tab: Tab, view: &WebView, decision: &PolicyDecision, kind: PolicyDecisionType) -> bool {
+    /// Returns true when the decision has been made here. This is asked about
+    /// every frame inside a page as well, so nothing here may stop the whole page.
+    fn decide(&self, tab: Tab, decision: &PolicyDecision, kind: PolicyDecisionType) -> bool {
         if kind == PolicyDecisionType::Response {
             let Some(response) = decision.downcast_ref::<ResponsePolicyDecision>() else { return false };
             if response.is_mime_type_supported() {
                 return false;
             }
-            let answer = decision.downcast_ref::<ResponsePolicyDecision>().and_then(|decision| decision.response());
+            let whole_page = response.is_main_frame_main_resource();
+            let answer = response.response();
             if answer.as_ref().is_some_and(|answer| answer.status_code() >= 400) {
                 // An error, not a file.
                 decision.ignore();
-                let address = answer.and_then(|answer| answer.uri()).unwrap_or_default().into();
-                let why = "I could not open this page. The address may be wrong, or the internet may be off.".into();
-                tell(&Event::Stopped { tab, address, why, can_accept: false });
+                if whole_page {
+                    let address = answer.and_then(|answer| answer.uri()).unwrap_or_default().into();
+                    let why = "I could not open this page. The address may be wrong, or the internet may be off.".into();
+                    tell(&Event::Stopped { tab, address, why, can_accept: false });
+                }
                 return true;
             }
             decision.download();
@@ -419,39 +480,35 @@ impl Browser {
             .and_then(|action| action.request())
             .and_then(|request| request.uri())
             .unwrap_or_default();
-        let scheme = address.split(':').next().unwrap_or_default();
-        if ["about", "blob", "data"].contains(&scheme) {
-            return false;
-        }
-        let stop = |why: String, can_accept: bool| {
-            decision.ignore();
-            tell(&Event::Stopped { tab, address: address.to_string(), why, can_accept });
-            true
-        };
-        let Some(site) = host(&address).filter(|_| scheme == "https" || scheme == "http") else {
+        let scheme = address.split(':').next().unwrap_or_default().to_lowercase();
+        let known = ["https", "http", "about", "blob", "data", "javascript"].contains(&scheme.as_str());
+        if !known {
             // Such as links that try to start another program.
             decision.ignore();
-            return true;
-        };
-        if self.accepted.borrow().contains(site) {
-            return false;
         }
-        // Only a move to a different site is checked, not every part of a page.
-        let already_there = view.uri().is_some_and(|uri| host(&uri) == Some(site)) && !view.is_loading();
-        if scheme == "http" && !is_this_computer(site) {
+        !known
+    }
+
+    /// The page itself, and not a part of it, has started to open an address.
+    fn check_address(self: &Rc<Self>, tab: Tab, view: &WebView) {
+        let address: String = view.uri().unwrap_or_default().into();
+        let Some(site) = host(&address).map(str::to_owned) else { return };
+        if self.accepted.borrow().contains(&site) || is_this_computer(&site) {
+            return;
+        }
+        if address.starts_with("http://") {
+            view.stop_loading();
             // Nearly every site has a protected version, so that is tried first.
-            decision.ignore();
             let secure = address.replacen("http://", "https://", 1);
-            if self.tried.borrow_mut().insert(secure.clone(), address.to_string()).is_some() {
-                return not_protected(tab, &address);
+            if self.tried.borrow_mut().insert(secure.clone(), address.clone()).is_some() {
+                not_protected(tab, &address);
+                return;
             }
             let view = view.clone();
             glib::idle_add_local_once(move || view.load_uri(&secure));
-            return true;
-        }
-        match safety::site_warning(site) {
-            Some(why) if !already_there && !is_this_computer(site) => stop(why, true),
-            _ => false,
+        } else if let Some(why) = safety::site_warning(&site) {
+            view.stop_loading();
+            tell(&Event::Stopped { tab, address, why, can_accept: true });
         }
     }
 }
@@ -474,6 +531,15 @@ impl Browser {
         let Some(view) = self.pages.borrow().get(&tab).cloned() else { return };
         if let Some(there) = message["box"].as_bool() {
             return tell(&Event::PasswordBox { tab, there });
+        }
+        if let Some(state) = message["cookies"].as_str() {
+            let question = match state {
+                "asking" => CookieQuestion::YesOrNo,
+                "only-yes" => CookieQuestion::OnlyYes,
+                "stuck" => CookieQuestion::Stuck,
+                _ => CookieQuestion::Gone,
+            };
+            return tell(&Event::CookieQuestion { tab, question });
         }
         let part = |name: &str| message[name].as_str().unwrap_or_default().chars().take(500).collect::<String>();
         let login = Login { host: part("host"), user: part("user"), password: part("password") };

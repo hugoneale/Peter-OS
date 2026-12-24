@@ -1,7 +1,9 @@
+mod devices;
 mod registry;
 mod setup;
 mod speech;
 
+pub use devices::*;
 pub use setup::*;
 pub use speech::{Listener, Voice};
 

@@ -112,6 +112,10 @@ pub fn understand(text: &str, today: NaiveDate) -> Intent {
         Some(Kind::Presentation)
     } else if has(&["letter", "letters", "document", "documents", "word"]) {
         Some(Kind::Document)
+    } else if has(&["film", "films", "video", "videos"]) {
+        Some(Kind::Film)
+    } else if has(&["music", "song", "songs"]) {
+        Some(Kind::Music)
     } else {
         None
     };
@@ -138,6 +142,7 @@ pub fn understand(text: &str, today: NaiveDate) -> Intent {
         (Some(Kind::Spreadsheet), _) => Intent::Go(Page::Spreadsheets),
         (Some(Kind::Presentation), _) => Intent::Go(Page::Presentations),
         (Some(Kind::Document), _) => Intent::Go(Page::Documents),
+        (Some(Kind::Film | Kind::Music), _) => Intent::Go(Page::Files),
         (None, Some(page)) => Intent::Go(page),
         (None, None) => Intent::Unknown,
     }
@@ -168,6 +173,7 @@ const COMMON: &[&str] = &[
 const FILE_WORDS: &[&str] = &[
     "photo", "photos", "photograph", "photographs", "picture", "pictures", "letter", "letters",
     "document", "documents", "spreadsheet", "spreadsheets", "presentation", "presentations", "excel",
+    "film", "films", "video", "videos", "music", "song", "songs",
     "word", "powerpoint", "slides", "slideshow", "today", "yesterday", "last", "week", "month",
     "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
 ];

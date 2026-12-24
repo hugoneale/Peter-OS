@@ -50,6 +50,8 @@ pub struct ServiceForm {
     pub name: String,
     pub address: String,
     pub model: String,
+    /// When Paste was pressed.
+    pub pasting: Option<Instant>,
     pub adding: bool,
     pub all_models: bool,
 }

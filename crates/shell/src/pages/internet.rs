@@ -3,7 +3,7 @@ use crate::{
     web::View,
     widgets::{self, Icon, Style},
 };
-use companion_core::{browse::{Command, host}, intent::Page, web};
+use companion_core::{browse::{Command, CookieQuestion, Cookies, Tab, host}, intent::Page, web};
 use eframe::egui::{Align, Color32, Key, Layout, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 
 /// Something the user did in the row of tabs or buttons.
@@ -15,6 +15,7 @@ enum Press {
     Go,
     Favourite,
     Large,
+    Size(bool),
     Ask,
 }
 
@@ -116,6 +117,13 @@ impl App {
                 if saved.clicked() {
                     press = Some(Press::Favourite);
                 }
+                for (sign, name, larger) in [("+", "Make the page larger", true), ("−", "Make the page smaller", false)] {
+                    let size = widgets::small(ui, &look, sign, look.navigation, look.on_dark);
+                    size.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+                    if size.clicked() {
+                        press = Some(Press::Size(larger));
+                    }
+                }
                 if widgets::small(ui, &look, "Go", look.accent, look.ink).clicked() {
                     press = Some(Press::Go);
                 }
@@ -151,6 +159,11 @@ impl App {
                 self.search_or_open(&typed, ctx);
             }
             Some(Press::Ask) => self.web.asking = if self.web.asking.is_some() { None } else { Some(String::new()) },
+            Some(Press::Size(larger)) => {
+                let size = self.settings.web_size * if larger { 1.15 } else { 1.0 / 1.15 };
+                self.settings.web_size = size.clamp(0.5, 3.0);
+                self.settings_changed(ctx);
+            }
             Some(Press::Large) => self.web.large = !self.web.large,
             Some(Press::Favourite) => {
                 if self.web.favourites.has(&page.address) {
@@ -206,6 +219,48 @@ impl App {
         }
     }
 
+    /// The website's cookie question, asked here in the same words every time.
+    fn cookie_banner(&mut self, ui: &mut Ui, tab: Tab, question: CookieQuestion, ctx: &eframe::egui::Context) {
+        let look = self.look;
+        let mut answer = None;
+        if question == CookieQuestion::YesOrNo && self.settings.cookies == Cookies::NotChosen {
+            let text = "This website asks about cookies. They remember you, and some let advertisers follow you. What shall I say, here and on every website?";
+            widgets::banner(ui, &look, look.accent, look.ink, text, &["Essential only (best)", "Accept all", "Ask me each time"], |choice| answer = Some(choice));
+            let rule = match answer {
+                None => return,
+                Some(0) => Cookies::Essential,
+                Some(1) => Cookies::Accept,
+                Some(_) => Cookies::AskEachTime,
+            };
+            self.settings.cookies = rule;
+            self.settings_changed(ctx);
+            self.web.set_cookies(rule);
+            return self.say(match rule {
+                Cookies::Essential => "I will only allow the cookies that websites need. You can change this on the SafeSerf start page.",
+                Cookies::Accept => "I will accept cookies for you. You can change this on the SafeSerf start page.",
+                _ => "I will ask you on each website.",
+            });
+        }
+        let (text, answers): (&str, &[&str]) = match question {
+            CookieQuestion::YesOrNo => ("This website asks about cookies.", &["Essential only", "Accept all"]),
+            CookieQuestion::OnlyYes => ("This website only offers to accept its cookies. The page may not work until you do.", &["Accept here", "Leave it"]),
+            _ => ("I could not answer this website's cookie question. Please press its own button on the page.", &["OK"]),
+        };
+        widgets::banner(ui, &look, look.accent, look.ink, text, answers, |choice| answer = Some(choice));
+        let Some(answer) = answer else { return };
+        match question {
+            CookieQuestion::YesOrNo => self.web.tell(&Command::AnswerCookies { tab, yes: answer == 1 }),
+            CookieQuestion::OnlyYes if answer == 0 => self.web.tell(&Command::AnswerCookies { tab, yes: true }),
+            _ => {}
+        }
+        if let Some(popup) = self.web.popup.as_mut().filter(|popup| popup.tab == tab) {
+            popup.cookies = None;
+        }
+        if let Some(page) = self.web.pages.iter_mut().find(|page| page.tab == tab) {
+            page.cookies = None;
+        }
+    }
+
     /// Questions about this page, one line each, above it.
     fn banners(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context) {
         let look = self.look;
@@ -219,6 +274,9 @@ impl App {
                     }
                 }
             });
+        }
+        if let Some(question) = page.cookies {
+            self.cookie_banner(ui, page.tab, question, ctx);
         }
         if let Some(offer) = self.web.offer.clone() {
             let text = format!("Shall I remember your password for {}?", offer.host);
@@ -318,6 +376,22 @@ impl App {
                 self.dialog = Some(crate::app::Dialog::ForgetWeb);
             }
         });
+        widgets::subheading(ui, &look, "When a website asks about cookies");
+        let mut rule = self.settings.cookies;
+        for (label, about, option) in [
+            ("Allow essential cookies only", "The best choice for most people. Advertisers can't use them to follow you", Cookies::Essential),
+            ("Accept all cookies", "The question goes away on more websites, but advertisers learn more about you", Cookies::Accept),
+            ("Ask me each time", "I show the question at the top of the page", Cookies::AskEachTime),
+        ] {
+            if widgets::choice(ui, &look, label, about, rule == option, true).clicked() {
+                rule = option;
+            }
+        }
+        if rule != self.settings.cookies {
+            self.settings.cookies = rule;
+            self.settings_changed(&ctx);
+            self.web.set_cookies(rule);
+        }
         if !self.web.is_possible() {
             widgets::words(ui, &look, &format!("For now, pages open in {}.", companion_platform::BROWSER));
         }
@@ -403,7 +477,7 @@ impl App {
         let Some(popup) = &self.web.popup else { return };
         let look = self.look;
         let (tab, title, help, copied) = (popup.tab, popup.title.clone(), popup.help.clone(), popup.copied.is_some());
-        let site = popup.site.clone();
+        let (site, question) = (popup.site.clone(), popup.cookies);
         let whole = ctx.content_rect();
         let area = whole.shrink2(vec2(70.0, 34.0));
         let (mut close, mut take) = (false, false);
@@ -429,6 +503,9 @@ impl App {
                         }
                     });
                 });
+                if let Some(question) = question {
+                    self.cookie_banner(ui, tab, question, ctx);
+                }
                 let space = Rect::from_min_max(pos2(ui.max_rect().left(), ui.cursor().top() + 4.0), ui.max_rect().max);
                 ui.painter().rect_filled(space, 0.0, Color32::WHITE);
                 ui.painter().text(space.center(), eframe::egui::Align2::CENTER_CENTER, "Opening the page…", look.text(22.0), look.ink);

@@ -8,6 +8,7 @@
 mod app;
 mod assistant;
 mod context;
+mod devices;
 mod pages;
 mod theme;
 mod web;

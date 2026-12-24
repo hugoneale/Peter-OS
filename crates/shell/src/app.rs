@@ -1,5 +1,6 @@
 use crate::{
     assistant::{Brain, Talk},
+    devices::{self, Devices},
     pages::{files::FileList, letter::Letter, money::MoneyForm, photos::{self, Photos}, privacy::PinForm, settings::Part},
     theme::{Look, install_fonts},
     web::{View, Web},
@@ -39,6 +40,10 @@ pub enum Dialog {
     Share { part: &'static str, name: &'static str },
     RemovePin,
     ForgetWeb,
+    AddToAlbum { album: PathBuf, name: String, count: usize },
+    /// Holds the album's name.
+    RemoveAlbum(String),
+    RestoreRecords,
     /// The AI suggested this search, so the user decides whether to make it.
     SearchWeb(String),
 }
@@ -87,6 +92,7 @@ pub struct App {
     pub money: MoneyForm,
     pub list: FileList,
     pub photos: Photos,
+    pub devices: Devices,
     pub letter: Option<Letter>,
     /// The lesson being shown and the step it has reached.
     pub lesson: Option<(usize, usize)>,
@@ -143,10 +149,11 @@ impl App {
             background_of: None,
             dialog: None,
             ask: String::new(),
-            web: Web::new(data.join("safeserf"), downloads, window, favourites),
+            web: Web::new(data.join("safeserf"), downloads, window, favourites, settings.cookies),
             money: MoneyForm::default(),
             list: FileList::default(),
             photos: Photos::new(ctx),
+            devices: Devices::new(ctx, store.load("backup").0),
             letter: None,
             lesson: None,
             setup_step: 0,
@@ -191,6 +198,11 @@ impl App {
     }
 
     // ---- Speaking and listening -------------------------------------------
+
+    #[cfg(test)]
+    pub fn caption(&self) -> &str {
+        &self.caption
+    }
 
     /// Shows words without speaking them.
     pub fn show(&mut self, text: impl Into<String>) {
@@ -307,6 +319,12 @@ impl App {
             self.letter = None;
         }
         self.photos.close();
+        self.photos.albums = false;
+        self.stop_looking(ctx);
+        self.devices.screen = devices::Screen::Files;
+        self.devices.browse = None;
+        self.devices.sending = None;
+        self.devices.missing = None;
         self.lesson = None;
         self.money.clear();
         self.list = FileList::default();
@@ -451,6 +469,12 @@ impl App {
         }
     }
 
+    /// The files behind the vault have changed.
+    pub fn reopen_vault(&mut self) {
+        self.close_money();
+        self.vault = Vault::open(self.store.dir());
+    }
+
     /// The PIN has just been typed. Only the screen being used is opened.
     pub fn vault_opened(&mut self) {
         self.vault_used = Instant::now();
@@ -537,6 +561,7 @@ impl App {
     fn background_work(&mut self, ctx: &egui::Context) {
         self.assistant_work(ctx);
         self.web_work(ctx);
+        self.device_work(ctx);
         self.lock_when_idle(ctx);
         if let Some(files) = self.scan.as_ref().and_then(|scan| scan.try_recv().ok()) {
             self.files = files;
@@ -699,7 +724,7 @@ impl App {
                 return;
             }
             // Each page keeps its own scroll position, starting at the top.
-            ScrollArea::vertical().id_salt((self.page as u8, self.setup_step, self.settings_part)).auto_shrink(false).show(ui, |ui| {
+            ScrollArea::vertical().id_salt((self.page as u8, self.setup_step, self.settings_part, self.devices.screen as u8, self.photos.album.clone())).auto_shrink(false).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 24.0);
                 if !self.settings.setup_done {
                     return self.setup_page(ui);
@@ -869,6 +894,21 @@ impl App {
                 "Every website will forget you, so you will have to sign in again. Your favourites and saved passwords stay.".into(),
                 vec![("Yes, forget it all", Style::Danger), ("Keep it", Style::Plain)],
             ),
+            Dialog::AddToAlbum { name, count, .. } => (
+                "Move them, or make copies?",
+                format!("{} for “{name}”. Moving keeps one of each. Copying leaves the first ones where they are too.", crate::devices::files(*count, "photograph", "photographs")),
+                vec![("Move them", Style::Main), ("Make copies", Style::Plain), ("Go back", Style::Plain)],
+            ),
+            Dialog::RemoveAlbum(name) => (
+                "Remove this album?",
+                format!("“{name}” will go. Its photographs are kept, and move into Pictures."),
+                vec![("Yes, remove the album", Style::Main), ("Keep it", Style::Plain)],
+            ),
+            Dialog::RestoreRecords => (
+                "Bring back your private records?",
+                "Your money records and saved passwords go back to how they were in the backup. Anything newer here is set aside, not deleted.".into(),
+                vec![("Yes, bring them back", Style::Danger), ("Keep what I have", Style::Plain)],
+            ),
             Dialog::SearchWeb(topic) => (
                 "Shall I search the internet?",
                 format!("I would look for “{topic}”."),
@@ -990,6 +1030,9 @@ impl App {
             }
             Dialog::Share { .. } => {}
             Dialog::ForgetWeb => self.forget_web(ctx),
+            Dialog::AddToAlbum { album, name, .. } => self.add_to_album(album, &name, picked == 0, ctx),
+            Dialog::RemoveAlbum(name) => self.remove_album(&name, ctx),
+            Dialog::RestoreRecords => self.restore_records(),
             Dialog::SearchWeb(topic) => self.carry_out(Intent::SearchWeb(topic), ctx),
             Dialog::RemovePin => {
                 let done = self.vault.remove_pin().is_ok();

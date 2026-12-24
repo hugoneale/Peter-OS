@@ -26,6 +26,10 @@ pub enum Command {
     Fill { tab: Tab, host: String, user: String, password: String },
     ReadText { tab: Tab },
     TakePicture { tab: Tab },
+    /// How to answer the cookie questions that websites ask, from now on.
+    Cookies(Cookies),
+    /// Presses the button of the cookie question on this page.
+    AnswerCookies { tab: Tab, yes: bool },
     /// While on, tells the screen about text the user copies.
     WatchCopying(bool),
     ClearCopied,
@@ -49,7 +53,31 @@ pub enum Event {
     Saved { name: String },
     NotSaved { name: String },
     Focus(bool),
+    /// This page is asking about cookies, and nothing has been pressed.
+    CookieQuestion { tab: Tab, question: CookieQuestion },
     Copied(String),
+}
+
+/// What to say when a website asks about cookies.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Cookies {
+    /// Nobody has chosen yet, so Companion asks the first time.
+    #[default]
+    NotChosen,
+    Essential,
+    Accept,
+    AskEachTime,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CookieQuestion {
+    /// Both answers can be given.
+    YesOrNo,
+    /// The website gives no way to say no.
+    OnlyYes,
+    /// Pressing its buttons did not work.
+    Stuck,
+    Gone,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]

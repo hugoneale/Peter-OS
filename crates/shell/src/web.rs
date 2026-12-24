@@ -2,7 +2,7 @@
 //! where on the screen the page goes.
 
 use crate::app::App;
-use companion_core::browse::{Command, Event, FIRST_TAB, Favourites, Login, Logins, Tab, host};
+use companion_core::browse::{Command, CookieQuestion, Cookies, Event, FIRST_TAB, Favourites, Login, Logins, Tab, host};
 use eframe::egui::{self, Context, Rect, ViewportCommand};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -24,6 +24,7 @@ pub struct Page {
     /// This page has asked for a password, so what it shows may be private.
     pub private: bool,
     pub warning: Option<String>,
+    pub cookies: Option<CookieQuestion>,
     pub stopped: Option<Stopped>,
 }
 
@@ -53,6 +54,10 @@ struct Running {
 /// A window over the current screen, for signing in to an AI service.
 pub struct Popup {
     pub tab: Tab,
+    /// Windows that opened this one, such as when signing in with Google. When
+    /// it closes, the one before comes back.
+    under: Vec<Tab>,
+    pub cookies: Option<CookieQuestion>,
     pub title: String,
     pub help: String,
     /// The website being shown, so that the user can check it.
@@ -82,6 +87,7 @@ pub struct Web {
     pub editing: bool,
     pub popup: Option<Popup>,
     pub focused: bool,
+    cookies: Cookies,
     pub large: bool,
     /// A question about the page, while the box for one is open.
     pub asking: Option<String>,
@@ -91,8 +97,9 @@ pub struct Web {
 }
 
 impl Web {
-    pub fn new(folder: PathBuf, downloads: PathBuf, parent: u64, favourites: Favourites) -> Self {
+    pub fn new(folder: PathBuf, downloads: PathBuf, parent: u64, favourites: Favourites, cookies: Cookies) -> Self {
         Self {
+            cookies,
             folder,
             downloads,
             parent,
@@ -158,7 +165,13 @@ impl Web {
         });
         self.running = Some(Running { child, commands, events });
         self.shown = None;
+        self.tell(&Command::Cookies(self.cookies));
         true
+    }
+
+    pub fn set_cookies(&mut self, cookies: Cookies) {
+        self.cookies = cookies;
+        self.tell(&Command::Cookies(cookies));
     }
 
     pub fn tell(&mut self, command: &Command) {
@@ -214,9 +227,18 @@ impl Web {
     }
 
     fn closed(&mut self, tab: Tab) {
-        if self.popup.as_ref().is_some_and(|popup| popup.tab == tab) {
-            self.popup = None;
-            self.tell(&Command::WatchCopying(false));
+        if let Some(popup) = &mut self.popup {
+            popup.under.retain(|under| *under != tab);
+            if popup.tab == tab {
+                popup.cookies = None;
+                match popup.under.pop() {
+                    Some(before) => popup.tab = before,
+                    None => {
+                        self.popup = None;
+                        self.tell(&Command::WatchCopying(false));
+                    }
+                }
+            }
         }
         let Some(at) = self.pages.iter().position(|page| page.tab == tab) else { return };
         self.pages.remove(at);
@@ -231,7 +253,7 @@ impl Web {
         }
         self.close_popup();
         let tab = self.new_tab();
-        self.popup = Some(Popup { tab, title: title.into(), help: help.into(), site: host(address).unwrap_or_default().into(), wants_key, copied: None });
+        self.popup = Some(Popup { tab, under: Vec::new(), cookies: None, title: title.into(), help: help.into(), site: host(address).unwrap_or_default().into(), wants_key, copied: None });
         self.tell(&Command::Open { tab, address: address.into(), accepted: false });
         self.tell(&Command::WatchCopying(wants_key));
         true
@@ -239,7 +261,9 @@ impl Web {
 
     pub fn close_popup(&mut self) {
         if let Some(popup) = self.popup.take() {
-            self.tell(&Command::Close { tab: popup.tab });
+            for tab in popup.under.into_iter().chain([popup.tab]) {
+                self.tell(&Command::Close { tab });
+            }
             self.tell(&Command::WatchCopying(false));
         }
     }
@@ -324,7 +348,7 @@ impl App {
             Event::NewTab { tab } => {
                 // A page opened from the sign-in window belongs to that window.
                 match &mut self.web.popup {
-                    Some(popup) => popup.tab = tab,
+                    Some(popup) => popup.under.push(std::mem::replace(&mut popup.tab, tab)),
                     None => {
                         self.web.pages.push(Page { tab, loading: true, ..Page::default() });
                         self.web.current = Some(tab);
@@ -340,6 +364,9 @@ impl App {
                 let Some(page) = self.web.get(tab) else { return };
                 // An empty page shows the favourites instead.
                 let address = if address == "about:blank" { String::new() } else { address };
+                if page.address != address {
+                    page.cookies = None;
+                }
                 if host(&page.address) != host(&address) {
                     page.private = false;
                     page.warning = None;
@@ -366,7 +393,8 @@ impl App {
             Event::Stopped { tab, address, why, can_accept } => {
                 self.say(why.clone());
                 if self.web.popup.as_ref().is_some_and(|popup| popup.tab == tab) {
-                    return self.web.close_popup();
+                    // Back to the window before, if there was one.
+                    return self.web.close_tab(tab);
                 }
                 if let Some(page) = self.web.get(tab) {
                     page.loading = false;
@@ -391,6 +419,14 @@ impl App {
             }
             Event::NotSaved { name } => {
                 self.web.notice = Some(format!("I did not save “{name}”. Only documents and pictures can be saved from the internet."));
+            }
+            Event::CookieQuestion { tab, question } => {
+                let question = Some(question).filter(|question| *question != CookieQuestion::Gone);
+                if let Some(popup) = self.web.popup.as_mut().filter(|popup| popup.tab == tab) {
+                    popup.cookies = question;
+                } else if let Some(page) = self.web.get(tab) {
+                    page.cookies = question;
+                }
             }
             Event::Focus(on) => self.web.focused = on,
             Event::Copied(text) => {
@@ -433,7 +469,9 @@ impl App {
                     y: at.y.round() as i32,
                     width: size.x.round() as i32,
                     height: size.y.round() as i32,
-                    zoom: f64::from(scale * self.look.scale),
+                    // Halfway between the size of everything else here and what the
+                    // website expects, so that its buttons still fit on the screen.
+                    zoom: f64::from(scale.sqrt().max(scale * 0.8) * self.look.scale.sqrt() * self.settings.web_size),
                 }
             }
         };

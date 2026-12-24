@@ -72,6 +72,8 @@ fn settle(harness: &mut Harness<'_, App>) {
 }
 
 fn press(harness: &mut Harness<'_, App>, label: &str) {
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, label).scroll_to_me();
+    harness.run_steps(3);
     harness.get_by_role_and_label(egui::accesskit::Role::Button, label).click();
     settle(harness);
 }
@@ -336,6 +338,145 @@ fn every_button_has_a_name() {
     }
 }
 
+fn stick(place: &Path) -> companion_platform::Device {
+    companion_platform::Device {
+        id: "stick".into(),
+        kind: companion_platform::DeviceKind::Stick,
+        name: "HOLIDAY".into(),
+        place: Some(place.into()),
+        size: Some(16_000_000_000),
+        free: Some(9_000_000_000),
+        drive: Some("ABCD-1234".into()),
+        read_only: false,
+        wireless: false,
+        known: true,
+        connected: true,
+        battery: None,
+        trouble: None,
+    }
+}
+
+/// Waits for copying and other slow work.
+fn wait_for(harness: &mut Harness<'_, App>, ready: impl Fn(&App) -> bool) {
+    for _ in 0..300 {
+        harness.run_steps(1);
+        if ready(harness.state()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(ready(harness.state()), "it took too long: {}", harness.state().caption());
+    settle(harness);
+}
+
+#[test]
+fn a_usb_stick_can_be_looked_at_and_copied_from() {
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    let ctx = harness.ctx.clone();
+    let place = computer.dir.path().join("stick");
+    fs::create_dir_all(place.join("DCIM")).unwrap();
+    fs::write(place.join("DCIM/Lake.jpg"), b"lake").unwrap();
+    fs::copy(computer.dir.path().join("Pictures/Garden.png"), place.join("DCIM/P1.png")).unwrap();
+    fs::write(place.join("Recipe.docx"), b"soup").unwrap();
+    fs::write(place.join("virus.exe"), b"no").unwrap();
+    harness.state_mut().devices_changed(vec![]);
+    harness.state_mut().devices_changed(vec![stick(&place)]);
+    press(&mut harness, "My Files");
+    harness.get_by_label_contains("HOLIDAY. USB stick").click();
+    wait_for(&mut harness, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.entries.is_some()));
+    assert!(harness.query_by_label_contains("virus").is_none());
+    press(&mut harness, "Copy Recipe.docx to this computer");
+    wait_for(&mut harness, |app| app.devices.copying.is_none());
+    assert_eq!(fs::read(computer.dir.path().join("Documents/Recipe.docx")).unwrap(), b"soup");
+    // Only the photograph that is not already in Pictures is copied.
+    press(&mut harness, "Open DCIM. Folder");
+    wait_for(&mut harness, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.entries.is_some()));
+    press(&mut harness, "HOLIDAY");
+    wait_for(&mut harness, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.entries.is_some()));
+    harness.state_mut().copy_new_photos(&ctx);
+    wait_for(&mut harness, |app| !app.devices.is_busy());
+    let album = fs::read_dir(computer.dir.path().join("Pictures")).unwrap().flatten().find(|entry| entry.path().is_dir()).unwrap().path();
+    assert!(album.file_name().unwrap().to_string_lossy().starts_with("From HOLIDAY"));
+    assert!(album.join("Lake.jpg").exists() && !album.join("P1.png").exists());
+    // Putting a file on it.
+    press(&mut harness, "Put files on it");
+    press(&mut harness, "Copy Electricity bill March");
+    wait_for(&mut harness, |app| app.devices.copying.is_none());
+    assert!(place.join("Electricity bill March.pdf").exists(), "{}", harness.state().caption());
+    // Pulled out without warning.
+    harness.state_mut().devices_changed(vec![]);
+    settle(&mut harness);
+    harness.get_by_label_contains("was taken out before it was ready");
+}
+
+#[test]
+fn backups_are_made_and_lost_files_come_back() {
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    let ctx = harness.ctx.clone();
+    let place = computer.dir.path().join("stick");
+    fs::create_dir_all(&place).unwrap();
+    harness.state_mut().devices_changed(vec![stick(&place)]);
+    harness.state_mut().open_settings(crate::pages::settings::Part::Backups, &ctx);
+    settle(&mut harness);
+    harness.get_by_label_contains("Use this HOLIDAY").click();
+    wait_for(&mut harness, |app| app.devices.plan.last.is_some());
+    let letter = computer.dir.path().join("Documents/Letter to the council.docx");
+    assert!(place.join("Companion Backup/Latest").exists());
+    fs::remove_file(&letter).unwrap();
+    press(&mut harness, "See what is missing here");
+    wait_for(&mut harness, |app| app.devices.missing.is_some());
+    harness.get_by_label_contains("Letter to the council.docx, in Documents");
+    press(&mut harness, "Bring these back");
+    wait_for(&mut harness, |app| app.devices.missing.is_none() && !app.devices.is_busy());
+    assert!(letter.exists());
+    // A month later there is a reminder on Home.
+    harness.state_mut().devices.plan.last = Some(companion_core::intent::today() - chrono::TimeDelta::days(40));
+    harness.state_mut().devices_changed(vec![]);
+    press(&mut harness, "Home");
+    harness.get_by_label_contains("Your backup is getting old");
+}
+
+#[test]
+fn photographs_go_into_albums_and_can_go_back() {
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    let pictures = computer.dir.path().join("Pictures");
+    press(&mut harness, "Pictures");
+    press(&mut harness, "Choose photographs");
+    let tick = |h: &mut Harness<'_, App>, name: &str| {
+        h.get_by_label_contains(&format!("Photograph {name},")).click();
+        settle(h);
+    };
+    tick(&mut harness, "Boat");
+    tick(&mut harness, "Walk");
+    press(&mut harness, "Add to an album");
+    press(&mut harness, "Put them in a new album");
+    harness.get_by_label("Name of the album").focus();
+    harness.run_steps(2);
+    harness.get_by_label("Name of the album").type_text("Christmas 2025");
+    harness.run_steps(2);
+    press(&mut harness, "Save the name");
+    press(&mut harness, "Move them");
+    assert!(pictures.join("Christmas 2025/Boat.png").exists() && !pictures.join("Boat.png").exists());
+    press(&mut harness, "Undo that");
+    assert!(pictures.join("Boat.png").exists() && !pictures.join("Christmas 2025/Boat.png").exists());
+    press(&mut harness, "Albums");
+    press(&mut harness, "Christmas 2025, 0 photographs");
+    press(&mut harness, "Change its name");
+    harness.get_by_label("Name of the album").focus();
+    harness.run_steps(2);
+    harness.get_by_label("Name of the album").type_text(" party");
+    harness.run_steps(2);
+    press(&mut harness, "Save the name");
+    assert!(pictures.join("Christmas 2025 party").is_dir());
+    press(&mut harness, "Remove this album");
+    press(&mut harness, "Yes, remove the album");
+    assert!(!pictures.join("Christmas 2025 party").exists());
+    assert_eq!(fs::read_dir(&pictures).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "png")).count(), 7);
+}
+
 /// Saves a picture of every screen. Run with:
 /// `SCREENS=folder cargo test -p companion_shell -- --ignored`
 #[test]
@@ -386,12 +527,60 @@ fn pictures_of_every_screen() {
         snap(&mut harness, &format!("{profile:?}-letter"));
         use crate::pages::settings::Part;
         let ctx = harness.ctx.clone();
-        for part in [Part::Reading, Part::Looks, Part::Voice, Part::Assistant, Part::Privacy, Part::Starting] {
+        for part in [Part::Reading, Part::Looks, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Starting] {
             harness.state_mut().open_settings(part, &ctx);
             settle(&mut harness);
             snap(&mut harness, &format!("{profile:?}-Settings-{part:?}"));
         }
     }
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    let ctx = harness.ctx.clone();
+    let place = computer.dir.path().join("stick");
+    fs::create_dir_all(place.join("Holiday photographs")).unwrap();
+    for name in ["Recipe.docx", "Garden plan.pdf", "Brass band.mp3"] {
+        fs::write(place.join(name), b"x").unwrap();
+    }
+    let kinds = [("HOLIDAY", companion_platform::DeviceKind::Stick), ("Canon camera", companion_platform::DeviceKind::Camera), ("Pixel phone", companion_platform::DeviceKind::Phone)];
+    let mut list: Vec<_> = kinds.map(|(name, kind)| companion_platform::Device { id: name.into(), name: name.into(), kind, ..stick(&place) }).into();
+    list.push(companion_platform::Device { id: "h".into(), name: "Sony headphones".into(), kind: companion_platform::DeviceKind::Headphones, wireless: true, battery: Some(80), ..stick(&place) });
+    harness.state_mut().devices_changed(list);
+    press(&mut harness, "My Files");
+    snap(&mut harness, "files-devices");
+    press(&mut harness, "Connected devices");
+    snap(&mut harness, "connected-devices");
+    press(&mut harness, "Back to My Files");
+    harness.get_by_label_contains("HOLIDAY. USB stick").click();
+    wait_for(&mut harness, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.entries.is_some()));
+    snap(&mut harness, "stick-open");
+    harness.state_mut().open_settings(crate::pages::settings::Part::Backups, &ctx);
+    settle(&mut harness);
+    harness.get_by_label_contains("Use this HOLIDAY").click();
+    wait_for(&mut harness, |app| app.devices.plan.last.is_some());
+    snap(&mut harness, "backups");
+    let pictures = computer.dir.path().join("Pictures");
+    for (album, name) in [("Christmas 2025", "Christmas"), ("Holidays/Wales", "Beach"), ("Family", "Birthday")] {
+        fs::create_dir_all(pictures.join(album)).unwrap();
+        fs::rename(pictures.join(format!("{name}.png")), pictures.join(album).join(format!("{name}.png"))).unwrap();
+    }
+    harness.state_mut().look_for_files(&ctx);
+    settle(&mut harness);
+    press(&mut harness, "Pictures");
+    press(&mut harness, "Choose photographs");
+    let pause = |h: &mut Harness<'_, App>| for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(10));
+        h.run_steps(1);
+    };
+    harness.get_by_label_contains("Photograph Boat,").click();
+    pause(&mut harness);
+    snap(&mut harness, "pictures-choosing");
+    press(&mut harness, "Albums");
+    pause(&mut harness);
+    snap(&mut harness, "albums");
+    press(&mut harness, "Christmas 2025, 1 photograph");
+    pause(&mut harness);
+    snap(&mut harness, "album");
+
     use companion_core::settings::{Lettering, MenuColours, Theme};
     let looks = [
         ("daylight", Theme::Daylight, MenuColours::Pastel, Lettering::Clear),

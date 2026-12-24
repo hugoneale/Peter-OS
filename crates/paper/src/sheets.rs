@@ -1,0 +1,151 @@
+//! What will come out of the printer.
+
+use crate::{Fonts, Ink, Paragraph, Pdf, Style, Trouble, adjust, pictures, words};
+use image::{ImageReader, RgbImage, imageops};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug)]
+pub enum Source {
+    Words(Vec<Paragraph>),
+    Pdf(PathBuf),
+    Picture(PathBuf),
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Size {
+    #[default]
+    AsItIs,
+    /// The empty edges are used up, so everything on the page grows a little.
+    FillPage,
+    /// Each page is spread over two sheets, turned sideways.
+    TwoSheets,
+    /// Only the words, set again at this size in points.
+    LargePrint(f32),
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Changes {
+    pub size: Size,
+    pub ink: Ink,
+    pub colours_apart: bool,
+}
+
+pub struct Sheets {
+    title: String,
+    pdf: Pdf,
+    changes: Changes,
+    /// Kept only so that it is deleted afterwards.
+    _made: Option<tempfile::NamedTempFile>,
+}
+
+/// Dots in an inch. Fine enough for small print, and quick to send.
+const PRINT: f32 = 250.0;
+
+impl Sheets {
+    /// `scratch` is a private folder. Slow, so not for the drawing thread.
+    pub fn new(title: &str, source: &Source, changes: Changes, fonts: Fonts, scratch: &Path) -> Result<Self, Trouble> {
+        let style = |size| Style { fonts, size, line: 1.4 };
+        let made = match (source, changes.size) {
+            (Source::Words(text), Size::LargePrint(size)) => words(title, text, &style(size)),
+            (Source::Words(text), _) => words(title, text, &style(13.0)),
+            (Source::Pdf(path), Size::LargePrint(size)) => {
+                let pdf = Pdf::open(path)?;
+                let text: Vec<Paragraph> = (0..pdf.pages).flat_map(|page| pdf.words(page)).collect();
+                if text.is_empty() {
+                    return Err(Trouble::NoWords);
+                }
+                words(title, &text, &style(size))
+            }
+            (Source::Pdf(path), _) => {
+                return Ok(Self { title: title.into(), pdf: Pdf::open(path)?, changes, _made: None });
+            }
+            (Source::Picture(path), _) => {
+                let picture = read_picture(path).ok_or(Trouble::Broken)?;
+                pictures(title, std::iter::once(picture), 24.0).ok_or(Trouble::Broken)?
+            }
+        };
+        let file = tempfile::Builder::new().suffix(".pdf").tempfile_in(scratch).map_err(|_| Trouble::Disk)?;
+        std::fs::write(file.path(), made).map_err(|_| Trouble::Disk)?;
+        Ok(Self { title: title.into(), pdf: Pdf::open(file.path())?, changes, _made: Some(file) })
+    }
+
+    pub fn count(&self) -> usize {
+        self.pdf.pages * if self.changes.size == Size::TwoSheets { 2 } else { 1 }
+    }
+
+    /// Draws one sheet. `width` is in dots, for an upright page.
+    pub fn draw(&self, sheet: usize, width: u32) -> Option<RgbImage> {
+        let two = self.changes.size == Size::TwoSheets;
+        let (page, half) = if two { (sheet / 2, sheet % 2) } else { (sheet, 0) };
+        let mut drawn = self.pdf.draw(page, if two { width * 3 / 2 } else { width })?;
+        match self.changes.ink {
+            Ink::AsItIs => {}
+            Ink::Stronger => adjust::stronger(&mut drawn),
+            Ink::BlackOnly => adjust::black_only(&mut drawn),
+        }
+        if self.changes.colours_apart && self.changes.ink != Ink::BlackOnly {
+            adjust::colours_apart(&mut drawn);
+        }
+        if two || self.changes.size == Size::FillPage {
+            drawn = trim(&drawn);
+        }
+        if two {
+            // A little of the first half is on the second too, so that a line cut
+            // in the middle can still be read.
+            let (tall, overlap) = (drawn.height(), drawn.height() / 40);
+            let (top, height) = if half == 0 { (0, tall / 2 + overlap) } else { (tall / 2 - overlap, tall - tall / 2 + overlap) };
+            drawn = imageops::crop_imm(&drawn, 0, top, drawn.width(), height).to_image();
+        }
+        Some(drawn)
+    }
+
+    fn is_unchanged(&self) -> bool {
+        matches!(self.changes, Changes { size: Size::AsItIs | Size::LargePrint(_), ink: Ink::AsItIs, colours_apart: false })
+    }
+
+    /// The file for the printer. `picked` holds the sheets wanted, from 0.
+    pub fn save(&self, to: &Path, picked: &[usize]) -> Result<(), Trouble> {
+        if self.is_unchanged() && picked.len() == self.count() {
+            return std::fs::copy(self.pdf.path(), to).map(drop).map_err(|_| Trouble::Disk);
+        }
+        let margin = if matches!(self.changes.size, Size::FillPage | Size::TwoSheets) { 24.0 } else { 0.0 };
+        let drawn = picked.iter().filter_map(|sheet| self.draw(*sheet, (PRINT * 8.27) as u32));
+        let pdf = pictures(&self.title, drawn, margin).ok_or(Trouble::Broken)?;
+        std::fs::write(to, pdf).map_err(|_| Trouble::Disk)
+    }
+}
+
+/// Takes away the empty edges, and keeps a little space around what is left.
+fn trim(page: &RgbImage) -> RgbImage {
+    let (wide, tall) = page.dimensions();
+    let (mut left, mut top, mut right, mut bottom) = (wide, tall, 0, 0);
+    for (x, y, pixel) in page.enumerate_pixels() {
+        if pixel.0.iter().any(|c| *c < 235) {
+            (left, top) = (left.min(x), top.min(y));
+            (right, bottom) = (right.max(x), bottom.max(y));
+        }
+    }
+    if right <= left || bottom <= top {
+        return page.clone();
+    }
+    let edge = wide / 60;
+    let (left, top) = (left.saturating_sub(edge), top.saturating_sub(edge));
+    let (right, bottom) = ((right + edge).min(wide - 1), (bottom + edge).min(tall - 1));
+    imageops::crop_imm(page, left, top, right - left + 1, bottom - top + 1).to_image()
+}
+
+fn read_picture(path: &Path) -> Option<RgbImage> {
+    use image::{DynamicImage, ImageDecoder};
+    let mut decoder = ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_decoder().ok()?;
+    let turned = decoder.orientation().ok()?;
+    let mut picture = DynamicImage::from_decoder(decoder).ok()?;
+    if picture.width().max(picture.height()) > 3500 {
+        picture = picture.resize(3500, 3500, imageops::FilterType::Triangle);
+    }
+    picture.apply_orientation(turned);
+    // Clear parts of a picture are paper, not black.
+    let picture = picture.into_rgba8();
+    let mut paper = image::RgbaImage::from_pixel(picture.width(), picture.height(), image::Rgba([255; 4]));
+    imageops::overlay(&mut paper, &picture, 0, 0);
+    Some(DynamicImage::ImageRgba8(paper).into_rgb8())
+}

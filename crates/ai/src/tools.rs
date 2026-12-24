@@ -30,11 +30,13 @@ const PAGES: [(&str, Page); 11] = [
     ("settings", Page::Settings),
 ];
 
-const KINDS: [(&str, Kind); 4] = [
+const KINDS: [(&str, Kind); 6] = [
     ("photo", Kind::Photo),
     ("document", Kind::Document),
     ("spreadsheet", Kind::Spreadsheet),
     ("presentation", Kind::Presentation),
+    ("film", Kind::Film),
+    ("music", Kind::Music),
 ];
 
 pub(crate) fn list() -> Value {
