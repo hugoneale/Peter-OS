@@ -743,6 +743,9 @@ impl App {
         let ctx = ui.ctx().clone();
         let width = ui.available_width() - 4.0;
         let named = widgets::wording(ui, &look, "Its name, such as “Garden club”. You can leave this empty", &mut self.desk.name, width, true);
+        if std::mem::take(&mut self.desk.asking) {
+            named.request_focus();
+        }
         let enter = named.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if widgets::button(ui, &look, Some(icon_of(sort)), "Start", Style::Main).clicked() || enter {
             self.new_work(sort, &ctx);

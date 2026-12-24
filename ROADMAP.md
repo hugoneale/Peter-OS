@@ -17,7 +17,7 @@ Small releases, each usable on its own.
 | 0.7 (done) | Weather from the Met Office and a weather journal that can be printed. News from four outlets. Both shown on Home |
 | 0.7.1 (done) | Calendar and reminders, typed in ordinary words, with what is coming up shown on Home. Simple photo editor |
 | 0.8 (done) | Letters, spreadsheets and slides, on LibreOffice's engine behind our own simple screens |
-| 0.9 | Trusted helper, video calls, and simple controls for Wi-Fi and volume |
+| 0.9 (done) | Trusted helper, video calls, and simple controls for Wi-Fi and volume |
 | 0.10 | Add-on store with the first four guides |
 | 0.11 | Pictures again: numbered pages, sections, folders, drag and drop |
 | 0.12 | Smart search, and Home that turns into a conversation |

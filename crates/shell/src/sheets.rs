@@ -46,6 +46,16 @@ pub enum Sheet {
     Event,
     /// The id of what it is about, and the day.
     Reminder(u64, chrono::NaiveDate),
+    /// Somebody being added or changed.
+    Person,
+    /// One person, and how to reach them.
+    Reach(u64),
+    /// Asking them for help with the computer.
+    AskHelp(u64),
+    /// For whoever is helping: how the computer is.
+    ForHelper,
+    /// The password of a wireless network.
+    Join,
     /// The name of a new document.
     NewWork(companion_core::office::Sort),
     /// More that can be done to the document that is open.
@@ -104,6 +114,11 @@ impl App {
             Sheet::Event => (self.event_title().into(), 1000.0),
             Sheet::Reminder(..) => ("A reminder for you".into(), 760.0),
             Sheet::Story => ("News".into(), 860.0),
+            Sheet::Person => (if self.circle.form.id == 0 { "Add somebody".into() } else { "Change this".into() }, 900.0),
+            Sheet::Reach(id) => (self.circle.people.get(id).map_or_else(String::new, |person| person.name.clone()), 860.0),
+            Sheet::AskHelp(_) => ("What do you need help with?".into(), 900.0),
+            Sheet::ForHelper => ("How this computer is".into(), 900.0),
+            Sheet::Join => (format!("Join “{}”", self.around.joining.as_ref().map_or("", |network| network.name.as_str())), 760.0),
             Sheet::NewWork(_) => ("What will you call it?".into(), 700.0),
             Sheet::Work(tools) => (tools.title().into(), 860.0),
             Sheet::EmailFolders => ("All your folders".into(), 900.0),
@@ -185,6 +200,11 @@ impl App {
             Sheet::Outlets => self.outlets_sheet(ui),
             Sheet::Story => self.story_sheet(ui),
             Sheet::Event => self.event_sheet(ui),
+            Sheet::Person => self.person_sheet(ui),
+            Sheet::Reach(id) => self.reach_sheet(ui, id),
+            Sheet::AskHelp(id) => self.ask_help_sheet(ui, id),
+            Sheet::ForHelper => self.for_helper_sheet(ui),
+            Sheet::Join => self.join_sheet(ui),
             Sheet::NewWork(sort) => self.new_work_sheet(ui, sort),
             Sheet::Work(tools) => self.work_sheet(ui, tools),
             Sheet::Reminder(id, date) => self.reminder_sheet(ui, id, date),

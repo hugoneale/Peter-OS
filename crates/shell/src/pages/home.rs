@@ -123,12 +123,15 @@ impl App {
         }
         let coming = self.days.all.coming(crate::calendar::now(), 60, 1).first().map(|(date, event)| format!("{}, {}", event.title, day_said(*date, intent::today())));
         let next = coming.unwrap_or_else(|| "Appointments, birthdays and reminders".into());
+        let names: Vec<&str> = self.circle.people.0.iter().filter_map(|person| person.name.split_whitespace().next()).take(3).collect();
+        let people = if names.is_empty() { "Family, friends and a helper".to_owned() } else { names.join(", ") };
         let tiles = [
             Tile { icon: Some(Icon::Weather), title: "Weather", about: &weather, kind: Kind::Open },
             Tile { icon: Some(Icon::News), title: "News", about: &headline, kind: Kind::Open },
             Tile { icon: Some(Icon::Calendar), title: "Calendar", about: &next, kind: Kind::Open },
+            Tile { icon: Some(Icon::People), title: "My people", about: &people, kind: Kind::Open },
         ];
-        if let Some(index) = layout::tiles(ui, &look, 215.0, 3, &tiles) {
+        if let Some(index) = layout::tiles(ui, &look, 205.0, 4, &tiles) {
             let page = crate::app::MORE[index].1;
             self.go(page, ctx);
             self.say(format!("This is {}.", crate::app::page_name(page)));
@@ -169,6 +172,9 @@ impl App {
             let day = if date == intent::today() { "Today" } else { "Tomorrow" };
             let about = event.time.map_or_else(|| day.to_owned(), |time| format!("{day} at {}", clock(time)));
             notices.push((sort_icon(event.sort), event.title.clone(), about, Some(To::Day(date))));
+        }
+        if self.around.is_cut_off() {
+            notices.push((Icon::Wireless, "The internet is not working".into(), "See what can be done".into(), Some(To::Part(Part::Around))));
         }
         if let Some(percent) = self.low_battery() {
             notices.push((Icon::Power, "Plug in the computer".into(), format!("The battery is at {percent}%"), None));

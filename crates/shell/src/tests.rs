@@ -544,7 +544,7 @@ fn pictures_of_every_screen() {
         snap(&mut harness, &format!("{profile:?}-letter"));
         use crate::pages::settings::Part;
         let ctx = harness.ctx.clone();
-        for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Starting] {
+        for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting] {
             harness.state_mut().open_settings(part, &ctx);
             settle(&mut harness);
             snap(&mut harness, &format!("{profile:?}-Settings-{part:?}"));
@@ -1131,7 +1131,11 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
     use crate::{pages::settings::{Group, Part}, sheets::Sheet};
     use companion_core::intent::Page;
     let mut all: Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> = Vec::new();
-    for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News, Page::Calendar] {
+    all.push(("Around-networks".into(), Box::new(|app, ctx| {
+        some_people(app);
+        app.open_settings(Part::Around, ctx);
+    })));
+    for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News, Page::Calendar, Page::People] {
         all.push((format!("{page:?}"), Box::new(move |app, ctx| app.go(page, ctx))));
     }
     for tool in [crate::pages::touch::Tool::Light, crate::pages::touch::Tool::Cut, crate::pages::touch::Tool::Words] {
@@ -1146,7 +1150,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         app.go(Page::Weather, ctx);
         app.weather.view = crate::weather::View::Journal;
     })));
-    for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Starting] {
+    for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting] {
         all.push((format!("Settings-{part:?}"), Box::new(move |app, ctx| app.open_settings(part, ctx))));
     }
     all.push(("Sheet-Typing".into(), Box::new(|app, ctx| {
@@ -1155,7 +1159,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         app.ask = "Write a let".into();
         crate::typing::open(ctx, "Search your files and the internet, or tell me what to do");
     })));
-    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words)] {
+    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Join] {
         all.push((format!("Sheet-{sheet:?}").replace(['(', ')'], ""), Box::new(move |app, ctx| {
             app.go(Page::Settings, ctx);
             app.open_sheet(sheet);
@@ -1187,6 +1191,7 @@ fn every_screen_fits_every_window() {
         let mut harness = computer.open_at(size, false);
         let ctx = harness.ctx.clone();
         some_weather_and_news(harness.state_mut());
+        some_people(harness.state_mut());
         for (name, go) in everywhere() {
             go(harness.state_mut(), &ctx);
             harness.run_steps(4);
@@ -1237,6 +1242,7 @@ fn pictures_at_every_size() {
         services.on = true;
         services.connected = vec!["groq".into(), "claude".into()];
         some_weather_and_news(harness.state_mut());
+        some_people(harness.state_mut());
         for (name, go) in everywhere().into_iter().filter(|(name, _)| name.contains(&only)) {
             go(harness.state_mut(), &ctx);
             harness.run_steps(6);
@@ -2046,4 +2052,68 @@ fn slides_are_made_and_shown() {
     assert!(h.state().desk.show.is_none());
     let path = saved(&mut h);
     assert!(path.ends_with("Companion Documents/Holiday.pptx"));
+}
+
+/// Two people, some networks, and a computer that can say how it is.
+fn some_people(app: &mut App) {
+    use companion_core::people::Person;
+    use companion_platform::{Network, Online};
+    if app.circle.people.0.is_empty() {
+        app.circle.people.keep(Person { name: "Anna Smith".into(), who: "Daughter".into(), phone: "01632 960 118".into(), email: "anna@garden.test".into(), room: "https://meet.google.com/abc-defg-hij".into(), helper: true, ..Person::default() });
+        app.circle.people.keep(Person { name: "George".into(), who: "Next door".into(), phone: "01632 960 204".into(), ..Person::default() });
+    }
+    let network = |name: &str, strength, needs_password, known, here, needs_helper| Network { name: name.into(), strength, needs_password, known, here, needs_helper };
+    app.around.found = vec![network("Home Hub", 82, true, true, true, false), network("New Box", 61, true, false, false, false), network("Village Hall", 45, false, false, false, false), network("University", 30, true, false, false, true)];
+    app.around.joining = Some(app.around.found[1].clone());
+    app.around.now = Some(crate::around::Status { online: Online { wifi: Some("Home Hub".into()), works: true, has_wifi: true, wifi_on: true, cable: false }, volume: Some((40, false)), brightness: Some(70) });
+}
+
+#[test]
+fn people_are_added_reached_and_asked_for_help() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    press(&mut h, "My people. Family, friends and a helper");
+    press(&mut h, "Add somebody");
+    press(&mut h, "Save");
+    assert!(h.query_by_label("Please type their name.").is_some());
+    h.state_mut().circle.form = companion_core::people::Person { name: "Anna Smith".into(), phone: "01632 960 118".into(), email: "anna@garden.test".into(), room: "example.com/room".into(), helper: true, ..Default::default() };
+    press(&mut h, "Save");
+    assert!(h.query_by_label_contains("I don't know that video service").is_some());
+    h.state_mut().circle.form.room = "meet.google.com/abc-defg-hij".into();
+    press(&mut h, "Save");
+    assert_eq!(h.state().circle.people.0.len(), 1);
+    // Still there when Companion is opened again.
+    drop(h);
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    h.state_mut().carry_out(companion_core::intent::understand("ring Anna", companion_core::intent::today()), &ctx);
+    settle(&mut h);
+    assert!(h.query_by_label("Phone number 01632 960 118").is_some());
+    press(&mut h, "Ask Anna for help");
+    press(&mut h, "The printer is not working");
+    assert!(h.state().facts().iter().any(|fact| fact.starts_with("Companion ")));
+    press(&mut h, "Write to Anna");
+    // There is no email account here, so it says how else to reach her.
+    assert!(h.state().caption().contains("01632 960 118"), "{}", h.state().caption());
+    // Nothing but a known video service gets the camera.
+    h.state_mut().start_call("https://example.com/room", "Anna", &ctx);
+    assert!(h.state().circle.calling().is_none() && h.state().caption().contains("camera"));
+}
+
+#[test]
+fn a_new_letter_can_be_named_without_the_mouse() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    if !h.state().desk.is_possible() {
+        return;
+    }
+    let ctx = h.ctx.clone();
+    h.state_mut().ask_for_name(companion_core::office::Sort::Words, &ctx);
+    settle(&mut h);
+    h.event(egui::Event::Text("Garden club".into()));
+    h.step();
+    assert_eq!(h.state().desk.name, "Garden club");
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert!(h.state().desk.work.is_some());
 }

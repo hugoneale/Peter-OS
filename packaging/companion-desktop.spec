@@ -22,6 +22,8 @@ Recommends:     udisks2 bluez gvfs-client gvfs-mtp gvfs-gphoto2 gvfs-afc
 Recommends:     (xorg-x11-server-Xwayland if gnome-shell)
 # Letters, spreadsheets and slides are drawn by LibreOffice's own engine.
 Recommends:     libreoffice-writer libreoffice-calc libreoffice-impress hunspell-en-GB
+# Wi-Fi, sound, and the browser that video calls open in.
+Recommends:     NetworkManager-wifi wireplumber firefox
 
 %description
 Companion Desktop opens full screen over the normal desktop with large, plainly

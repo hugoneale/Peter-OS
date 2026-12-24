@@ -34,6 +34,32 @@ impl OfficeApp {
     }
 }
 
+/// A wireless network that is close enough to use.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Network {
+    pub name: String,
+    /// From 0 to 100.
+    pub strength: u8,
+    pub needs_password: bool,
+    /// Joined before, so the computer has its password.
+    pub known: bool,
+    /// The one being used.
+    pub here: bool,
+    /// Used by offices and universities, and set up by whoever runs it.
+    pub needs_helper: bool,
+}
+
+/// How this computer reaches the internet.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Online {
+    pub cable: bool,
+    pub wifi: Option<String>,
+    /// It is joined to something, and the internet answers.
+    pub works: bool,
+    pub has_wifi: bool,
+    pub wifi_on: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Power {
     TurnOff,

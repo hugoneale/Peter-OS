@@ -7,6 +7,7 @@
 
 mod aloud;
 mod app;
+mod around;
 mod assistant;
 mod calendar;
 mod context;
@@ -17,6 +18,7 @@ mod links;
 mod needs;
 mod office;
 mod pages;
+mod people;
 mod paper;
 mod reader;
 mod sheets;

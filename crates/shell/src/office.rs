@@ -97,6 +97,8 @@ pub struct Desk {
     pub work: Option<Work>,
     /// What a new one is going to be called.
     pub name: String,
+    /// Its box is ready to type in as soon as it is shown.
+    pub asking: bool,
     pub shown: Option<Command>,
     pub picture: Option<(egui::TextureHandle, Drawn)>,
     /// Slides being shown on the whole screen.
@@ -157,7 +159,7 @@ impl Work {
 
 impl Desk {
     pub fn new(folder: PathBuf, possible: bool) -> Self {
-        Self { folder, possible, running: None, faults: 0, work: None, name: String::new(), shown: None, picture: None, show: None }
+        Self { folder, possible, running: None, faults: 0, work: None, name: String::new(), asking: false, shown: None, picture: None, show: None }
     }
 
     fn program() -> Option<PathBuf> {
@@ -327,6 +329,7 @@ impl App {
         self.go(page_of(sort), ctx);
         if self.desk.is_possible() {
             self.desk.name.clear();
+            self.desk.asking = true;
             self.open_sheet(Sheet::NewWork(sort));
         } else {
             self.say("LibreOffice is not on this computer yet. A helper can install it from Software, and it is free.");

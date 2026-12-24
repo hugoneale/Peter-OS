@@ -23,6 +23,8 @@ pub enum Page {
     Weather,
     News,
     Calendar,
+    /// Family, friends and helpers.
+    People,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -35,6 +37,14 @@ impl When {
     pub fn contains(self, day: NaiveDate) -> bool {
         self.from <= day && day <= self.to
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sound {
+    Louder,
+    Quieter,
+    Off,
+    On,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -52,6 +62,12 @@ pub enum Intent {
     WhatWasIDoing,
     TextSize { bigger: bool },
     WhatTime,
+    /// Somebody to call or to ask for help. The words are looked up among the people the user knows.
+    Call(String),
+    /// Louder, quieter, or no sound at all.
+    Sound(Sound),
+    /// Joining the internet.
+    Network,
     ReturnToWindows,
     TurnOff,
     Unknown,
@@ -88,6 +104,25 @@ pub fn understand(text: &str, today: NaiveDate) -> Intent {
     }
     if says(&["normal windows", "normal desktop", "usual desktop", "back to windows", "return to windows", "windows desktop", "close companion", "exit companion"]) {
         return Intent::ReturnToWindows;
+    }
+    let sound = |phrases: &[&str]| says(phrases) && words.len() <= 7;
+    if sound(&["louder", "turn it up", "turn up the sound", "turn the sound up", "turn up the volume", "turn the volume up", "volume up", "can't hear you", "can't hear it", "too quiet"]) {
+        return Intent::Sound(Sound::Louder);
+    }
+    if sound(&["quieter", "turn it down", "turn down the sound", "turn the sound down", "turn down the volume", "turn the volume down", "volume down", "too loud"]) {
+        return Intent::Sound(Sound::Quieter);
+    }
+    if sound(&["mute", "sound off", "turn off the sound", "turn the sound off", "no sound please"]) {
+        return Intent::Sound(Sound::Off);
+    }
+    if sound(&["unmute", "sound on", "turn on the sound", "turn the sound on"]) {
+        return Intent::Sound(Sound::On);
+    }
+    if has(&["wifi", "wi"]) && (words.contains(&"wifi".into()) || says(&["wi fi"])) || says(&["internet is not working", "internet isn't working", "no internet", "connect to the internet", "internet has stopped"]) {
+        return Intent::Network;
+    }
+    if words.len() <= 8 && (matches!(words[0].as_str(), "call" | "ring" | "phone") || says(&["video call", "please call", "please ring", "talk to my"]) || says(&["ask my helper", "ask for help from", "get help from"])) {
+        return Intent::Call(text.to_owned());
     }
     if says(&["remind me"]) {
         return crate::calendar::read(text, today).map_or(Intent::Go(Page::Calendar), |event| Intent::Remember(Box::new(event)));
@@ -188,6 +223,7 @@ fn page_named(words: &[String]) -> Option<Page> {
             "weather" | "forecast" | "rain" | "raining" | "sunny" => Page::Weather,
             "calendar" | "diary" | "appointment" | "appointments" | "reminder" | "reminders" | "birthday" | "birthdays" => Page::Calendar,
             "news" | "headlines" => Page::News,
+            "people" | "family" | "friends" | "helper" | "helpers" => Page::People,
             _ => return None,
         })
     })
@@ -275,6 +311,10 @@ mod tests {
         assert_eq!(ask("I want to look at my bank accounts."), Intent::Bank);
         assert_eq!(ask("Find me that photograph of my grandchildren."), find("grandchildren", Some(Kind::Photo)));
         assert_eq!(ask("Write a letter to the council."), Intent::NewLetter);
+        assert_eq!(ask("Please turn the volume up"), Intent::Sound(Sound::Louder));
+        assert_eq!(ask("My Wi-Fi has stopped"), Intent::Network);
+        assert!(matches!(ask("Call Anna"), Intent::Call(_)));
+        assert!(!matches!(ask("How do I find a letter from the phone company about my contract"), Intent::Call(_)));
         assert!(matches!(ask("Appointment at the dentist on Monday at 3pm"), Intent::Remember(_)));
         assert_eq!(ask("Make a new spreadsheet"), Intent::NewWork(crate::office::Sort::Sheet));
         assert!(matches!(ask("Find my new spreadsheet"), Intent::Find(_) | Intent::Go(_)));

@@ -92,7 +92,7 @@ impl Look {
     /// red, green and blue colour blindness.
     pub fn menu_colour(&self, page: Page) -> Option<Color32> {
         let index = match page {
-            Page::Home | Page::Weather | Page::News | Page::Calendar => 0,
+            Page::Home | Page::Weather | Page::News | Page::Calendar | Page::People => 0,
             Page::Internet => 1,
             Page::Money => 2,
             Page::Documents | Page::Spreadsheets | Page::Presentations => 3,

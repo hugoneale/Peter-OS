@@ -24,11 +24,12 @@ pub enum Part {
     Assistant,
     Privacy,
     Backups,
+    Around,
     Starting,
 }
 
 impl Part {
-    const ALL: [(Self, Icon, &str, &str); 9] = [
+    const ALL: [(Self, Icon, &str, &str); 10] = [
         (Self::Reading, Icon::Eye, "Size and reading", "Bigger writing, clearer letters, your name"),
         (Self::Looks, Icon::Palette, "Colours and pictures", "Theme, background and menu colours"),
         (Self::Needs, Icon::Help, "Seeing, moving and reading", "Shaky hands, a bigger pointer, hearing what I point at"),
@@ -37,6 +38,7 @@ impl Part {
         (Self::Assistant, Icon::Assistant, "AI assistant", "Which AI helps you, and what it may see"),
         (Self::Privacy, Icon::Lock, "Privacy and PIN", "Keep your records to yourself"),
         (Self::Backups, Icon::Backup, "Backups", "A second copy of your files, on a drive"),
+        (Self::Around, Icon::Wireless, "Internet, sound and screen", "Wi-Fi, how loud, and how bright"),
         (Self::Starting, Icon::Power, "Starting up", "Open Companion with the computer"),
     ];
 
@@ -285,6 +287,7 @@ impl App {
             Part::Assistant => self.ai_page(ui),
             Part::Privacy => self.pin_section(ui),
             Part::Backups => self.backup_section(ui),
+            Part::Around => self.around_section(ui),
             Part::Starting => self.starting_section(ui),
         }
         self.settle_settings(&before, &ctx);

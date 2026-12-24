@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.8.0-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.9.0-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -146,6 +146,32 @@ up to twelve hours. **Do not rely on it alone for medicine that matters.**
 
 The calendar stays on this computer and is not locked by the PIN, so that
 reminders work. It does not read Google or Outlook calendars.
+
+## My people, video calls and a helper
+
+Open My people from Home. For each person keep a phone number, an email address, a
+link to a video room, or only some of these. "Call Anna" works in the box on Home.
+
+**Video calls** use a room link that the family makes once and sends: Google Meet,
+Zoom, Jitsi, Whereby, Microsoft Teams or FaceTime links are recognised, and nothing
+else is given the camera. FaceTime links usually need Chrome. The call opens on the whole screen in Firefox (or Chrome),
+with settings used only for calls. It says that the camera and microphone will be on
+before it starts, and the floating Home button leads back to "End the call".
+Companion can't ring somebody: press "Email Anna that I am there", or phone first.
+
+**Asking for help.** Mark one person or more as a helper. "Ask Anna for help" writes
+an email that says what is wrong and, if you like, how the computer is: its version,
+internet, sound, disk space and backups. You see all of it before it goes, and it
+never holds money, emails or passwords. A helper who is beside you will find the same
+under "How this computer is". Nobody can see or control the screen from far away.
+
+## Internet, sound and screen
+
+In Settings. It finds Wi-Fi networks, joins them with their password, and forgets them.
+The password is given to Fedora and Companion does not keep it. Sound and brightness
+have large buttons, and "louder", "turn the sound off" or "Wi-Fi" work in the box on
+Home. Networks for an office or college need a helper and Fedora's own settings.
+Brightness works on a laptop's own screen, and not on most separate monitors.
 
 ## Changing a picture
 

@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod around;
 pub mod calendar;
 pub mod dates;
 pub mod devices;
@@ -11,6 +12,7 @@ pub mod letter;
 pub mod money;
 pub mod news;
 pub mod office;
+pub mod people;
 pub mod photos;
 pub mod privacy;
 pub mod scam;

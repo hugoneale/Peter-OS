@@ -26,7 +26,7 @@ type Properties = HashMap<String, OwnedValue>;
 type Objects = BTreeMap<String, HashMap<String, Properties>>;
 
 /// One connection is kept, because BlueZ stops looking when it closes.
-fn bus() -> Option<&'static Connection> {
+pub(super) fn bus() -> Option<&'static Connection> {
     static BUS: OnceLock<Connection> = OnceLock::new();
     if let Some(bus) = BUS.get() {
         return Some(bus);

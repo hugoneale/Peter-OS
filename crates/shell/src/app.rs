@@ -110,6 +110,9 @@ pub struct App {
     pub weather: Weather,
     pub news: News,
     pub days: Days,
+    pub circle: crate::people::Circle,
+    /// The internet, sound and brightness.
+    pub around: crate::around::Around,
     pub words: Words,
     pub money: MoneyForm,
     pub list: FileList,
@@ -211,6 +214,8 @@ impl App {
             weather: Weather::new(&store),
             news: News::new(&store),
             days: Days::new(&store),
+            circle: crate::people::Circle::new(&store, data.join("calls")),
+            around: crate::around::Around::new(web),
             money: MoneyForm::default(),
             list: FileList::default(),
             list_page: 0,
@@ -355,6 +360,13 @@ impl App {
             }
             Intent::NewLetter => self.new_letter(ctx),
             Intent::NewWork(sort) => self.ask_for_name(sort, ctx),
+            Intent::Call(said) => self.call_somebody(&said, ctx),
+            Intent::Sound(sound) => self.change_sound(sound),
+            Intent::Network => {
+                self.open_settings(crate::pages::settings::Part::Around, ctx);
+                self.look_for_networks(ctx);
+                self.say("Here is how this computer reaches the internet.");
+            }
             Intent::SearchWeb(topic) => {
                 if self.page != Page::Internet {
                     self.go(Page::Internet, ctx);
@@ -440,6 +452,10 @@ impl App {
         if shows_files && stale {
             self.look_for_files(ctx);
         }
+    }
+
+    pub fn battery_percent(&self) -> Option<u8> {
+        self.battery.map(|battery| battery.percent)
     }
 
     pub fn low_battery(&self) -> Option<u8> {
@@ -713,6 +729,8 @@ impl App {
         self.print_work(ctx);
         self.weather_work(ctx);
         self.calendar_work(ctx);
+        self.around_work(ctx);
+        self.people_work(ctx);
         self.reader_work(ctx);
         self.work_work(ctx);
         self.email_work(ctx);
@@ -925,6 +943,7 @@ impl App {
                     Page::Weather => self.weather_page(ui),
                     Page::News => self.news_page(ui),
                     Page::Calendar => self.calendar_page(ui),
+                    Page::People => self.people_page(ui),
                 }
                 ui.add_space(16.0);
             });
@@ -1337,7 +1356,7 @@ pub const PLACES: [(Icon, Page); 9] = [
 ];
 
 /// Reached from Home, so that the list on the left stays short.
-pub const MORE: [(Icon, Page); 3] = [(Icon::Weather, Page::Weather), (Icon::News, Page::News), (Icon::Calendar, Page::Calendar)];
+pub const MORE: [(Icon, Page); 4] = [(Icon::Weather, Page::Weather), (Icon::News, Page::News), (Icon::Calendar, Page::Calendar), (Icon::People, Page::People)];
 
 /// Strong enough for a warning, and dark words on it stay above 12 to 1.
 const YELLOW: Color32 = Color32::from_rgb(255, 214, 72);
@@ -1359,6 +1378,7 @@ pub fn page_name(page: Page) -> &'static str {
         Page::Weather => "Weather",
         Page::News => "News",
         Page::Calendar => "Calendar",
+        Page::People => "My people",
     }
 }
 
