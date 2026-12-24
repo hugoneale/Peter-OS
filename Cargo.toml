@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/platform", "crates/voice", "crates/ai", "crates/browser", "crates/mail", "crates/paper", "crates/feeds", "crates/office", "crates/sense", "crates/shell"]
+members = ["crates/core", "crates/platform", "crates/player", "crates/voice", "crates/ai", "crates/browser", "crates/mail", "crates/paper", "crates/feeds", "crates/office", "crates/sense", "crates/shell"]
 
 [workspace.package]
-version = "0.12.0"
+version = "0.13.0"
 edition = "2024"
 license = "UNLICENSED"
 publish = false

@@ -55,7 +55,7 @@ impl Computer {
     fn open_at(&self, size: [f32; 2], web: bool) -> Harness<'static, App> {
         let root = self.dir.path().to_owned();
         let folder = |name: &str| Some(root.join(name));
-        let folders = Folders { documents: folder("Documents"), pictures: folder("Pictures"), downloads: None, desktop: None };
+        let folders = Folders { documents: folder("Documents"), pictures: folder("Pictures"), downloads: None, desktop: None, music: folder("Music"), films: folder("Videos") };
         let data = root.join("data");
         let mut harness = Harness::builder()
             .with_size(size)
@@ -1151,6 +1151,115 @@ fn some_weather_and_news(app: &mut App) {
     app.news.open = app.news.kept.stories.first().cloned();
 }
 
+/// Two films and an album, with the first film left in the middle.
+fn music_and_films(dir: &Path) {
+    let film = include_bytes!("../testdata/film.webm");
+    for name in ["Videos/The garden in June.webm", "Videos/Tom learns to swim.webm"] {
+        fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+        fs::write(dir.join(name), film).unwrap();
+    }
+    fs::write(dir.join("Videos/The garden in June.srt"), "1\n00:00:00,500 --> 00:00:18,000\nThe roses are out early this year.\n").unwrap();
+    // A second of silence is a song as well.
+    let samples = 8000u32;
+    let mut song = b"RIFF".to_vec();
+    song.extend((36 + samples).to_le_bytes());
+    song.extend(b"WAVEfmt ");
+    song.extend(16u32.to_le_bytes());
+    song.extend([1, 0, 1, 0]);
+    song.extend(8000u32.to_le_bytes());
+    song.extend(8000u32.to_le_bytes());
+    song.extend([1, 0, 8, 0]);
+    song.extend(b"data");
+    song.extend(samples.to_le_bytes());
+    song.extend(vec![128; samples as usize]);
+    for name in ["Hymns/01 Morning.wav", "Hymns/02 Evening.wav", "Dance bands/Moonlight.wav"] {
+        fs::create_dir_all(dir.join("Music").join(name).parent().unwrap()).unwrap();
+        fs::write(dir.join("Music").join(name), &song).unwrap();
+    }
+}
+
+/// As if something were on, without a player.
+fn pretend_to_play(app: &mut App, film: bool, ctx: &egui::Context) {
+    use companion_core::{intent::Page, player::Left};
+    let root = app.folders.pictures.clone().unwrap().parent().unwrap().to_owned();
+    let path = root.join(if film { "Videos/The garden in June.webm" } else { "Music/Hymns/01 Morning.wav" });
+    app.go(Page::Player, ctx);
+    app.player.kept.left.insert(root.join("Videos/Tom learns to swim.webm"), Left { at: 1930.0, length: 5400.0, when: 1 });
+    app.player.queue = vec![path.clone(), root.join("Music/Hymns/02 Evening.wav")];
+    app.player.on = Some(crate::player::On {
+        title: if film { "The garden in June" } else { "Morning has broken" }.into(),
+        path,
+        by: "The village choir".into(),
+        album: "Hymns for the harvest".into(),
+        film,
+        opened: true,
+        playing: true,
+        at: 754.0,
+        length: 4210.0,
+        words: vec!["English".into(), "Welsh".into()],
+        sounds: vec!["English".into(), "The picture described".into()],
+        saying: ("The roses are out early this year, and so are the bees.".into(), 9e9),
+        ..Default::default()
+    });
+    app.player.open = true;
+    if film {
+        let sky = egui::ColorImage::from_rgba_unmultiplied([2, 2], &[120, 170, 220, 255, 140, 190, 230, 255, 60, 120, 70, 255, 80, 140, 80, 255]);
+        app.player.picture = Some(ctx.load_texture("film", sky, egui::TextureOptions::LINEAR));
+    }
+}
+
+#[test]
+fn a_film_plays_and_is_left_and_found_again() {
+    let computer = Computer::new(ready());
+    music_and_films(computer.dir.path());
+    let mut harness = computer.open_with_web(true);
+    harness.state_mut().player.silent = true;
+    let until = |harness: &mut Harness<'_, App>, what: &str, is: &dyn Fn(&App) -> bool| {
+        for _ in 0..400 {
+            harness.step();
+            if is(harness.state()) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("{what} did not happen: {}", harness.state().caption());
+    };
+    let ctx = harness.ctx.clone();
+    harness.state_mut().go(Page::Player, &ctx);
+    until(&mut harness, "looking for films", &|app| app.files.iter().any(|item| item.name == "The garden in June"));
+    settle(&mut harness);
+    let film = harness.get_all_by_role(egui::accesskit::Role::Button).find(|node| node.accesskit_node().label().is_some_and(|label| label.starts_with("The garden in June"))).expect("the film is in the list");
+    film.click();
+    until(&mut harness, "the film", &|app| app.player.picture.is_some() && app.player.on.as_ref().is_some_and(|on| on.opened && on.at > 0.6 && !on.saying.0.is_empty()));
+    assert_eq!(harness.state().player.on.as_ref().unwrap().saying.0, "The roses are out early this year.");
+    press(&mut harness, "On 30");
+    until(&mut harness, "going on", &|app| app.player.on.as_ref().is_some_and(|on| on.at > 18.0));
+    press(&mut harness, "Back 10");
+    until(&mut harness, "going back", &|app| app.player.on.as_ref().is_some_and(|on| on.at < 15.0));
+    press(&mut harness, "Fill the screen");
+    settle(&mut harness);
+    assert!(harness.state().player.whole);
+    harness.key_press(egui::Key::Escape);
+    settle(&mut harness);
+    assert!(!harness.state().player.whole);
+    press(&mut harness, "Pause");
+    assert!(!harness.state().player.is_playing());
+    press(&mut harness, "Play");
+    // A film that can't be seen waits, and typing goes on with it.
+    harness.state_mut().go(Page::Help, &ctx);
+    settle(&mut harness);
+    assert!(!harness.state().player.is_playing());
+    harness.state_mut().carry_out(companion_core::intent::understand("stop the film", companion_core::intent::today()), &ctx);
+    assert!(harness.state().player.on.is_none());
+
+    harness.state_mut().carry_out(companion_core::intent::understand("play some hymns", companion_core::intent::today()), &ctx);
+    until(&mut harness, "one song after another", &|app| app.player.place == 1 && app.player.is_playing());
+    harness.state_mut().go(Page::Help, &ctx);
+    settle(&mut harness);
+    assert!(harness.state().player.on.is_some(), "music goes on");
+    until(&mut harness, "the end", &|app| app.player.on.as_ref().is_some_and(|on| on.ended));
+}
+
 fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
     use crate::{pages::settings::{Group, Part}, sheets::Sheet};
     use companion_core::intent::Page;
@@ -1159,7 +1268,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         some_people(app);
         app.open_settings(Part::Around, ctx);
     })));
-    for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News, Page::Calendar, Page::People, Page::Hobbies] {
+    for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News, Page::Calendar, Page::People, Page::Player, Page::Hobbies] {
         all.push((format!("{page:?}"), Box::new(move |app, ctx| app.go(page, ctx))));
     }
     for (name, guide, entry, sheet) in [("Plants", 0, None, None), ("Plant", 0, Some("Tomatoes"), None), ("Cooking", 1, None, None), ("Recipe", 1, Some("Cottage pie"), None), ("Step", 1, Some("Cottage pie"), Some(Sheet::Step)), ("Technology", 2, Some("QR codes"), None), ("Television", 3, Some("BBC iPlayer"), None)] {
@@ -1177,6 +1286,25 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
             }
         })));
     }
+    for (name, film) in [("Playing-film", true), ("Playing-music", false)] {
+        all.push((name.into(), Box::new(move |app, ctx| pretend_to_play(app, film, ctx))));
+    }
+    for (name, tab) in [("Playing-films", crate::player::Tab::Films), ("Playing-albums", crate::player::Tab::Music), ("Playing-left", crate::player::Tab::Unfinished)] {
+        all.push((name.into(), Box::new(move |app, ctx| {
+            pretend_to_play(app, true, ctx);
+            app.player.open = false;
+            app.player.tab = tab;
+        })));
+    }
+    all.push(("Sheet-PlayerMore".into(), Box::new(|app, ctx| {
+        pretend_to_play(app, true, ctx);
+        app.open_sheet(Sheet::PlayerMore);
+    })));
+    all.push(("Sheet-WholeFilm".into(), Box::new(|app, ctx| {
+        pretend_to_play(app, true, ctx);
+        app.player.whole = true;
+        app.player.moved = std::time::Instant::now();
+    })));
     for tool in [crate::pages::touch::Tool::Light, crate::pages::touch::Tool::Cut, crate::pages::touch::Tool::Words] {
         all.push((format!("Change-{tool:?}"), Box::new(move |app, ctx| {
             app.go(Page::Photos, ctx);
@@ -1264,6 +1392,7 @@ fn every_screen_fits_every_window() {
     let mut wrong = Vec::new();
     for (size, zoom, text) in WINDOWS {
         let computer = Computer::new(Settings { zoom, text_scale: text, ..ready() });
+        music_and_films(computer.dir.path());
         let mut harness = computer.open_at(size, false);
         let ctx = harness.ctx.clone();
         some_weather_and_news(harness.state_mut());
@@ -1312,6 +1441,7 @@ fn pictures_at_every_size() {
     let which = std::env::var("WINDOW").ok().and_then(|text| text.parse::<usize>().ok());
     for (index, (size, zoom, text)) in WINDOWS.into_iter().enumerate().filter(|(index, _)| which.is_none_or(|which| which == *index)) {
         let computer = Computer::new(Settings { zoom, text_scale: text, name: "Margaret".into(), ..ready() });
+        music_and_films(computer.dir.path());
         let mut harness = computer.open_at(size, false);
         let ctx = harness.ctx.clone();
         let services = &mut harness.state_mut().brain.services;

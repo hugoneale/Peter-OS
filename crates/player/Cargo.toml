@@ -1,0 +1,21 @@
+[package]
+name = "companion_player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "companion-player"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+companion_core.workspace = true
+gst = { package = "gstreamer", version = "0.25" }
+gst-app = { package = "gstreamer-app", version = "0.25" }
+gst-video = { package = "gstreamer-video", version = "0.25" }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

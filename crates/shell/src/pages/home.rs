@@ -142,14 +142,16 @@ impl App {
         let names: Vec<&str> = self.circle.people.0.iter().filter_map(|person| person.name.split_whitespace().next()).take(3).collect();
         let people = if names.is_empty() { "Family and friends".to_owned() } else { names.join(", ") };
         let hobby = self.hobby_said();
+        let playing = brief(&self.player_about());
         let tiles = [
             Tile { icon: Some(Icon::Weather), title: "Weather", about: &weather, kind: Kind::Open },
             Tile { icon: Some(Icon::News), title: "News", about: &headline, kind: Kind::Open },
             Tile { icon: Some(Icon::Calendar), title: "Calendar", about: &next, kind: Kind::Open },
             Tile { icon: Some(Icon::People), title: "My people", about: &people, kind: Kind::Open },
+            Tile { icon: Some(Icon::Music), title: "Music", about: &playing, kind: Kind::Open },
             Tile { icon: Some(Icon::Leaf), title: "Hobbies", about: &hobby, kind: Kind::Open },
         ];
-        if let Some(index) = layout::tiles(ui, &look, 165.0, 5, &tiles) {
+        if let Some(index) = layout::one_row(ui, &look, &tiles) {
             let page = crate::app::MORE[index].1;
             self.go(page, ctx);
             self.say(format!("This is {}.", crate::app::page_name(page)));

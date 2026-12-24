@@ -124,7 +124,7 @@ fn bar(ui: &mut Ui, look: &Look, part: f32, over: bool, words: &str) {
 }
 
 /// A row of choices where one is on, in a panel.
-fn pick(ui: &mut Ui, look: &Look, label: &str, choices: &[(&str, bool)]) -> Option<usize> {
+pub fn pick(ui: &mut Ui, look: &Look, label: &str, choices: &[(&str, bool)]) -> Option<usize> {
     let mut picked = None;
     widgets::ink(ui, look, label, 18.0, true);
     ui.horizontal_wrapped(|ui| {

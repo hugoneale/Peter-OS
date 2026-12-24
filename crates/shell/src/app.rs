@@ -136,6 +136,7 @@ pub struct App {
     pub letter: Option<Letter>,
     /// Letters, spreadsheets and slides, by LibreOffice's engine.
     pub desk: crate::office::Desk,
+    pub player: crate::player::Player,
     /// A document that is open to be read, on top of the page it came from.
     pub reader: Option<Reader>,
     pub wait_to_read: bool,
@@ -245,6 +246,7 @@ impl App {
             devices: Devices::new(ctx, store.load("backup").0),
             letter: None,
             desk: crate::office::Desk::new(data.join("office"), web),
+            player: crate::player::Player::new(&store, data.join("stills"), web),
             lesson: None,
             scam: Default::default(),
             setup_step: 0,
@@ -383,6 +385,7 @@ impl App {
             Intent::Call(said) => self.call_somebody(&said, ctx),
             Intent::Guide(guide, sought) => self.look_in_guide(guide, &sought, ctx),
             Intent::Sound(sound) => self.change_sound(sound),
+            Intent::Play(playing) => self.told_to_play(&playing, ctx),
             Intent::Network => {
                 self.open_settings(crate::pages::settings::Part::Around, ctx);
                 self.look_for_networks(ctx);
@@ -434,6 +437,10 @@ impl App {
         self.save_letter();
         self.close_work();
         self.close_reader();
+        self.leave_player();
+        if page == Page::Player {
+            self.player.open = self.player.on.as_ref().is_some_and(|on| !on.ended && on.trouble.is_none());
+        }
         if page == Page::Documents || page == Page::Files {
             self.letter = None;
         }
@@ -470,7 +477,7 @@ impl App {
         let stale = self.scanned_at.is_none_or(|at| at.elapsed() > Duration::from_secs(20));
         let shows_files = matches!(
             page,
-            Page::Documents | Page::Spreadsheets | Page::Presentations | Page::Photos | Page::Files
+            Page::Documents | Page::Spreadsheets | Page::Presentations | Page::Photos | Page::Files | Page::Player
         );
         if shows_files && stale {
             self.look_for_files(ctx);
@@ -506,6 +513,14 @@ impl App {
     pub fn open(&mut self, path: &Path, ctx: &egui::Context) {
         if !path.exists() {
             return self.say("I can't find that file any more. It may have been moved or deleted.");
+        }
+        if self.player.is_possible() && matches!(files::Kind::of(path), Some(files::Kind::Film | files::Kind::Music)) {
+            let all = crate::player::beside(&self.files, path);
+            let film = files::Kind::of(path) == Some(files::Kind::Film);
+            // Songs go on to the next one. A film is the one that was wanted.
+            let queue = if film { vec![path.to_owned()] } else { all };
+            let place = queue.iter().position(|one| one == path).unwrap_or(0);
+            return self.play(queue, place, ctx);
         }
         if reader::can_show(path) { self.read_file(path, ctx) } else { self.open_elsewhere(path) }
     }
@@ -760,6 +775,7 @@ impl App {
         self.chat_work(ctx);
         self.reader_work(ctx);
         self.work_work(ctx);
+        self.player_work(ctx);
         self.email_work(ctx);
         self.lock_when_idle(ctx);
         if let Some(files) = self.scan.as_ref().and_then(|scan| scan.try_recv().ok()) {
@@ -973,11 +989,13 @@ impl App {
                     Page::Calendar => self.calendar_page(ui),
                     Page::People => self.people_page(ui),
                     Page::Hobbies => self.hobbies_page(ui),
+                    Page::Player => self.player_page(ui),
                 }
-                ui.add_space(16.0);
+                ui.add_space(4.0);
             });
         });
         self.show_slides(&ctx);
+        self.whole_film(&ctx);
         self.print_window(&ctx);
         if self.dialog.is_none() {
             if self.web.popup.is_some() {
@@ -1411,7 +1429,7 @@ pub const PLACES: [(Icon, Page); 9] = [
 ];
 
 /// Reached from Home, so that the list on the left stays short.
-pub const MORE: [(Icon, Page); 5] = [(Icon::Weather, Page::Weather), (Icon::News, Page::News), (Icon::Calendar, Page::Calendar), (Icon::People, Page::People), (Icon::Leaf, Page::Hobbies)];
+pub const MORE: [(Icon, Page); 6] = [(Icon::Weather, Page::Weather), (Icon::News, Page::News), (Icon::Calendar, Page::Calendar), (Icon::People, Page::People), (Icon::Music, Page::Player), (Icon::Leaf, Page::Hobbies)];
 
 /// Strong enough for a warning, and dark words on it stay above 12 to 1.
 const YELLOW: Color32 = Color32::from_rgb(255, 214, 72);
@@ -1435,6 +1453,7 @@ pub fn page_name(page: Page) -> &'static str {
         Page::Calendar => "Calendar",
         Page::People => "My people",
         Page::Hobbies => "Hobbies",
+        Page::Player => "Music and films",
     }
 }
 

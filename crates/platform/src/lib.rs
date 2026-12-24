@@ -78,11 +78,13 @@ pub struct Folders {
     pub pictures: Option<PathBuf>,
     pub downloads: Option<PathBuf>,
     pub desktop: Option<PathBuf>,
+    pub music: Option<PathBuf>,
+    pub films: Option<PathBuf>,
 }
 
 impl Folders {
     pub fn all(&self) -> Vec<PathBuf> {
-        [&self.documents, &self.pictures, &self.downloads, &self.desktop]
+        [&self.documents, &self.pictures, &self.downloads, &self.desktop, &self.music, &self.films]
             .into_iter()
             .flatten()
             .cloned()

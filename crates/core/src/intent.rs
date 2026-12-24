@@ -27,6 +27,20 @@ pub enum Page {
     People,
     /// The store and the guides from it, and later games and music.
     Hobbies,
+    /// Music and films.
+    Player,
+}
+
+/// What may be asked of whatever is playing.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Playing {
+    /// Something with these words in its name, or any music at all.
+    Some(String),
+    Pause,
+    GoOn,
+    Next,
+    Before,
+    Stop,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -70,6 +84,8 @@ pub enum Intent {
     Sound(Sound),
     /// Something in a guide, with what to look for in it.
     Guide(crate::guides::Guide, String),
+    /// Music and films.
+    Play(Playing),
     /// Joining the internet.
     Network,
     ReturnToWindows,
@@ -121,6 +137,9 @@ pub fn understand(text: &str, today: NaiveDate) -> Intent {
     }
     if sound(&["unmute", "sound on", "turn on the sound", "turn the sound on"]) {
         return Intent::Sound(Sound::On);
+    }
+    if let Some(playing) = playing(&words) {
+        return Intent::Play(playing);
     }
     if has(&["wifi", "wi"]) && (words.contains(&"wifi".into()) || says(&["wi fi"])) || says(&["internet is not working", "internet isn't working", "no internet", "connect to the internet", "internet has stopped"]) {
         return Intent::Network;
@@ -211,7 +230,7 @@ pub fn understand(text: &str, today: NaiveDate) -> Intent {
         (Some(Kind::Spreadsheet), _) => Intent::Go(Page::Spreadsheets),
         (Some(Kind::Presentation), _) => Intent::Go(Page::Presentations),
         (Some(Kind::Document), _) => Intent::Go(Page::Documents),
-        (Some(Kind::Film | Kind::Music), _) => Intent::Go(Page::Files),
+        (Some(Kind::Film | Kind::Music), _) => Intent::Go(Page::Player),
         (None, Some(page)) => Intent::Go(page),
         (None, None) => Intent::Unknown,
     }
@@ -237,6 +256,30 @@ fn in_a_guide(words: &[String]) -> Option<(crate::guides::Guide, String)> {
     };
     let sought = words.iter().filter(|word| !known.contains(&word.as_str()) && !COMMON.contains(&word.as_str()) && !["how", "when", "should", "best", "way", "my"].contains(&word.as_str()));
     Some((guide, sought.cloned().collect::<Vec<_>>().join(" ")))
+}
+
+/// Only what plainly means music or a film, because "play" and "stop" are said
+/// about other things too.
+fn playing(words: &[String]) -> Option<Playing> {
+    let all = words.join(" ");
+    let polite = all.trim_start_matches("please ").trim_start_matches("can you ").trim_start_matches("could you ").trim_end_matches(" please");
+    Some(match polite {
+        "pause" | "pause it" | "pause the music" | "pause the film" | "pause the video" | "stop the music for a moment" => Playing::Pause,
+        "play" | "resume" | "play it again" | "go on with the film" | "go on with the music" | "carry on playing" | "unpause" => Playing::GoOn,
+        "next song" | "next one" | "play the next one" | "play the next song" | "skip this" | "skip this song" => Playing::Next,
+        "previous song" | "song before" | "play the last one again" | "play the one before" => Playing::Before,
+        "stop the music" | "stop the film" | "stop playing" | "stop the song" | "stop the video" | "turn off the music" | "turn the music off" => Playing::Stop,
+        _ => {
+            let (first, rest) = polite.split_once(' ')?;
+            let named = rest.starts_with("the film ") || rest.starts_with("my film ") || rest.starts_with("the video ");
+            // A game is played as well.
+            if !(first == "play" || first == "watch" && named) || rest.contains("game") || words.len() > 9 {
+                return None;
+            }
+            let plain = ["some", "any", "a", "the", "my", "me", "us", "of", "by", "from", "called", "music", "song", "songs", "tune", "tunes", "film", "video", "album", "something"];
+            Playing::Some(rest.split(' ').filter(|word| !plain.contains(word)).collect::<Vec<_>>().join(" "))
+        }
+    })
 }
 
 fn page_named(words: &[String]) -> Option<Page> {
@@ -400,5 +443,22 @@ mod tests {
     #[test]
     fn switching_something_else_off_does_not_turn_off_the_computer() {
         assert_ne!(ask("how do I turn off the kitchen radio"), Intent::TurnOff);
+    }
+
+    #[test]
+    fn music_is_asked_for_in_ordinary_words() {
+        let play = |text: &str| match ask(text) {
+            Intent::Play(playing) => Some(playing),
+            _ => None,
+        };
+        assert_eq!(play("Play some music please"), Some(Playing::Some(String::new())));
+        assert_eq!(play("play the hymns"), Some(Playing::Some("hymns".into())));
+        assert_eq!(play("can you pause the film"), Some(Playing::Pause));
+        assert_eq!(play("stop the music"), Some(Playing::Stop));
+        assert_eq!(play("next song"), Some(Playing::Next));
+        for other in ["play a game", "stop", "watch out for scams", "what was the next one about", "turn off the computer"] {
+            assert_eq!(play(other), None, "{other}");
+        }
+        assert_eq!(ask("open my music"), Intent::Go(Page::Player));
     }
 }

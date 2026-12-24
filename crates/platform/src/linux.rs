@@ -54,6 +54,8 @@ pub fn folders() -> Folders {
         pictures: folder("PICTURES", "Pictures"),
         downloads: folder("DOWNLOAD", "Downloads"),
         desktop: folder("DESKTOP", "Desktop"),
+        music: folder("MUSIC", "Music"),
+        films: folder("VIDEOS", "Videos"),
     }
 }
 

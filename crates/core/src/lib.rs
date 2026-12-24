@@ -14,6 +14,7 @@ pub mod letters;
 pub mod money;
 pub mod office;
 pub mod people;
+pub mod player;
 pub mod safety;
 pub mod scam;
 pub mod settings;

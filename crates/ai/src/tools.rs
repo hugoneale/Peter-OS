@@ -3,7 +3,7 @@
 
 use companion_core::{
     files::{Kind, Search},
-    intent::{Intent, Page},
+    intent::{Intent, Page, Playing},
 };
 use serde_json::{Value, json};
 
@@ -23,7 +23,7 @@ pub enum Action {
     LookIn { email: bool, words: String },
 }
 
-const PAGES: [(&str, Page); 12] = [
+const PAGES: [(&str, Page); 13] = [
     ("home", Page::Home),
     ("internet", Page::Internet),
     ("money", Page::Money),
@@ -36,6 +36,7 @@ const PAGES: [(&str, Page); 12] = [
     ("help", Page::Help),
     ("scam", Page::Scam),
     ("settings", Page::Settings),
+    ("music_and_films", Page::Player),
 ];
 
 const KINDS: [(&str, Kind); 6] = [
@@ -64,6 +65,8 @@ pub(crate) fn list() -> Value {
             json!({"words": {"type": "string", "description": "Such as: of Tom, or from 2015, or of my grandson last summer"}}), &["words"]),
         tool("organise_photos", "Show the user which folders their photographs could go into. Nothing moves until they agree.",
             json!({"words": {"type": "string", "description": "Such as: of my children, or by year"}}), &["words"]),
+        tool("play", "Play music or a film from this computer, or control what is playing.",
+            json!({"what": {"type": "string", "enum": ["something", "pause", "go_on", "next", "previous", "stop"]}, "words": {"type": "string", "description": "For something: words from its name, or nothing for any music"}}), &["what"]),
         tool("look_in_email", "Look for emails about something. The user is asked first.", json!({"words": {"type": "string", "description": "One or two words likely to be in the email"}}), &["words"]),
         tool("look_in_money", "Add up what the user wrote down spending on something. The user is asked first.", json!({"words": {"type": "string", "description": "Such as: food"}}), &["words"]),
         tool("write_letter", "Start a new letter for the user to fill in.", json!({}), &[]),
@@ -112,6 +115,14 @@ pub fn action(call: &crate::Call) -> Option<Action> {
         "search_my_files" => return Some(Action::LookInside(text("question")?)),
         "show_photos" => return Some(Action::ShowPhotos(text("words")?)),
         "organise_photos" => return Some(Action::OrganisePhotos(text("words")?)),
+        "play" => Intent::Play(match text("what")?.as_str() {
+            "pause" => Playing::Pause,
+            "go_on" => Playing::GoOn,
+            "next" => Playing::Next,
+            "previous" => Playing::Before,
+            "stop" => Playing::Stop,
+            _ => Playing::Some(text("words").unwrap_or_default()),
+        }),
         "look_in_email" => return Some(Action::LookIn { email: true, words: text("words")? }),
         "look_in_money" => return Some(Action::LookIn { email: false, words: text("words")? }),
         "look_closer" => return Some(Action::LookCloser(text("part")?)),

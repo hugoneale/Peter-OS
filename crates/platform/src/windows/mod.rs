@@ -28,7 +28,7 @@ use windows::{
             Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT},
             Shell::{
                 FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_LocalAppData,
-                FOLDERID_Pictures, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellExecuteW,
+                FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellExecuteW,
             },
             WindowsAndMessaging::{
                 FindWindowW, GetSystemMetrics, IsIconic, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MessageBoxW,
@@ -82,6 +82,8 @@ pub fn folders() -> Folders {
         pictures: known_folder(&FOLDERID_Pictures),
         downloads: known_folder(&FOLDERID_Downloads),
         desktop: known_folder(&FOLDERID_Desktop),
+        music: known_folder(&FOLDERID_Music),
+        films: known_folder(&FOLDERID_Videos),
     }
 }
 

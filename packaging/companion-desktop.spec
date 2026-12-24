@@ -22,6 +22,9 @@ Recommends:     udisks2 bluez gvfs-client gvfs-mtp gvfs-gphoto2 gvfs-afc
 Recommends:     (xorg-x11-server-Xwayland if gnome-shell)
 # Letters, spreadsheets and slides are drawn by LibreOffice's own engine.
 Recommends:     libreoffice-writer libreoffice-calc libreoffice-impress hunspell-en-GB
+# Music and films.
+Requires:       gstreamer1-plugins-base gstreamer1-plugins-good
+Recommends:     gstreamer1-plugin-openh264 gstreamer1-plugin-libav
 # Wi-Fi, sound, and the browser that video calls open in.
 Recommends:     NetworkManager-wifi wireplumber firefox
 
@@ -33,6 +36,7 @@ named buttons that never move. The normal desktop is always one button away.
 install -Dm755 %{companion_source}/target/release/CompanionDesktop %{buildroot}%{_bindir}/companion-desktop
 install -Dm755 %{companion_source}/target/release/companion-safeserf %{buildroot}%{_libexecdir}/companion-desktop/companion-safeserf
 install -Dm755 %{companion_source}/target/release/companion-office %{buildroot}%{_libexecdir}/companion-desktop/companion-office
+install -Dm755 %{companion_source}/target/release/companion-player %{buildroot}%{_libexecdir}/companion-desktop/companion-player
 install -Dm644 %{companion_source}/packaging/companion-desktop.desktop %{buildroot}%{_datadir}/applications/companion-desktop.desktop
 install -Dm644 %{companion_source}/assets/icon.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/companion-desktop.png
 install -Dm644 %{companion_source}/crates/core/data/ABOUT.md %{buildroot}%{_datadir}/licenses/companion-desktop/words.md

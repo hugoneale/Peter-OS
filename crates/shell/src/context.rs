@@ -178,7 +178,7 @@ impl App {
         let text = match id {
             "screens" => "Home: ask for help. SafeSerf: look on the internet. My Money: write down spending and set a budget. \
                 Documents: write letters, and open documents, spreadsheets and slides. Pictures: see photographs. Email: open email. \
-                My Files: find anything saved. Weather: the forecast and a weather journal. News: headlines. Calendar: appointments, birthdays and reminders. Hobbies: guides to plants, cooking, technology and entertainment. Help: short lessons. Settings: writing size, colours, voice, AI, PIN and starting up. \
+                My Files: find anything saved. Weather: the forecast and a weather journal. News: headlines. Calendar: appointments, birthdays and reminders. Music and films: play music and films from this computer. Hobbies: guides to plants, cooking, technology and entertainment. Help: short lessons. Settings: writing size, colours, voice, AI, PIN and starting up. \
                 Turn off: turns the computer off, after asking. Normal Desktop: leaves this program, after asking."
                 .to_owned(),
             "letter" => self.letter.as_ref()?.text().to_owned(),

@@ -118,7 +118,7 @@ fn typist<R>(ctx: &Context, with: impl FnOnce(&mut Typist) -> R) -> R {
     ctx.with_plugin(with).unwrap_or_else(|| unreachable!("it was added just above"))
 }
 
-fn sum(parts: impl std::hash::Hash) -> u64 {
+pub fn sum(parts: impl std::hash::Hash) -> u64 {
     use std::hash::{DefaultHasher, Hasher};
     let mut sum = DefaultHasher::new();
     parts.hash(&mut sum);

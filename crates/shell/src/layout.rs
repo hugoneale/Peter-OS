@@ -220,6 +220,50 @@ pub fn tiles(ui: &mut Ui, look: &Look, least: f32, most: usize, tiles: &[Tile]) 
     pressed
 }
 
+/// All in one row where there is room, each with its icon above its words, and
+/// ordinary blocks where there is not.
+pub fn one_row(ui: &mut Ui, look: &Look, tiles_: &[Tile]) -> Option<usize> {
+    let gap = ui.spacing().item_spacing.x.min(10.0);
+    let count = tiles_.len() as f32;
+    let width = ((ui.available_width() - gap * (count - 1.0)) / count).floor();
+    if width < 106.0 * look.scale {
+        return tiles(ui, look, 165.0, 4, tiles_);
+    }
+    let mut pressed = None;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        for (index, tile) in tiles_.iter().enumerate() {
+            let icon = 34.0 * look.scale;
+            let lay = |text: &str, font, ink| {
+                let mut job = egui::text::LayoutJob::simple(text.to_owned(), font, ink, width - 14.0);
+                job.wrap.max_rows = 1;
+                job.wrap.break_anywhere = true;
+                ui.painter().layout_job(job)
+            };
+            let (title, about) = (lay(tile.title, look.bold(19.0), look.ink), lay(tile.about, look.text(16.0), look.ink_soft));
+            let height = icon + title.size().y + about.size().y + 28.0;
+            let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{}. {}", tile.title, tile.about)));
+            ui.painter().rect(rect, 13.0, widgets::shade(look.surface, &response), Stroke::new(look.outline, look.ink), StrokeKind::Inside);
+            let middle = |wide: f32| rect.center().x - wide / 2.0;
+            if let Some(sign) = tile.icon {
+                sign.paint(ui.painter(), Rect::from_min_size(pos2(middle(icon), rect.top() + 10.0), Vec2::splat(icon)), look.good);
+            }
+            let top = rect.top() + icon + 14.0;
+            let under = top + title.size().y;
+            ui.painter().galley(pos2(middle(title.size().x), top), title, look.ink);
+            ui.painter().galley(pos2(middle(about.size().x), under), about, look.ink_soft);
+            // What does not fit is there for anybody who rests the mouse on it.
+            let response = response.on_hover_text(tile.about);
+            widgets::focus_ring(ui, look, &response, 13.0);
+            if response.clicked() {
+                pressed = Some(index);
+            }
+        }
+    });
+    pressed
+}
+
 /// How many rows of this height fit in what is left of the screen, so a long
 /// list can be turned like pages of a book.
 pub fn rows_that_fit(ui: &Ui, height: f32, least: usize, below: f32) -> usize {

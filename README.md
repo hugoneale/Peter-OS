@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.12.0-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.13.0-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -386,9 +386,30 @@ Without one, the computer's own sign-in is the only protection. A short PIN stop
 other people using this computer. It would not stop an expert who had copied the
 files and had time to try every number.
 
+## Music and films
+
+**Music and films** is on Home. It shows what is in the Music, Videos, Downloads and
+other usual folders, with a picture from each film, and plays files from a stick or a
+disc when they are opened in My Files.
+
+* Large controls with a sign and a word: start again, back 10 seconds, pause, on 30 seconds, next.
+* **Carry on with** lists what was left in the middle, and each goes on a few seconds before that.
+* **Words** shows subtitles, from inside the film or from a `.srt` or `.vtt` file beside it, in three sizes.
+* **Clearer voices** brings speech forward and holds back rumbling and bangs.
+* **More choices** has slower speech without a deeper voice, a brighter picture, another
+  language or a described picture when the film has one, and stopping after 15, 30 or 60 minutes.
+* **Fill the screen** hides its controls after five seconds. Any key, touch or movement brings them back.
+* Say or type "play some music", "play the hymns", "pause", "next song" or "stop the film" anywhere.
+  A film waits when another page is opened. Music goes on. Both go quiet while Companion speaks.
+
+Shop-bought film discs can't be played, because they are locked. Fedora leaves out the parts for
+some kinds of film. If one won't play, a helper can follow Fedora's own guide:
+https://docs.fedoraproject.org/en-US/quick-docs/installing-plugins-for-playing-movies-and-music/
+On Windows this is not ready yet, and music and films open in the usual program.
+
 ## Build on Fedora
 
-    sudo dnf install cargo rust gcc gcc-c++ alsa-lib-devel gtk3-devel webkit2gtk4.1-devel rpm-build
+    sudo dnf install cargo rust gcc gcc-c++ alsa-lib-devel gtk3-devel webkit2gtk4.1-devel gstreamer1-devel gstreamer1-plugins-base-devel rpm-build
     cargo build -p companion_browser           # SafeSerf
     cargo run -p companion_shell -- --window   # in a window, for testing
     ./packaging/build-rpm.sh                   # makes dist/*.rpm

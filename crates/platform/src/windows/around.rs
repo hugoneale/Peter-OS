@@ -64,3 +64,6 @@ pub fn about_computer() -> String {
 pub fn open_show(_: &str, _: &Path) -> Result<Call> {
     Err("Opening this on the whole screen is not ready on Windows yet.".into())
 }
+
+/// Films are not played by Companion on Windows yet.
+pub fn keep_awake(_on: bool) {}

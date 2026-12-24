@@ -16,6 +16,7 @@ pub mod news;
 pub mod office;
 pub mod people;
 pub mod photos;
+pub mod player;
 pub mod privacy;
 pub mod scam;
 pub mod settings;

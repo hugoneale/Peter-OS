@@ -21,6 +21,7 @@ mod needs;
 mod office;
 mod pages;
 mod people;
+mod player;
 mod paper;
 mod reader;
 mod recall;

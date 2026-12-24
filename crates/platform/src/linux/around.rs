@@ -8,6 +8,7 @@ use std::{
     collections::HashMap,
     fs,
     process::Stdio,
+    sync::Mutex,
     time::{Duration, Instant},
 };
 use zbus::{
@@ -342,6 +343,28 @@ user_pref("browser.translations.automaticallyPopup", false);
         call.arg(format!("--user-data-dir={}", folder.display())).args(["--no-first-run", "--no-default-browser-check", "--start-fullscreen"]).args(camera.then_some("--auto-accept-camera-and-microphone-capture")).arg(format!("--app={address}"));
     }
     call.spawn().map(Call).map_err(|_| failed())
+}
+
+/// The screen stays on until this is called again with `false`. Whatever draws
+/// the desktop forgets the wish by itself if Companion is no longer there.
+pub fn keep_awake(on: bool) {
+    static ASKED: Mutex<Option<(zbus::blocking::Connection, u32)>> = Mutex::new(None);
+    std::thread::spawn(move || {
+        let Ok(mut asked) = ASKED.lock() else { return };
+        let saver = |bus: &zbus::blocking::Connection| Proxy::new(bus, "org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", "org.freedesktop.ScreenSaver").ok();
+        match (on, asked.take()) {
+            (true, None) => {
+                *asked = zbus::blocking::Connection::session().ok().and_then(|bus| {
+                    let number: u32 = saver(&bus)?.call("Inhibit", &("Companion Desktop", "A film is playing")).ok()?;
+                    Some((bus, number))
+                });
+            }
+            (false, Some((bus, number))) => {
+                let _ = saver(&bus).and_then(|saver| saver.call::<_, _, ()>("UnInhibit", &number).ok());
+            }
+            (_, same) => *asked = same,
+        }
+    });
 }
 
 #[cfg(test)]
