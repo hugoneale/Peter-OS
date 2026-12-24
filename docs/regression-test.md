@@ -42,7 +42,10 @@ Done on 24 December 2026, in a Linux container with a pretend screen of 1920 by
   they also failed to save after room was made, which is put right. Finish no
   longer says something is saved when it is not.
 - The first letters were lost when typing quickly after opening a tab or a large
-  typing box.
+  typing box. The start page of a new tab was hidden for a moment while the engine
+  got its empty page ready.
+- SafeSerf's address box disappeared when the Companion panel was open beside a
+  website. The other buttons now go on a second line.
 - Lists and questions on websites did not answer to the keyboard.
 - “Fill in my password” did not come back after pressing Back.
 - Some typing boxes and the sheet in the print window had no edge, the Wi-Fi sign

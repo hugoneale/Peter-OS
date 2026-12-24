@@ -1650,6 +1650,27 @@ const WINDOWS: [([f32; 2], f32, f32); 9] = [
     ([1280.0, 760.0], 1.0, 2.0),
 ];
 
+/// The places on the menu again with the assistant's panel open, and a website
+/// both ways.
+fn with_the_panel() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
+    let mut all: Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> = Vec::new();
+    for page in [Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News, Page::Calendar, Page::People, Page::Games, Page::Hobbies] {
+        all.push((format!("{page:?} beside the panel"), Box::new(move |app, ctx| {
+            app.go(page, ctx);
+            app.chat.beside = true;
+        })));
+    }
+    for panel in [true, false] {
+        all.push((format!("A website, panel {panel}"), Box::new(move |app, ctx| {
+            app.go(Page::Internet, ctx);
+            app.web.pages = vec![crate::web::Page { tab: 1, address: "https://example.com/".into(), title: "Garden test".into(), ..Default::default() }];
+            app.web.current = Some(1);
+            app.chat.beside = panel;
+        })));
+    }
+    all
+}
+
 /// Nothing runs off the side, and no button covers another, on any screen.
 #[test]
 fn every_screen_fits_every_window() {
@@ -1661,7 +1682,7 @@ fn every_screen_fits_every_window() {
         let ctx = harness.ctx.clone();
         some_weather_and_news(harness.state_mut());
         some_people(harness.state_mut());
-        for (name, go) in everywhere() {
+        for (name, go) in everywhere().into_iter().chain(with_the_panel()) {
             go(harness.state_mut(), &ctx);
             harness.run_steps(4);
             let window = ctx.content_rect();

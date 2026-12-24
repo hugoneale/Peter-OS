@@ -547,6 +547,9 @@ impl App {
                     page.private = false;
                     page.warning = None;
                 }
+                // A new tab stays on the start page, where somebody may be typing
+                // already, while the engine gets its empty page ready.
+                let loading = loading && (page.loading || !address.is_empty() || !page.address.is_empty());
                 let arrived = !loading && page.loading && !page.private && !address.is_empty();
                 (page.address, page.title, page.loading, page.back, page.forward) = (address, title, loading, back, forward);
                 if arrived {

@@ -127,6 +127,47 @@ impl App {
         }
     }
 
+    /// What can be done with the page, from the right.
+    fn page_buttons(&mut self, ui: &mut Ui, page: &crate::web::Page, press: &mut Option<Press>) {
+        let look = self.look;
+        let favourite = self.web.favourites.has(&page.address);
+        let star = if favourite { "Saved" } else { "Save" };
+        let large = if self.web.large { "Smaller" } else { "Full page" };
+        if widgets::small(ui, &look, large, look.navigation, look.on_dark).clicked() {
+            *press = Some(Press::Large);
+        }
+        if self.brain.is_connected() {
+            let on = self.web.asking.is_some();
+            let ask = widgets::small(ui, &look, "Ask", if on { look.accent } else { look.navigation }, if on { look.on_accent } else { look.on_dark });
+            ask.widget_info(|| WidgetInfo::selected(Role::Button, true, on, "Ask the AI about this page"));
+            if ask.clicked() {
+                *press = Some(Press::Ask);
+            }
+        }
+        let (fill, ink) = if self.web.words { (look.accent, look.on_accent) } else { (look.navigation, look.on_dark) };
+        let words = widgets::small(ui, &look, "Words", fill, ink);
+        words.widget_info(|| WidgetInfo::selected(Role::Button, true, self.web.words, "Show only the words of this page"));
+        if words.clicked() {
+            *press = Some(Press::Words);
+        }
+        if widgets::small(ui, &look, "Print", look.navigation, look.on_dark).clicked() {
+            *press = Some(Press::Print);
+        }
+        let saved = widgets::small(ui, &look, star, if favourite { look.accent } else { look.navigation }, if favourite { look.on_accent } else { look.on_dark });
+        let name = if favourite { "Take out of favourites" } else { "Add to favourites" };
+        saved.widget_info(|| WidgetInfo::selected(Role::Button, true, favourite, name));
+        if saved.clicked() {
+            *press = Some(Press::Favourite);
+        }
+        for (sign, name, larger) in [("+", "Make the page larger", true), ("−", "Make the page smaller", false)] {
+            let size = widgets::small(ui, &look, sign, look.navigation, look.on_dark);
+            size.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+            if size.clicked() {
+                *press = Some(Press::Size(larger));
+            }
+        }
+    }
+
     fn browser_bars(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context) {
         let look = self.look;
         let mut press = None;
@@ -152,6 +193,9 @@ impl App {
         });
         let Some(page) = self.web.page().cloned() else { return };
         let tab = page.tab;
+        // With little width, such as beside the assistant, the address keeps the
+        // first line and the rest goes under it.
+        let narrow = ui.available_width() < 960.0 * look.scale;
         ui.horizontal(|ui| {
             for (name, on, command) in [("Back", page.back, Command::Back { tab }), ("Forward", page.forward, Command::Forward { tab }), ("Reload", true, Command::Reload { tab })] {
                 ui.add_enabled_ui(on, |ui| {
@@ -160,42 +204,9 @@ impl App {
                     }
                 });
             }
-            let favourite = self.web.favourites.has(&page.address);
-            let star = if favourite { "Saved" } else { "Save" };
-            let large = if self.web.large { "Smaller" } else { "Full page" };
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::small(ui, &look, large, look.navigation, look.on_dark).clicked() {
-                    press = Some(Press::Large);
-                }
-                if self.brain.is_connected() {
-                    let on = self.web.asking.is_some();
-                    let ask = widgets::small(ui, &look, "Ask", if on { look.accent } else { look.navigation }, if on { look.on_accent } else { look.on_dark });
-                    ask.widget_info(|| WidgetInfo::selected(Role::Button, true, on, "Ask the AI about this page"));
-                    if ask.clicked() {
-                        press = Some(Press::Ask);
-                    }
-                }
-                let (fill, ink) = if self.web.words { (look.accent, look.on_accent) } else { (look.navigation, look.on_dark) };
-                let words = widgets::small(ui, &look, "Words", fill, ink);
-                words.widget_info(|| WidgetInfo::selected(Role::Button, true, self.web.words, "Show only the words of this page"));
-                if words.clicked() {
-                    press = Some(Press::Words);
-                }
-                if widgets::small(ui, &look, "Print", look.navigation, look.on_dark).clicked() {
-                    press = Some(Press::Print);
-                }
-                let saved = widgets::small(ui, &look, star, if favourite { look.accent } else { look.navigation }, if favourite { look.on_accent } else { look.on_dark });
-                let name = if favourite { "Take out of favourites" } else { "Add to favourites" };
-                saved.widget_info(|| WidgetInfo::selected(Role::Button, true, favourite, name));
-                if saved.clicked() {
-                    press = Some(Press::Favourite);
-                }
-                for (sign, name, larger) in [("+", "Make the page larger", true), ("−", "Make the page smaller", false)] {
-                    let size = widgets::small(ui, &look, sign, look.navigation, look.on_dark);
-                    size.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
-                    if size.clicked() {
-                        press = Some(Press::Size(larger));
-                    }
+                if !narrow {
+                    self.page_buttons(ui, &page, &mut press);
                 }
                 if widgets::small(ui, &look, "Go", look.accent, look.on_accent).clicked() {
                     press = Some(Press::Go);
@@ -213,6 +224,9 @@ impl App {
                 }
             });
         });
+        if narrow {
+            ui.horizontal_wrapped(|ui| self.page_buttons(ui, &page, &mut press));
+        }
         match press {
             None => {}
             Some(Press::Tab(tab)) => {
