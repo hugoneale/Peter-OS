@@ -57,10 +57,10 @@ of its windows, so the buttons and pop-ups are all Companion's.
 - The first time an older document is changed, a copy is kept as it was. **More**
   has "Put it back as it was when I opened it". The last 20 copies are kept.
 - Nothing hidden inside a document can run, and nothing is fetched for it from
-  the internet. Documents with macros in them open for reading only.
+  the internet. Kinds of file made to carry programs, such as .docm, are not opened.
 - Words are offered while typing, and **Spelling** goes through the ones nobody
   knows. Both use your own dictionary.
-- Documents with a password can be read, but not changed here yet.
+- Documents with a password can't be opened here yet.
 
 ## Email
 
