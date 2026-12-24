@@ -141,6 +141,8 @@ impl App {
             Some(Press::Tab(tab)) => {
                 self.web.current = Some(tab);
                 self.web.editing = false;
+                self.web.looking_for.clear();
+                self.web.ready_to_type = if self.web.page().is_some_and(|page| page.address.is_empty()) { 3 } else { 0 };
             }
             Some(Press::CloseTab(tab)) => self.web.close_tab(tab),
             Some(Press::NewTab) => {
@@ -150,6 +152,8 @@ impl App {
                         page.address.clear();
                         page.loading = false;
                     }
+                    self.web.looking_for.clear();
+                    self.web.ready_to_type = 3;
                 }
             }
             Some(Press::Say(command)) => self.web.tell(&command),
@@ -213,6 +217,7 @@ impl App {
         };
         self.note_web(text);
         if self.web.is_possible() && self.web.open(&address, self.web.page().is_none(), false, ctx) {
+            self.web.ready_to_use = true;
             self.show("");
         } else {
             self.visit(&address, ctx);
@@ -338,9 +343,13 @@ impl App {
         let ctx = ui.ctx().clone();
         ui.spacing_mut().item_spacing = vec2(14.0, 12.0);
         widgets::heading(ui, &look, "SafeSerf");
-        let go = widgets::search(ui, &look, "What are you looking for?", &mut self.web.typed);
+        let go = widgets::search(ui, &look, "What are you looking for?", &mut self.web.looking_for, self.web.ready_to_type > 0);
+        if self.web.ready_to_type > 0 {
+            self.web.ready_to_type -= 1;
+            ctx.request_repaint();
+        }
         if go {
-            let typed = std::mem::take(&mut self.web.typed);
+            let typed = std::mem::take(&mut self.web.looking_for);
             return self.search_or_open(&typed, &ctx);
         }
         widgets::subheading(ui, &look, "Your favourites");

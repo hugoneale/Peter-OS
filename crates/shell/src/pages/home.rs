@@ -60,7 +60,7 @@ impl App {
     fn home_search(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context) {
         let look = self.look;
         let label = if self.brain.is_connected() { "Ask me anything, or search your files and the internet" } else { "Search your files and the internet, or tell me what to do" };
-        let go = widgets::search(ui, &look, label, &mut self.ask);
+        let go = widgets::search(ui, &look, label, &mut self.ask, false);
         if go {
             let text = std::mem::take(&mut self.ask);
             self.search_everything(&text, ctx);

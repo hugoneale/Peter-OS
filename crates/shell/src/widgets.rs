@@ -608,12 +608,15 @@ pub fn row(ui: &mut Ui, look: &Look, icon: Icon, title: &str, about: &str, actio
 }
 
 /// A box as wide as the screen allows, with Search at its end. Returns whether to search.
-pub fn search(ui: &mut Ui, look: &Look, label: &str, text: &mut String) -> bool {
+pub fn search(ui: &mut Ui, look: &Look, label: &str, text: &mut String, ready: bool) -> bool {
     let id = ui.scope_id().with(label);
     let button_width = ui.data(|data| data.get_temp(id)).unwrap_or(130.0 * look.scale);
     ui.horizontal(|ui| {
         let width = ui.available_width() - button_width - ui.spacing().item_spacing.x;
         let typed = field(ui, look, label, text, width, true);
+        if ready {
+            typed.request_focus();
+        }
         let entered = typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let pressed = ui.vertical(|ui| {
             ui.add_space(24.0 * look.scale + 6.0);

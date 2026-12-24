@@ -7,14 +7,33 @@ Small releases, each usable on its own.
 | 0.2 (done) | Background, new menu, setup, realistic voice, talking, AI services, PIN, encrypted money records |
 | 0.3 (done) | SafeSerf as a real browser, saved passwords, the AI reading web pages, a sign-in window for AI services, the new Home page |
 | 0.4 (done) | SafeSerf drawn by Companion itself, one cookie notice, Claude, ChatGPT and Gemini, connected devices, photo albums, automatic backups to a drive |
-| 0.5 | The print window, our own PDF viewer, "Is this a scam?" |
-| 0.6 | Email for BT, Yahoo, Gmail and others, with new messages shown on Home |
+| 0.4.1 (done) | Typing and pressing Enter in a new SafeSerf tab |
+| 0.5 | Email inside Companion for BT, Gmail, Outlook, Yahoo and others, with several accounts to switch between |
+| 0.6 | The print window, our own PDF viewer, "Is this a scam?" |
 | 0.7 | Calendar and reminders, with what is coming up shown on Home. Simple photo editor |
 | 0.8 | Letters, spreadsheets and slides, on LibreOffice's engine behind our own simple screens |
 | 0.9 | Trusted helper, video calls, and simple controls for Wi-Fi and volume |
 | 0.10 | Add-on store with the first four guides |
 | 0.11 | Pictures again: numbered pages, sections, folders, drag and drop |
 | 0.12 | Smart search, and Home that turns into a conversation |
+| Last | A full regression test of the whole app |
+
+## Last of all: the full regression test
+
+Until then each release checks only what it changes. When everything above is
+finished, every function in the whole app is used the way a person would use it,
+with a real mouse and keyboard, and must do what that person would expect:
+
+- **Every screen and every button**, from a first start to turning off, at small
+  and large screen sizes, at every writing size, and with the keyboard alone.
+- **SafeSerf**: new tabs, typing, Enter, back and forward, scrolling, lists,
+  sending and saving files, pop-up pages, cookies, passwords and printing.
+- **Things going wrong**: no internet, a full disk, a drive pulled out, a wrong
+  password, a damaged file, and the program closing unexpectedly.
+- **Everything typed is kept**, and nothing is sent, deleted or paid for unless
+  the user has said so.
+- A report of what was tested, what was only simulated, and what has to be tried
+  on a real computer with real accounts.
 
 ## A rule for the whole app
 
@@ -26,7 +45,7 @@ here, Companion says so plainly instead of opening another program unasked.
 Connected devices come before backups because a backup needs somewhere to go. The
 PDF viewer comes with the print window because both draw the same pages.
 
-## 0.5 Our own PDF viewer
+## 0.6 Our own PDF viewer
 
 - **Opens inside Companion**, from My Files, Documents, SafeSerf downloads,
   devices, and later from email.
@@ -87,7 +106,7 @@ Choose a drive once. After that, letters, pictures and the encrypted records are
 copied whenever it is connected. Older copies are kept. Home shows a notice if no
 backup has happened for a month. Restoring shows what will come back first.
 
-## 0.5 The print window
+## 0.6 The print window
 
 One window for every print, whatever it came from.
 
@@ -121,7 +140,7 @@ One window for every print, whatever it came from.
 - From other apps the pages arrive already laid out. Contrast, colour and overall
   size can change, but not the size of the words alone.
 
-## 0.6 and 0.7 Notifications and upcoming
+## 0.5 and 0.7 Notifications and upcoming
 
 The panel is on Home from 0.3 and shows things about the computer. Email adds new
 messages from people the user knows. The calendar adds appointments, birthdays and

@@ -362,6 +362,7 @@ impl App {
         self.page = page;
         self.web.view = View::Pages;
         self.web.logins = None;
+        self.web.ready_to_type = if page == Page::Internet { 3 } else { 0 };
         if page == Page::Money { self.open_money() } else { self.close_money() }
         let stale = self.scanned_at.is_none_or(|at| at.elapsed() > Duration::from_secs(20));
         let shows_files = matches!(
