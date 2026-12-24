@@ -1,5 +1,5 @@
-//! Photo albums. Each one is an ordinary folder inside Pictures, so nothing is
-//! locked into Companion, and folders that were already there are albums too.
+//! Folders of photographs inside Pictures. They are ordinary folders, so nothing
+//! is locked into Companion.
 
 use crate::{
     copying::{self, free_place, move_file, same_file},
@@ -67,16 +67,16 @@ fn folder_name(name: &str) -> Result<String, String> {
     let clean: String = name.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).collect();
     let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
     let clean = clean.trim_matches(['.', ' ']);
-    if clean.is_empty() { Err("Please type a name for the album first.".into()) } else { Ok(clean.chars().take(80).collect()) }
+    if clean.is_empty() { Err("Please type a name for the folder first.".into()) } else { Ok(clean.chars().take(80).collect()) }
 }
 
 pub fn create(pictures: &Path, name: &str) -> Result<PathBuf, String> {
     let name = folder_name(name)?;
     let path = pictures.join(&name);
     if path.exists() {
-        return Err(format!("There is already an album called “{name}”."));
+        return Err(format!("There is already a folder called “{name}”."));
     }
-    fs::create_dir_all(&path).map(|()| path).map_err(|_| "I could not make that album. The disk may be full.".into())
+    fs::create_dir_all(&path).map(|()| path).map_err(|_| "I could not make that folder. The disk may be full.".into())
 }
 
 pub fn rename(album: &Path, name: &str) -> Result<PathBuf, String> {
@@ -86,7 +86,7 @@ pub fn rename(album: &Path, name: &str) -> Result<PathBuf, String> {
         return Ok(path);
     }
     if path.exists() && !same_folder(&path, album) {
-        return Err(format!("There is already an album called “{name}”."));
+        return Err(format!("There is already a folder called “{name}”."));
     }
     fs::rename(album, &path).map(|()| path).map_err(|_| "I could not change that name.".into())
 }
@@ -134,14 +134,14 @@ pub fn undo(moved: Moved) -> usize {
 /// holds anything else, that stays where it is.
 pub fn remove(album: &Path, pictures: &Path) -> Result<Moved, String> {
     let mut moved = Moved::default();
-    for entry in fs::read_dir(album).map_err(|_| "I can't find that album any more.".to_owned())?.flatten() {
+    for entry in fs::read_dir(album).map_err(|_| "I can't find that folder any more.".to_owned())?.flatten() {
         let path = entry.path();
         if path.is_file() && Kind::of(&path) == Some(Kind::Photo) {
             match put_in(&path, pictures) {
                 Ok(place) => moved.0.push((place, path)),
                 Err(_) => {
                     undo(moved);
-                    return Err("I could not move the photographs out, so I have left the album as it was.".into());
+                    return Err("I could not move the photographs out, so I have left the folder as it was.".into());
                 }
             }
         }

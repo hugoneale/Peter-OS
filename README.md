@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.10.0-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.11.0-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -195,6 +195,17 @@ have large buttons, and "louder", "turn the sound off" or "Wi-Fi" work in the bo
 Home. Networks for an office or college need a helper and Fedora's own settings.
 Brightness works on a laptop's own screen, and not on most separate monitors.
 
+## Pictures
+
+**All**, **Folders** and **Years** are three ways to look at the same pictures, a
+page at a time with numbers along the bottom. The year is the camera's own date where
+the picture has one, then a date in its name, then when the file last changed.
+
+Drag a picture onto a folder beside them to move it. Or press "Choose some", tick
+them, and press "Move to". "Undo that" puts them back. "New folder" makes one inside
+Pictures, and removing a folder keeps its photographs. With large writing or a small
+window the folders are not beside the pictures, and "Move to" does the same.
+
 ## Changing a picture
 
 Open a picture and press Change this picture. You can turn, straighten, cut,
@@ -215,12 +226,10 @@ or as words only, in stronger or dark colours, with wider spacing, or read aloud
 **Print** opens Companion's own print window, which shows the paper first and can
 make a large print copy.
 
-## Connected devices, albums and backups
+## Connected devices and backups
 
 - Anything plugged in appears at the top of **My Files**. **Connected devices**
   lists everything, with Safe to remove and help if something is not working.
-- **Pictures, Albums** shows every folder inside Pictures. Moving photographs can
-  be undone, and removing an album keeps its photographs.
 - **Settings, Backups** copies Documents, Pictures and the locked records to a
   drive you choose, once a day while it is plugged in. Older copies are kept in
   `Companion Backup/Older copies` on the drive. The files there are ordinary

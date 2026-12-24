@@ -273,7 +273,26 @@ pub fn page_turner(ui: &mut Ui, look: &Look, page: &mut usize, pages: usize) {
         if ui.add_enabled_ui(*page > 0, |ui| widgets::small(ui, look, "‹ Page before", look.navigation, look.on_dark)).inner.clicked() {
             *page -= 1;
         }
-        ui.label(egui::RichText::new(format!("Page {} of {pages}", *page + 1)).font(look.bold(19.0)).color(look.on_dark));
+        // Each number is a button where there is room, and words where there is not.
+        if ui.available_width() > 620.0 * look.scale {
+            let now = *page;
+            let mut last = None;
+            for number in (0..pages).filter(|number| *number == 0 || *number + 1 == pages || number.abs_diff(now) <= if pages <= 7 { 7 } else { 1 }) {
+                if last.is_some_and(|last| last + 1 < number) {
+                    ui.label(egui::RichText::new("…").font(look.bold(19.0)).color(look.on_dark));
+                }
+                last = Some(number);
+                let on = number == now;
+                let shown = widgets::small(ui, look, &(number + 1).to_string(), if on { look.surface } else { look.navigation }, if on { look.ink } else { look.on_dark });
+                shown.widget_info(|| egui::WidgetInfo::selected(Role::Button, true, on, format!("Page {}", number + 1)));
+                if shown.clicked() {
+                    *page = number;
+                }
+            }
+            ui.label(egui::RichText::new(format!("of {pages}")).font(look.text(18.0)).color(look.on_dark));
+        } else {
+            ui.label(egui::RichText::new(format!("Page {} of {pages}", *page + 1)).font(look.bold(19.0)).color(look.on_dark));
+        }
         if ui.add_enabled_ui(*page + 1 < pages, |ui| widgets::small(ui, look, "Next page ›", look.navigation, look.on_dark)).inner.clicked() {
             *page += 1;
         }

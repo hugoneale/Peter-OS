@@ -51,8 +51,7 @@ pub enum Dialog {
     UseLink { service: String, what: String, sending: String },
     RemovePin,
     ForgetWeb,
-    AddToAlbum { album: PathBuf, name: String, count: usize },
-    /// Holds the album's name.
+    /// A folder of pictures, by its name.
     RemoveAlbum(String),
     RestoreRecords,
     /// The AI suggested this search, so the user decides whether to make it.
@@ -101,6 +100,8 @@ pub struct App {
     pub ledger: Ledger,
     pub recent: Recent,
     pub files: Vec<Item>,
+    /// Goes up each time the files have been looked for.
+    pub files_round: u64,
     pub folders: Folders,
     background: Option<egui::TextureHandle>,
     background_of: Option<(Background, bool, Option<PathBuf>)>,
@@ -205,6 +206,7 @@ impl App {
             ledger: Ledger::default(),
             recent,
             files: Vec::new(),
+            files_round: 0,
             folders,
             background: None,
             background_of: None,
@@ -420,7 +422,6 @@ impl App {
             self.letter = None;
         }
         self.photos.close();
-        self.photos.albums = false;
         self.stop_looking(ctx);
         self.devices.screen = devices::Screen::Files;
         self.devices.browse = None;
@@ -741,6 +742,7 @@ impl App {
         self.lock_when_idle(ctx);
         if let Some(files) = self.scan.as_ref().and_then(|scan| scan.try_recv().ok()) {
             self.files = files;
+            self.files_round += 1;
             self.scan = None;
             self.scanned_at = Some(Instant::now());
         }
@@ -922,7 +924,7 @@ impl App {
             }
             let height = ui.available_height();
             // Each page keeps its own scroll position, starting at the top.
-            ScrollArea::vertical().id_salt((self.page as u8, self.setup_step, self.settings_part, self.devices.screen as u8, self.photos.album.clone(), self.email_place(), self.money.section, self.scam.place())).auto_shrink(false).show(ui, |ui| {
+            ScrollArea::vertical().id_salt((self.page as u8, self.setup_step, self.settings_part, self.devices.screen as u8, self.photos.place.clone(), self.email_place(), self.money.section, self.scam.place())).auto_shrink(false).show(ui, |ui| {
                 layout::page_starts(ui, height);
                 ui.set_width(ui.available_width() - 24.0);
                 if !self.settings.setup_done {
@@ -1146,15 +1148,10 @@ impl App {
                 "Every website will forget you, so you will have to sign in again. The searches and pages I remember go too. Your favourites and saved passwords stay.".into(),
                 vec![("Yes, forget it all", Style::Danger), ("Keep it", Style::Plain)],
             ),
-            Dialog::AddToAlbum { name, count, .. } => (
-                "Move them, or make copies?",
-                format!("{} for “{name}”. Moving keeps one of each. Copying leaves the first ones where they are too.", crate::devices::files(*count, "photograph", "photographs")),
-                vec![("Move them", Style::Main), ("Make copies", Style::Plain), ("Go back", Style::Plain)],
-            ),
             Dialog::RemoveAlbum(name) => (
-                "Remove this album?",
+                "Remove this folder?",
                 format!("“{name}” will go. Its photographs are kept, and move into Pictures."),
-                vec![("Yes, remove the album", Style::Main), ("Keep it", Style::Plain)],
+                vec![("Yes, remove the folder", Style::Main), ("Keep it", Style::Plain)],
             ),
             Dialog::RestoreRecords => (
                 "Bring back your private records?",
@@ -1318,7 +1315,6 @@ impl App {
             Dialog::RemoveEmailAccount(address) => self.remove_account(&address),
             Dialog::OpenLink(address) => self.visit(&address, ctx),
             Dialog::ForgetWeb => self.forget_web(ctx),
-            Dialog::AddToAlbum { album, name, .. } => self.add_to_album(album, &name, picked == 0, ctx),
             Dialog::RemoveAlbum(name) => self.remove_album(&name, ctx),
             Dialog::RestoreRecords => self.restore_records(),
             Dialog::SearchWeb(topic) => self.carry_out(Intent::SearchWeb(topic), ctx),

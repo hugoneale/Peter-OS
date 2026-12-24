@@ -461,35 +461,59 @@ fn photographs_go_into_albums_and_can_go_back() {
     let mut harness = computer.open();
     let pictures = computer.dir.path().join("Pictures");
     press(&mut harness, "Pictures");
-    press(&mut harness, "Choose photographs");
+    press(&mut harness, "Choose some");
     let tick = |h: &mut Harness<'_, App>, name: &str| {
         h.get_by_label_contains(&format!("Photograph {name},")).click();
         settle(h);
     };
     tick(&mut harness, "Boat");
     tick(&mut harness, "Walk");
-    press(&mut harness, "Add to an album");
-    press(&mut harness, "Put them in a new album");
-    harness.get_by_label("Name of the album").focus();
-    harness.run_steps(2);
-    harness.get_by_label("Name of the album").type_text("Christmas 2025");
-    harness.run_steps(2);
-    press(&mut harness, "Save the name");
-    press(&mut harness, "Move them");
+    press(&mut harness, "Move 2 to…");
+    press(&mut harness, "Put them in a new folder");
+    let name = |h: &mut Harness<'_, App>, text: &str| {
+        let label = "Name of the folder, such as Christmas 2025";
+        h.get_by_label(label).focus();
+        h.run_steps(2);
+        h.get_by_label(label).type_text(text);
+        h.run_steps(2);
+    };
+    name(&mut harness, "Christmas 2025");
+    press(&mut harness, "Make it and move them");
     assert!(pictures.join("Christmas 2025/Boat.png").exists() && !pictures.join("Boat.png").exists());
     press(&mut harness, "Undo that");
     assert!(pictures.join("Boat.png").exists() && !pictures.join("Christmas 2025/Boat.png").exists());
-    press(&mut harness, "Albums");
+    // Dragged with the mouse onto a folder beside the pictures.
+    let from = harness.get_by_label_contains("Photograph Boat,").rect().center();
+    let to = harness.get_by_label("Folder Christmas 2025").rect().center();
+    harness.event(egui::Event::PointerMoved(from));
+    harness.step();
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    harness.event(button(from, true));
+    harness.step();
+    for part in 1..=6 {
+        harness.event(egui::Event::PointerMoved(from + (to - from) * part as f32 / 6.0));
+        harness.step();
+    }
+    keep(&mut harness, "Photos-dragging");
+    harness.event(button(to, false));
+    harness.step();
+    settle(&mut harness);
+    assert!(pictures.join("Christmas 2025/Boat.png").exists() && !pictures.join("Boat.png").exists());
+    press(&mut harness, "Undo that");
+    assert!(pictures.join("Boat.png").exists());
+    keep(&mut harness, "Photos-back");
+    harness.get_by_label("Years").click();
+    settle(&mut harness);
+    assert!(harness.query_all_by_label_contains("photographs").next().is_some());
+    harness.get_by_label("Folders").click();
+    settle(&mut harness);
     press(&mut harness, "Christmas 2025, 0 photographs");
     press(&mut harness, "Change its name");
-    harness.get_by_label("Name of the album").focus();
-    harness.run_steps(2);
-    harness.get_by_label("Name of the album").type_text(" party");
-    harness.run_steps(2);
+    name(&mut harness, " party");
     press(&mut harness, "Save the name");
     assert!(pictures.join("Christmas 2025 party").is_dir());
-    press(&mut harness, "Remove this album");
-    press(&mut harness, "Yes, remove the album");
+    press(&mut harness, "Remove this folder");
+    press(&mut harness, "Yes, remove the folder");
     assert!(!pictures.join("Christmas 2025 party").exists());
     assert_eq!(fs::read_dir(&pictures).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "png")).count(), 7);
 }
@@ -583,7 +607,7 @@ fn pictures_of_every_screen() {
     harness.state_mut().look_for_files(&ctx);
     settle(&mut harness);
     press(&mut harness, "Pictures");
-    press(&mut harness, "Choose photographs");
+    press(&mut harness, "Choose some");
     let pause = |h: &mut Harness<'_, App>| for _ in 0..30 {
         std::thread::sleep(Duration::from_millis(10));
         h.run_steps(1);
@@ -591,7 +615,7 @@ fn pictures_of_every_screen() {
     harness.get_by_label_contains("Photograph Boat,").click();
     pause(&mut harness);
     snap(&mut harness, "pictures-choosing");
-    press(&mut harness, "Albums");
+    harness.get_by_label("Folders").click();
     pause(&mut harness);
     snap(&mut harness, "albums");
     press(&mut harness, "Christmas 2025, 1 photograph");
@@ -1159,6 +1183,21 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
             let path = app.folders.pictures.clone().unwrap().join("Garden.png");
             app.touch_up(path, ctx);
             app.touch.as_mut().unwrap().tool = tool;
+        })));
+    }
+    for view in [crate::pages::photos::View::Folders, crate::pages::photos::View::Years] {
+        all.push((format!("Photos-{view:?}"), Box::new(move |app, ctx| {
+            app.touch = None;
+            app.go(Page::Photos, ctx);
+            app.photos.look_at(view, None);
+        })));
+    }
+    for sheet in [Sheet::MovePhotos, Sheet::NameFolder] {
+        all.push((format!("Sheet-{sheet:?}"), Box::new(move |app, ctx| {
+            app.touch = None;
+            app.go(Page::Photos, ctx);
+            app.photos.naming = Some((crate::pages::photos::Naming::New, String::new()));
+            app.open_sheet(sheet);
         })));
     }
     all.push(("Journal".into(), Box::new(|app, ctx| {

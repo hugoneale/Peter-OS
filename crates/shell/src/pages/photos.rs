@@ -1,22 +1,27 @@
 use super::files::day;
 use crate::{
     app::{App, Dialog},
-    layout,
+    layout::{self, Kind as Press, Tile},
+    sheets::Sheet,
     widgets::{self, Icon, Style},
 };
 use companion_core::{
     albums::{self, Album, Moved},
     files::{Item, Kind},
 };
+use chrono::Datelike;
 use eframe::egui::{
     self, ColorImage, Context, Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2,
-    WidgetInfo, vec2,
+    WidgetInfo, pos2, vec2,
 };
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits, RgbaImage};
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
-    sync::mpsc::{Receiver, Sender, channel},
+    sync::{
+        Arc,
+        mpsc::{Receiver, Sender, channel},
+    },
 };
 
 type Key = (PathBuf, u32);
@@ -36,24 +41,46 @@ pub struct Photos {
     pictures: HashMap<Key, Picture>,
     /// The small ones, oldest first.
     order: VecDeque<Key>,
-    /// Showing the albums, instead of every photograph.
-    pub albums: bool,
-    pub album: Option<PathBuf>,
+    view: View,
+    /// The folder or year that is open.
+    pub place: Option<Place>,
+    /// Which page of folders is beside the pictures.
+    shelf: usize,
     /// The photographs ticked so far, while choosing some.
     pub choosing: Option<Vec<PathBuf>>,
-    /// Picking the album that the ticked ones go into.
-    placing: bool,
-    naming: Option<(Naming, String)>,
+    pub naming: Option<(Naming, String)>,
+    wrong: Option<String>,
     /// What the last move did, so that it can be put back.
     undo: Option<Moved>,
+    lists: Option<(u64, Arc<Vec<Item>>, Arc<Vec<Album>>)>,
     wanted: Sender<Key>,
     loaded: Receiver<(Key, Option<ColorImage>)>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum View {
+    All,
+    Folders,
+    Years,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Place {
+    Folder(PathBuf),
+    Year(i32),
+}
+
+/// A folder or a year, as it is shown among the others.
+struct Cover {
+    name: String,
+    count: usize,
+    photo: Option<Item>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Naming {
+pub enum Naming {
     New,
-    /// A new album for the ticked photographs.
+    /// A new folder for the ticked photographs.
     NewForChosen,
     Rename,
 }
@@ -79,7 +106,7 @@ impl Photos {
             }
         });
         Self { page: 0, showing: None, zoom: 1.0, pictures: HashMap::new(),
- order: VecDeque::new(), albums: false, album: None, choosing: None, placing: false, naming: None, undo: None, wanted, loaded }
+ order: VecDeque::new(), view: View::All, place: None, shelf: 0, choosing: None, naming: None, wrong: None, undo: None, lists: None, wanted, loaded }
     }
 
     pub fn close(&mut self) {
@@ -88,9 +115,9 @@ impl Photos {
         self.zoom = 1.0;
         self.pictures.clear();
         self.order.clear();
-        self.album = None;
+        self.view = View::All;
+        self.place = None;
         self.choosing = None;
-        self.placing = false;
         self.naming = None;
         self.undo = None;
     }
@@ -106,10 +133,11 @@ impl Photos {
         }
     }
 
-    pub fn open_album(&mut self, album: Option<PathBuf>) {
-        self.close();
-        self.albums = true;
-        self.album = album;
+    /// Ticks and Undo stay while moving between folders and years.
+    pub fn look_at(&mut self, view: View, place: Option<Place>) {
+        self.turn_to(0);
+        (self.view, self.place) = (view, place);
+        (self.showing, self.zoom) = (None, 1.0);
     }
 
     pub fn receive(&mut self, ctx: &Context) {
@@ -164,6 +192,22 @@ pub fn read_whole(path: &Path, size: u32) -> Option<RgbaImage> {
 }
 
 impl App {
+    /// Every photograph, newest first by the day it was taken, and the folders
+    /// they are in. Worked out again only when the files have changed.
+    fn photo_lists(&mut self) -> (Arc<Vec<Item>>, Arc<Vec<Album>>) {
+        if let Some((round, photos, folders)) = &self.photos.lists
+            && *round == self.files_round
+        {
+            return (photos.clone(), folders.clone());
+        }
+        let mut photos: Vec<Item> = self.files.iter().filter(|item| item.kind == Kind::Photo).cloned().collect();
+        photos.sort_by_key(|item| std::cmp::Reverse(item.taken));
+        let folders = self.folders.pictures.as_ref().map(|pictures| albums::list(pictures, &photos)).unwrap_or_default();
+        let (photos, folders) = (Arc::new(photos), Arc::new(folders));
+        self.photos.lists = Some((self.files_round, photos.clone(), folders.clone()));
+        (photos, folders)
+    }
+
     pub fn photos_page(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
@@ -172,57 +216,175 @@ impl App {
             return;
         }
         self.photos.receive(&ctx);
-        let every: Vec<Item> = self.files.iter().filter(|item| item.kind == Kind::Photo).cloned().collect();
-        let photos: Vec<Item> = match &self.photos.album {
-            Some(album) => every.iter().filter(|item| item.path.parent() == Some(album)).cloned().collect(),
-            None => every.clone(),
+        let (every, folders) = self.photo_lists();
+        let photos: Vec<&Item> = match &self.photos.place {
+            Some(Place::Folder(folder)) => every.iter().filter(|item| item.path.parent() == Some(folder)).collect(),
+            Some(Place::Year(year)) => every.iter().filter(|item| item.taken.year() == *year).collect(),
+            None => every.iter().collect(),
         };
         if let Some(at) = self.photos.showing.as_ref().and_then(|path| photos.iter().position(|p| p.path == *path)) {
             return self.one_photo(ui, &photos, at);
         }
-        widgets::heading(ui, &look, "Pictures");
-        ui.horizontal_wrapped(|ui| {
-            for (name, icon, albums) in [("All pictures", Icon::Photo, false), ("Albums", Icon::Album, true)] {
-                let here = self.photos.albums == albums;
-                let shown = widgets::button(ui, &look, Some(icon), name, if here { Style::Main } else { Style::Outline });
-                ui.ctx().accesskit_node_builder(shown.id, |node| node.set_selected(here));
-                if shown.clicked() {
-                    self.photos.open_album(None);
-                    self.photos.albums = albums;
-                }
-            }
-        });
+        self.photo_heading(ui);
         self.copy_panel(ui);
-        if self.photos.undo.is_some() && widgets::button(ui, &look, None, "Undo that", Style::Main).clicked() {
-            self.undo_move(&ctx);
-        }
-        if self.photos.placing {
-            return self.choose_album(ui, &every);
-        }
-        if self.photos.albums {
-            if let (Some(pictures), Some(album)) = (self.folders.pictures.clone(), self.photos.album.clone()) {
-                if let Some(folder) = widgets::place(ui, &look, &albums::place(&pictures, &album)) {
-                    let top = folder == pictures;
-                    return self.photos.open_album((!top).then_some(folder));
-                }
-                self.album_buttons(ui);
-            } else {
-                return self.album_list(ui, &every);
-            }
-        }
-        if photos.is_empty() {
-            let text = match (self.is_looking_for_files(), &self.photos.album) {
-                (true, _) => "Looking for your photographs…",
-                (_, Some(_)) => "This album is empty. Go to All pictures, press Choose photographs, and add some.",
-                _ => "I could not find any photographs on this computer.",
-            };
+        let listing = self.photos.place.is_none() && self.photos.view != View::All;
+        if every.is_empty() && !listing {
+            let text = if self.is_looking_for_files() { "Looking for your photographs…" } else { "I could not find any photographs on this computer. Plug in a camera, a phone or a stick, and I can copy them from it." };
             return widgets::words(ui, &look, text);
         }
-        self.photo_grid(ui, &photos);
+        match self.photos.view {
+            View::Folders if listing => self.photo_folders(ui, &folders),
+            View::Years if listing => self.year_list(ui, &every),
+            _ => self.photos_and_folders(ui, &photos, &folders),
+        }
     }
 
-    fn photo_grid(&mut self, ui: &mut Ui, photos: &[Item]) {
+    /// The title, the three ways to look, and what can be done.
+    fn photo_heading(&mut self, ui: &mut Ui) {
         let look = self.look;
+        let ctx = ui.ctx().clone();
+        let small = |ui: &mut Ui, words: &str, main: bool| widgets::small(ui, &look, words, if main { look.accent } else { look.navigation }, if main { look.ink } else { look.on_dark }).clicked();
+        ui.horizontal_wrapped(|ui| {
+            widgets::heading(ui, &look, "Pictures");
+            ui.add_space(12.0);
+            for (name, view) in [("All", View::All), ("Folders", View::Folders), ("Years", View::Years)] {
+                let on = self.photos.view == view;
+                let words = if on { format!("• {name}") } else { name.to_owned() };
+                let shown = widgets::small(ui, &look, &words, if on { look.surface } else { look.navigation }, if on { look.ink } else { look.on_dark });
+                shown.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, name));
+                if shown.clicked() {
+                    self.photos.look_at(view, None);
+                }
+            }
+            ui.add_space(12.0);
+            match self.photos.choosing.as_ref().map(Vec::len) {
+                None => {
+                    if small(ui, "Choose some", false) {
+                        self.photos.choosing = Some(Vec::new());
+                    }
+                }
+                Some(chosen) => {
+                    if chosen > 0 && small(ui, &format!("Move {chosen} to…"), true) {
+                        self.open_sheet(Sheet::MovePhotos);
+                    }
+                    if small(ui, "Stop choosing", false) {
+                        self.photos.choosing = None;
+                    }
+                }
+            }
+            if small(ui, "New folder", false) {
+                self.photos.naming = Some((Naming::New, String::new()));
+                self.photos.wrong = None;
+                self.open_sheet(Sheet::NameFolder);
+            }
+            if self.photos.undo.is_some() && small(ui, "Undo that", true) {
+                self.undo_move(&ctx);
+            }
+        });
+    }
+
+    /// Where these are from, at the top of them.
+    fn section(&mut self, ui: &mut Ui, photos: &[&Item]) {
+        let look = self.look;
+        let count = crate::devices::files(photos.len(), "photograph", "photographs");
+        match self.photos.place.clone() {
+            Some(Place::Folder(folder)) => {
+                let pictures = self.folders.pictures.clone().unwrap_or_default();
+                let mut parts = albums::place(&pictures, &folder);
+                let name = parts.pop().map_or_else(String::new, |(name, _)| name);
+                let inside = parts.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(" › ");
+                ui.horizontal_wrapped(|ui| {
+                    widgets::subheading(ui, &look, &name);
+                    widgets::words(ui, &look, &if inside.is_empty() { count } else { format!("In {inside}. {count}") });
+                    if folder != pictures {
+                        if widgets::small(ui, &look, "Change its name", look.navigation, look.on_dark).clicked() {
+                            self.photos.naming = Some((Naming::Rename, name.clone()));
+                            self.photos.wrong = None;
+                            self.open_sheet(Sheet::NameFolder);
+                        }
+                        if widgets::small(ui, &look, "Remove this folder", look.navigation, look.on_dark).clicked() {
+                            self.dialog = Some(Dialog::RemoveAlbum(name.clone()));
+                        }
+                    }
+                });
+            }
+            Some(Place::Year(year)) => {
+                ui.horizontal_wrapped(|ui| {
+                    widgets::subheading(ui, &look, &year.to_string());
+                    widgets::words(ui, &look, &count);
+                });
+            }
+            None => {}
+        }
+    }
+
+    /// The pictures, with the folders beside them to drop pictures on.
+    fn photos_and_folders(&mut self, ui: &mut Ui, photos: &[&Item], folders: &[Album]) {
+        let look = self.look;
+        self.section(ui, photos);
+        let shelf = 230.0 * look.scale;
+        // With large writing or a small window, "Move to" does the same.
+        if ui.available_width() < shelf + 560.0 || self.folders.pictures.is_none() {
+            return self.photo_grid(ui, photos);
+        }
+        let gap = ui.spacing().item_spacing.x;
+        let wide = ui.available_width() - shelf - gap;
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(wide);
+                self.photo_grid(ui, photos);
+            });
+            ui.vertical(|ui| {
+                ui.set_width(shelf);
+                self.folder_shelf(ui, folders);
+            });
+        });
+    }
+
+    fn folder_shelf(&mut self, ui: &mut Ui, folders: &[Album]) {
+        let look = self.look;
+        let ctx = ui.ctx().clone();
+        let Some(pictures) = self.folders.pictures.clone() else { return };
+        widgets::subheading(ui, &look, "Folders");
+        widgets::words(ui, &look, "Drag a picture onto one.");
+        let height = 52.0 * look.scale;
+        let shown = layout::rows_that_fit(ui, height, 2, 60.0 * look.scale);
+        let mut all = vec![(pictures.clone(), "Not in a folder".to_owned())];
+        all.extend(folders.iter().map(|folder| (folder.path.clone(), folder.name.clone())));
+        let pages = all.len().div_ceil(shown);
+        self.photos.shelf = self.photos.shelf.min(pages - 1);
+        for (path, name) in all.iter().skip(self.photos.shelf * shown).take(shown) {
+            let here = self.photos.place == Some(Place::Folder(path.clone()));
+            let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+            response.widget_info(|| WidgetInfo::selected(Role::Button, true, here, format!("Folder {name}")));
+            let above = response.dnd_hover_payload::<Vec<PathBuf>>().is_some();
+            let (fill, ink) = if above { (look.warning, look.ink) } else { (widgets::shade(look.surface, &response), look.ink) };
+            let edge = if here || above { Stroke::new(4.0, look.good) } else { Stroke::new(1.0, look.ink_soft) };
+            ui.painter().rect(rect, 10.0, fill, edge, StrokeKind::Inside);
+            let size = 26.0 * look.scale.min(1.4);
+            let icon = Rect::from_center_size(pos2(rect.left() + 14.0 + size / 2.0, rect.center().y), Vec2::splat(size));
+            Icon::Folder.paint(ui.painter(), icon, if above { look.ink } else { look.good });
+            let mut words = egui::text::LayoutJob::simple(name.clone(), look.bold(18.0), ink, rect.right() - icon.right() - 20.0);
+            words.wrap.max_rows = 1;
+            let words = ui.fonts_mut(|fonts| fonts.layout_job(words));
+            ui.painter().galley(pos2(icon.right() + 10.0, rect.center().y - words.size().y / 2.0), words, ink);
+            widgets::focus_ring(ui, &look, &response, 10.0);
+            if let Some(dropped) = response.dnd_release_payload::<Vec<PathBuf>>() {
+                self.move_photos(&dropped, path, name, &ctx);
+            } else if response.clicked() {
+                self.photos.look_at(View::Folders, Some(Place::Folder(path.clone())));
+            }
+        }
+        if pages > 1 && widgets::small(ui, &look, if self.photos.shelf + 1 < pages { "More folders" } else { "First folders" }, look.navigation, look.on_dark).clicked() {
+            self.photos.shelf = (self.photos.shelf + 1) % pages;
+        }
+    }
+
+    fn photo_grid(&mut self, ui: &mut Ui, photos: &[&Item]) {
+        let look = self.look;
+        if photos.is_empty() {
+            return widgets::words(ui, &look, "There are no photographs here yet. Press Choose some among all your pictures, or drag them onto this folder.");
+        }
         // Measured where the pictures begin, one drawing ago.
         let place = egui::Id::unique("photo grid");
         let (columns, rows, size) = ui.data(|data| data.get_temp(place)).unwrap_or((3, 2, vec2(300.0, 200.0)));
@@ -230,48 +392,35 @@ impl App {
         let pages = photos.len().div_ceil(many);
         self.photos.page = self.photos.page.min(pages - 1);
         let page = self.photos.page;
-        let mut turn = page;
+        let shown = &photos[page * many..photos.len().min((page + 1) * many)];
         let mut choosing = self.photos.choosing.clone();
-        let press = match &choosing {
-            Some(chosen) => format!("Press each photograph you want. {} chosen.", chosen.len()),
-            None => "Press a photograph to see it larger.".into(),
+        let when = match (shown.first(), shown.last()) {
+            (Some(new), Some(old)) if day(new.taken) != day(old.taken) => format!("From {} back to {}", day(new.taken), day(old.taken)),
+            (Some(one), _) => format!("From {}", day(one.taken)),
+            _ => String::new(),
         };
-        widgets::words(ui, &look, &format!("{press} Page {} of {pages}.", page + 1));
-        ui.horizontal_wrapped(|ui| {
-            if page > 0 && widgets::button(ui, &look, None, "Newer photographs", Style::Plain).clicked() {
-                turn = page - 1;
-            }
-            if page + 1 < pages && widgets::button(ui, &look, None, "Older photographs", Style::Plain).clicked() {
-                turn = page + 1;
-            }
-            match &choosing {
-                None => {
-                    if widgets::button(ui, &look, Some(Icon::Tick), "Choose photographs", Style::Outline).clicked() {
-                        choosing = Some(Vec::new());
-                    }
-                }
-                Some(chosen) => {
-                    if !chosen.is_empty() && widgets::button(ui, &look, Some(Icon::Album), "Add to an album", Style::Main).clicked() {
-                        self.photos.placing = true;
-                    }
-                    if widgets::button(ui, &look, None, "Stop choosing", Style::Outline).clicked() {
-                        choosing = None;
-                    }
-                }
-            }
+        widgets::words(ui, &look, &match &choosing {
+            Some(chosen) => format!("Press each photograph you want. {} chosen.", chosen.len()),
+            None => format!("{when}. Press one to see it larger."),
         });
         let now = layout::pictures(ui, &look, photos.len(), 0.0);
         if now != (columns, rows, size) {
             ui.data_mut(|data| data.insert_temp(place, now));
             ui.ctx().request_repaint();
         }
-        let shown = &photos[page * many..photos.len().min((page + 1) * many)];
         for row in shown.chunks(columns) {
             ui.horizontal(|ui| {
                 for item in row {
                     let ticked = choosing.as_ref().map(|chosen| chosen.contains(&item.path));
-                    let name = format!("Photograph {}, {}", item.name, day(item.changed));
-                    if self.thumbnail(ui, item, &name, size, ticked).clicked() {
+                    let name = format!("Photograph {}, {}", item.name, day(item.taken));
+                    let response = self.thumbnail(ui, item, &name, size, ticked).interact(Sense::click_and_drag());
+                    if response.dragged() || response.drag_started() {
+                        // One that is ticked takes the others with it.
+                        let taken = choosing.clone().filter(|_| ticked == Some(true)).unwrap_or_else(|| vec![item.path.clone()]);
+                        self.dragging(ui, taken.len());
+                        response.dnd_set_drag_payload(taken);
+                    }
+                    if response.clicked() {
                         match &mut choosing {
                             Some(chosen) if ticked == Some(true) => chosen.retain(|path| *path != item.path),
                             Some(chosen) => chosen.push(item.path.clone()),
@@ -285,9 +434,23 @@ impl App {
             });
         }
         self.photos.choosing = choosing;
+        let mut turn = page;
+        layout::page_turner(ui, &look, &mut turn, pages);
         if turn != page {
             self.photos.turn_to(turn);
         }
+    }
+
+    /// Words beside the arrow while pictures are being dragged.
+    fn dragging(&self, ui: &Ui, count: usize) {
+        let look = self.look;
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        let Some(at) = ui.ctx().pointer_interact_pos() else { return };
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("dragged pictures")));
+        let words = painter.layout_no_wrap(format!("Move {}", crate::devices::files(count, "photograph", "photographs")), look.bold(20.0), look.ink);
+        let rect = Rect::from_min_size(at + vec2(18.0, 18.0), words.size() + vec2(28.0, 18.0));
+        painter.rect(rect, 10.0, look.warning, Stroke::new(2.0, look.ink), StrokeKind::Inside);
+        painter.galley(rect.min + vec2(14.0, 9.0), words, look.ink);
     }
 
     pub fn thumbnail(&mut self, ui: &mut Ui, item: &Item, name: &str, size: Vec2, ticked: Option<bool>) -> egui::Response {
@@ -321,196 +484,228 @@ impl App {
         response
     }
 
-    // ---- Albums -----------------------------------------------------------
+    // ---- Folders and years --------------------------------------------------
 
-    fn album_list(&mut self, ui: &mut Ui, photos: &[Item]) {
+    fn photo_folders(&mut self, ui: &mut Ui, folders: &[Album]) {
         let look = self.look;
-        let Some(pictures) = self.folders.pictures.clone() else {
+        if self.folders.pictures.is_none() {
             return widgets::words(ui, &look, "I could not find your Pictures folder.");
-        };
-        widgets::words(ui, &look, "Each album is a folder inside Pictures. Any folder you already had there is an album too.");
-        self.name_form(ui, Naming::New, "Make a new album");
-        let albums = albums::list(&pictures, photos);
-        if let Some(album) = self.album_tiles(ui, &albums, "") {
-            self.photos.open_album(Some(album.path));
+        }
+        widgets::words(ui, &look, if folders.is_empty() { "You have no folders inside Pictures yet. Press New folder to make one." } else { "These are the folders inside Pictures. Press one to open it." });
+        let covers: Vec<Cover> = folders.iter().map(|folder| Cover { name: folder.name.clone(), count: folder.count, photo: folder.cover.clone() }).collect();
+        if let Some(index) = self.covers(ui, &covers) {
+            self.photos.look_at(View::Folders, Some(Place::Folder(folders[index].path.clone())));
         }
     }
 
-    fn choose_album(&mut self, ui: &mut Ui, photos: &[Item]) {
+    fn year_list(&mut self, ui: &mut Ui, photos: &[Item]) {
         let look = self.look;
-        let chosen = self.photos.choosing.as_ref().map_or(0, Vec::len);
-        widgets::subheading(ui, &look, &format!("Which album should {} go in?", crate::devices::files(chosen, "photograph", "photographs")));
-        if widgets::button(ui, &look, None, "Go back to choosing", Style::Outline).clicked() {
-            self.photos.placing = false;
+        widgets::words(ui, &look, "By the year each picture was taken, as far as the picture says.");
+        let mut covers: Vec<(i32, Cover)> = Vec::new();
+        // They are in order, so each year is in one piece.
+        for item in photos {
+            let year = item.taken.year();
+            match covers.last_mut() {
+                Some((last, cover)) if *last == year => cover.count += 1,
+                _ => covers.push((year, Cover { name: year.to_string(), count: 1, photo: Some(item.clone()) })),
+            }
         }
-        self.name_form(ui, Naming::NewForChosen, "Put them in a new album");
-        let Some(pictures) = self.folders.pictures.clone() else { return };
-        let albums = albums::list(&pictures, photos);
-        if let Some(album) = self.album_tiles(ui, &albums, "Put in ") {
-            self.dialog = Some(Dialog::AddToAlbum { album: album.path, name: album.name, count: chosen });
+        let (years, covers): (Vec<i32>, Vec<Cover>) = covers.into_iter().unzip();
+        if let Some(index) = self.covers(ui, &covers) {
+            self.photos.look_at(View::Years, Some(Place::Year(years[index])));
         }
     }
 
-    fn album_tiles(&mut self, ui: &mut Ui, albums: &[Album], action: &str) -> Option<Album> {
+    /// Folders or years, each with its newest picture on the front.
+    fn covers(&mut self, ui: &mut Ui, covers: &[Cover]) -> Option<usize> {
         let look = self.look;
-        let (columns, rows, size) = layout::pictures(ui, &look, albums.len(), 56.0 * look.scale);
-        let many = columns * rows.max(2);
-        let pages = albums.len().div_ceil(many).max(1);
-        self.photos.page = self.photos.page.min(pages - 1);
-        let page = self.photos.page;
-        let mut turn = page;
-        if pages > 1 {
-            ui.horizontal_wrapped(|ui| {
-                widgets::words(ui, &look, &format!("Page {} of {pages}.", page + 1));
-                if page > 0 && widgets::button(ui, &look, None, "Earlier albums", Style::Plain).clicked() {
-                    turn = page - 1;
-                }
-                if page + 1 < pages && widgets::button(ui, &look, None, "More albums", Style::Plain).clicked() {
-                    turn = page + 1;
-                }
-            });
-        }
+        let (columns, rows, size) = layout::pictures(ui, &look, covers.len(), 78.0 * look.scale);
+        let many = columns * rows.max(1);
+        let pages = covers.len().div_ceil(many).max(1);
+        let page = self.photos.page.min(pages - 1);
+        let start = page * many;
         let mut picked = None;
-        for row in albums.iter().skip(page * many).take(many).collect::<Vec<_>>().chunks(columns) {
+        for (row, these) in covers[start..covers.len().min(start + many)].chunks(columns).enumerate() {
             ui.horizontal_top(|ui| {
-                for album in row {
-                    let count = crate::devices::files(album.count, "photograph", "photographs");
-                    let name = format!("{action}{}, {count}", album.name);
+                for (column, cover) in these.iter().enumerate() {
+                    let count = crate::devices::files(cover.count, "photograph", "photographs");
+                    let name = format!("{}, {count}", cover.name);
                     ui.vertical(|ui| {
                         ui.set_width(size.x);
                         ui.spacing_mut().item_spacing.y = 3.0;
-                        let response = match &album.cover {
-                            Some(cover) => self.thumbnail(ui, cover, &name, size, None),
+                        let response = match &cover.photo {
+                            Some(photo) => self.thumbnail(ui, photo, &name, size, None),
                             None => {
                                 let (rect, response) = ui.allocate_exact_size(size, Sense::click());
                                 response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
                                 ui.painter().rect_filled(rect, 10.0, look.navigation);
-                                Icon::Album.paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(64.0, 64.0)), look.on_dark);
+                                Icon::Folder.paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(64.0, 64.0)), look.on_dark);
                                 let edge = if response.has_focus() { Stroke::new(5.0, look.warning) } else { Stroke::new(1.5, look.accent_soft) };
                                 ui.painter().rect_stroke(rect, 10.0, edge, StrokeKind::Outside);
                                 response
                             }
                         };
-                        ui.label(egui::RichText::new(&album.name).font(look.bold(20.0)).color(look.on_dark));
+                        ui.label(egui::RichText::new(&cover.name).font(look.bold(20.0)).color(look.on_dark));
                         ui.label(egui::RichText::new(count).font(look.text(18.0)).color(look.on_dark_soft));
                         if response.clicked() {
-                            picked = Some((*album).clone());
+                            picked = Some(start + row * columns + column);
                         }
                     });
                 }
             });
         }
+        let mut turn = page;
+        layout::page_turner(ui, &look, &mut turn, pages);
         if turn != page {
             self.photos.turn_to(turn);
         }
         picked
     }
 
-    fn album_buttons(&mut self, ui: &mut Ui) {
-        let look = self.look;
-        self.name_form(ui, Naming::Rename, "Change its name");
-        if self.photos.naming.is_none() && widgets::button(ui, &look, None, "Remove this album", Style::Outline).clicked() {
-            let name = self.photos.album.as_ref().and_then(|album| album.file_name()).unwrap_or_default().to_string_lossy().into_owned();
-            self.dialog = Some(Dialog::RemoveAlbum(name));
-        }
-    }
+    // ---- Moving and naming --------------------------------------------------
 
-    /// A button that turns into a box for the name.
-    fn name_form(&mut self, ui: &mut Ui, what: Naming, button: &str) {
+    pub fn move_photos_sheet(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        let mut done = None;
-        match &mut self.photos.naming {
-            Some((naming, name)) if *naming == what => {
-                let field = widgets::wording(ui, &look, "Name of the album", name, 520.0, true);
-                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                ui.horizontal_wrapped(|ui| {
-                    if widgets::button(ui, &look, None, "Save the name", Style::Main).clicked() || enter {
-                        done = Some(true);
-                    }
-                    if widgets::button(ui, &look, None, "Cancel", Style::Outline).clicked() {
-                        done = Some(false);
-                    }
-                });
-            }
-            _ => {
-                if widgets::button(ui, &look, Some(Icon::Album), button, Style::Plain).clicked() {
-                    let old = self.photos.album.as_ref().filter(|_| what == Naming::Rename).and_then(|album| album.file_name());
-                    self.photos.naming = Some((what, old.unwrap_or_default().to_string_lossy().into_owned()));
-                }
-            }
+        let chosen = self.photos.choosing.clone().unwrap_or_default();
+        let (_, folders) = self.photo_lists();
+        widgets::words(ui, &look, &format!("{} chosen. You can undo it afterwards.", crate::devices::files(chosen.len(), "photograph is", "photographs are")));
+        if widgets::button(ui, &look, Some(Icon::Folder), "Put them in a new folder", Style::Main).clicked() {
+            self.photos.naming = Some((Naming::NewForChosen, String::new()));
+            self.photos.wrong = None;
+            self.open_sheet(Sheet::NameFolder);
         }
-        match done {
-            Some(true) => self.name_album(&ctx),
-            Some(false) => self.photos.naming = None,
-            None => {}
+        let page = ui.make_persistent_id("folders to move to");
+        let mut at = ui.data(|data| data.get_temp::<usize>(page)).unwrap_or(0);
+        const SHOWN: usize = 9;
+        let pages = folders.len().div_ceil(SHOWN).max(1);
+        at = at.min(pages - 1);
+        let these = &folders[at * SHOWN..folders.len().min((at + 1) * SHOWN)];
+        let counts: Vec<String> = these.iter().map(|folder| crate::devices::files(folder.count, "photograph", "photographs")).collect();
+        let tiles: Vec<Tile> = these.iter().zip(&counts).map(|(folder, count)| Tile { icon: Some(Icon::Folder), title: &folder.name, about: count, kind: Press::Open }).collect();
+        if let Some(index) = layout::tiles(ui, &look, 230.0, 3, &tiles) {
+            self.close_sheets(&ctx);
+            self.move_photos(&chosen, &these[index].path, &these[index].name, &ctx);
+        }
+        layout::page_turner(ui, &look, &mut at, pages);
+        ui.data_mut(|data| data.insert_temp(page, at));
+    }
+
+    pub fn folder_title(&self) -> &'static str {
+        if matches!(self.photos.naming, Some((Naming::Rename, _))) { "What should it be called?" } else { "Make a new folder" }
+    }
+
+    pub fn name_folder_sheet(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        let ctx = ui.ctx().clone();
+        let width = ui.available_width() - 4.0;
+        let Some((what, name)) = &mut self.photos.naming else { return };
+        let what = *what;
+        let field = widgets::wording(ui, &look, "Name of the folder, such as Christmas 2025", name, width, true);
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if field.changed() {
+            self.photos.wrong = None;
+        }
+        if let Some(wrong) = &self.photos.wrong {
+            widgets::subheading(ui, &look, wrong);
+        }
+        let words = match what {
+            Naming::New => "Make the folder",
+            Naming::NewForChosen => "Make it and move them",
+            Naming::Rename => "Save the name",
+        };
+        if widgets::button(ui, &look, None, words, Style::Main).clicked() || enter {
+            self.name_folder(&ctx);
         }
     }
 
-    fn name_album(&mut self, ctx: &Context) {
+    fn name_folder(&mut self, ctx: &Context) {
         let (Some((what, name)), Some(pictures)) = (self.photos.naming.clone(), self.folders.pictures.clone()) else { return };
-        let result = match (&self.photos.album, what) {
-            (Some(album), Naming::Rename) => albums::rename(album, &name),
+        let old = match &self.photos.place {
+            Some(Place::Folder(folder)) => Some(folder.clone()),
+            _ => None,
+        };
+        let result = match (&old, what) {
+            (Some(folder), Naming::Rename) => albums::rename(folder, &name),
             _ => albums::create(&pictures, &name),
         };
-        let album = match result {
-            Ok(album) => album,
-            Err(why) => return self.say(why),
+        let folder = match result {
+            Ok(folder) => folder,
+            Err(why) => {
+                self.photos.wrong = Some(why);
+                return;
+            }
         };
-        let name = album.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let name = folder.file_name().unwrap_or_default().to_string_lossy().into_owned();
         self.photos.naming = None;
+        self.close_sheets(ctx);
         match what {
             Naming::NewForChosen => {
-                let count = self.photos.choosing.as_ref().map_or(0, Vec::len);
-                self.dialog = Some(Dialog::AddToAlbum { album, name, count });
+                let chosen = self.photos.choosing.clone().unwrap_or_default();
+                return self.move_photos(&chosen, &folder, &name, ctx);
             }
-            Naming::New => {
-                self.photos.open_album(Some(album));
-                self.say(format!("I have made the album “{name}”."));
-            }
+            Naming::New => self.say(format!("I have made the folder “{name}”.")),
             Naming::Rename => {
                 // Shown under its new name straight away, before the next look round.
-                if let Some(old) = self.photos.album.clone() {
+                if let Some(old) = old {
                     for item in &mut self.files {
                         if let Ok(rest) = item.path.strip_prefix(&old) {
-                            item.path = album.join(rest);
+                            item.path = folder.join(rest);
                         }
                     }
                     if let Some(own) = self.settings.own_picture.as_ref().and_then(|path| path.strip_prefix(&old).ok()) {
-                        self.settings.own_picture = Some(album.join(own));
+                        self.settings.own_picture = Some(folder.join(own));
                         self.settings_changed(ctx);
                     }
                 }
-                self.photos.open_album(Some(album));
-                self.say(format!("The album is called “{name}” now."));
+                self.photos.look_at(View::Folders, Some(Place::Folder(folder)));
+                self.say(format!("The folder is called “{name}” now."));
             }
         }
+        self.photos.lists = None;
         self.look_for_files(ctx);
     }
 
-    pub fn add_to_album(&mut self, album: PathBuf, name: &str, moving: bool, ctx: &Context) {
-        let chosen = self.photos.choosing.take().unwrap_or_default();
-        self.photos.open_album(Some(album.clone()));
-        if !moving {
-            let title = format!("Copying {}", crate::devices::files(chosen.len(), "photograph", "photographs"));
-            return self.copy_files(chosen, album, title, format!("in the album “{name}”"), ctx);
+    /// Moves them, and stays where the user is so that the next can follow.
+    pub fn move_photos(&mut self, photos: &[PathBuf], folder: &Path, name: &str, ctx: &Context) {
+        let (moved, failed) = albums::add(photos, folder, true);
+        self.photos.choosing = None;
+        if moved.0.is_empty() && failed == 0 {
+            return self.say("They are in that folder already.");
         }
-        let (moved, failed) = albums::add(&chosen, &album, true);
+        let place = if self.folders.pictures.as_deref() == Some(folder) { "in Pictures, and not in a folder,".to_owned() } else { format!("in “{name}”") };
         let count = crate::devices::files(moved.0.len(), "photograph is", "photographs are");
         self.say(match failed {
-            0 => format!("{count} in “{name}” now. Press Undo that to put them back."),
-            _ => format!("{count} in “{name}” now. {failed} could not be moved."),
+            0 => format!("{count} {place} now. Press Undo that to put them back."),
+            _ => format!("{count} {place} now. {failed} could not be moved."),
         });
+        self.moved(&moved, false);
         self.photos.undo = Some(moved).filter(|moved| !moved.0.is_empty());
         self.look_for_files(ctx);
     }
 
+    /// The list on the screen follows at once, before the next look round.
+    fn moved(&mut self, moved: &Moved, back: bool) {
+        for (now, before) in &moved.0 {
+            let (from, to) = if back { (now, before) } else { (before, now) };
+            if let Some(item) = self.files.iter_mut().find(|item| item.path == *from) {
+                item.path = to.clone();
+                item.folder = to.parent().and_then(Path::file_name).unwrap_or_default().to_string_lossy().into_owned();
+            }
+            if self.settings.own_picture.as_ref() == Some(from) {
+                self.settings.own_picture = Some(to.clone());
+            }
+        }
+        self.photos.lists = None;
+    }
+
     pub fn remove_album(&mut self, name: &str, ctx: &Context) {
-        let (Some(album), Some(pictures)) = (self.photos.album.clone(), self.folders.pictures.clone()) else { return };
-        match albums::remove(&album, &pictures) {
+        let (Some(Place::Folder(folder)), Some(pictures)) = (self.photos.place.clone(), self.folders.pictures.clone()) else { return };
+        match albums::remove(&folder, &pictures) {
             Ok(moved) => {
-                self.photos.open_album(None);
-                self.say(format!("The album “{name}” is gone. Its photographs are safe in Pictures."));
+                self.moved(&moved, false);
+                self.photos.look_at(View::Folders, None);
+                self.say(format!("The folder “{name}” is gone. Its photographs are safe in Pictures."));
                 self.photos.undo = Some(moved).filter(|moved| !moved.0.is_empty());
                 self.look_for_files(ctx);
             }
@@ -520,18 +715,23 @@ impl App {
 
     fn undo_move(&mut self, ctx: &Context) {
         let Some(moved) = self.photos.undo.take() else { return };
+        self.moved(&moved, true);
         let failed = albums::undo(moved);
         self.say(if failed == 0 { "They are back where they were.".to_owned() } else { format!("{failed} could not be put back. They are still in Pictures.") });
         self.look_for_files(ctx);
     }
 
-    fn one_photo(&mut self, ui: &mut Ui, photos: &[Item], at: usize) {
+    fn one_photo(&mut self, ui: &mut Ui, photos: &[&Item], at: usize) {
         let look = self.look;
-        let item = &photos[at];
+        let item = photos[at];
         let mut go_to = None;
         let mut change = false;
         ui.horizontal_wrapped(|ui| {
-            if widgets::button(ui, &look, None, if self.photos.album.is_some() { "Back to the album" } else { "Back to all photographs" }, Style::Plain).clicked() {
+            if widgets::button(ui, &look, None, match self.photos.place {
+                Some(Place::Folder(_)) => "Back to the folder",
+                Some(Place::Year(_)) => "Back to the year",
+                None => "Back to all photographs",
+            }, Style::Plain).clicked() {
                 self.photos.showing = None;
             }
             // Both buttons always stay in the same place, even at either end.
@@ -562,7 +762,7 @@ impl App {
                 self.say("That is your background now. You can change it in Settings, under Colours and pictures.");
             }
         });
-        widgets::words(ui, &look, &format!("{}, {}", item.name, day(item.changed)));
+        widgets::words(ui, &look, &format!("{}, {}, in {}", item.name, day(item.taken), item.folder));
         let room = vec2(ui.available_width(), (ui.ctx().content_rect().height() * 0.6).max(300.0));
         let zoom = self.photos.zoom;
         let mut open = false;

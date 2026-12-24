@@ -2,8 +2,12 @@
 //! listed, so a program can never be started from My Files.
 
 use crate::intent::{When, words};
-use chrono::{DateTime, Local};
-use std::path::{Path, PathBuf};
+use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, TimeZone};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -48,6 +52,8 @@ pub struct Item {
     pub folder: String,
     pub kind: Kind,
     pub changed: DateTime<Local>,
+    /// When a photograph was taken, if it says so. For anything else, the same as `changed`.
+    pub taken: DateTime<Local>,
     /// Held in cloud storage only. Reading it would start a download.
     pub online_only: bool,
 }
@@ -88,16 +94,54 @@ fn walk(folder: &Path, depth: usize, items: &mut Vec<Item>) {
         } else if let Some(kind) = Kind::of(&path) {
             let Ok(meta) = entry.metadata() else { continue };
             let changed = meta.modified().map(DateTime::from).unwrap_or_default();
+            let online_only = is_online_only(&meta);
+            let taken = if kind == Kind::Photo { taken(&path, changed, online_only) } else { changed };
             items.push(Item {
                 name: path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
                 folder: folder.file_name().unwrap_or_default().to_string_lossy().into_owned(),
                 kind,
                 changed,
-                online_only: is_online_only(&meta),
+                taken,
+                online_only,
                 path,
             });
         }
     }
+}
+
+/// The camera's own date, then a date in the name, then when the file changed.
+/// Pictures are read once, and again only if they change.
+fn taken(path: &Path, changed: DateTime<Local>, online_only: bool) -> DateTime<Local> {
+    type Known = HashMap<PathBuf, (DateTime<Local>, DateTime<Local>)>;
+    static KNOWN: LazyLock<Mutex<Known>> = LazyLock::new(Mutex::default);
+    if let Some((when, taken)) = KNOWN.lock().unwrap_or_else(|broken| broken.into_inner()).get(path)
+        && *when == changed
+    {
+        return *taken;
+    }
+    let camera = || {
+        // Reading one that is only in the cloud would download it.
+        let file = std::fs::File::open(path).ok().filter(|_| !online_only)?;
+        let exif = exif::Reader::new().read_from_container(&mut std::io::BufReader::new(file)).ok()?;
+        let field = exif.get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY)?;
+        let exif::Value::Ascii(said) = &field.value else { return None };
+        let said = std::str::from_utf8(said.first()?).ok()?;
+        NaiveDateTime::parse_from_str(said.trim(), "%Y:%m:%d %H:%M:%S").ok()
+    };
+    let named = || date_in_name(&path.file_stem()?.to_string_lossy())?.and_hms_opt(12, 0, 0);
+    // A camera whose clock was never set says something impossible.
+    let sensible = |when: &NaiveDateTime| (1900..=Local::now().year()).contains(&when.year()) && *when != NaiveDate::from_ymd_opt(1970, 1, 1).unwrap_or_default().and_hms_opt(0, 0, 0).unwrap_or_default();
+    let taken = camera().filter(sensible).or_else(named).and_then(|when| Local.from_local_datetime(&when).earliest()).unwrap_or(changed);
+    KNOWN.lock().unwrap_or_else(|broken| broken.into_inner()).insert(path.to_owned(), (changed, taken));
+    taken
+}
+
+/// Phones and messages use names such as IMG_20150612_101500 and "WhatsApp Image 2015-06-12".
+fn date_in_name(name: &str) -> Option<NaiveDate> {
+    let runs: Vec<&str> = name.split(|c: char| !c.is_ascii_digit()).filter(|run| !run.is_empty()).collect();
+    let date = |year: &str, month: &str, day: &str| NaiveDate::from_ymd_opt(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?).filter(|date| (1990..=Local::now().year()).contains(&date.year()));
+    let whole = runs.iter().filter(|run| run.len() == 8).find_map(|run| date(&run[..4], &run[4..6], &run[6..]));
+    whole.or_else(|| runs.windows(3).filter(|part| part[0].len() == 4 && part[1].len() == 2 && part[2].len() == 2).find_map(|part| date(part[0], part[1], part[2])))
 }
 
 #[cfg(windows)]
@@ -127,7 +171,7 @@ impl Search {
         let name = item.name.to_lowercase();
         let folder = item.folder.to_lowercase();
         self.kind.is_none_or(|kind| kind == item.kind)
-            && self.when.is_none_or(|when| when.contains(item.changed.date_naive()))
+            && self.when.is_none_or(|when| when.contains(item.taken.date_naive()))
             && wanted.iter().all(|word| {
                 // "bills" should find "Bill March".
                 let stem = word.strip_suffix('s').filter(|s| s.len() > 2).unwrap_or(word);
@@ -139,6 +183,27 @@ impl Search {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_day_a_picture_was_taken_is_found() {
+        let day = |year, month, day| NaiveDate::from_ymd_opt(year, month, day);
+        assert_eq!(date_in_name("IMG_20150612_101500"), day(2015, 6, 12));
+        assert_eq!(date_in_name("WhatsApp Image 2019-12-25 at 10.11.12"), day(2019, 12, 25));
+        assert_eq!(date_in_name("12345678"), None);
+        assert_eq!(date_in_name("Boat 3"), None);
+        // The camera's own date, which wins over the one in the name.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("IMG_20150612.jpg");
+        let mut tiff = b"II*\0\x08\0\0\0\x01\0\x69\x87\x04\0\x01\0\0\0\x1a\0\0\0\0\0\0\0".to_vec();
+        tiff.extend(b"\x01\0\x03\x90\x02\0\x14\0\0\0\x2c\0\0\0\0\0\0\x002009:07:04 15:30:00\0");
+        let mut jpeg = b"\xff\xd8\xff\xe1".to_vec();
+        jpeg.extend(((tiff.len() + 8) as u16).to_be_bytes());
+        jpeg.extend(b"Exif\0\0");
+        jpeg.extend(tiff);
+        jpeg.extend(b"\xff\xd9");
+        std::fs::write(&path, jpeg).unwrap();
+        assert_eq!(scan(&[dir.path().into()])[0].taken.date_naive(), day(2009, 7, 4).unwrap());
+    }
 
     #[test]
     fn programs_are_never_listed() {

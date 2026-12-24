@@ -64,7 +64,7 @@ pub enum Answer {
 pub struct Copying {
     pub title: String,
     job: Job,
-    /// Shown when it is finished, such as "in the album “Christmas”".
+    /// Shown when it is finished, such as "in the folder “Christmas”".
     place: String,
 }
 

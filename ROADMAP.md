@@ -19,7 +19,7 @@ Small releases, each usable on its own.
 | 0.8 (done) | Letters, spreadsheets and slides, on LibreOffice's engine behind our own simple screens |
 | 0.9 (done) | Trusted helper, video calls, and simple controls for Wi-Fi and volume |
 | 0.10 (done) | Add-on store with the first four guides. Payment is not connected |
-| 0.11 | Pictures again: numbered pages, sections, folders, drag and drop |
+| 0.11 (done) | Pictures again: numbered pages, sections, folders, drag and drop |
 | 0.12 | Smart search, and Home that turns into a conversation |
 | 0.13 | Our own music and video player, made for older and disabled people. Very large controls, subtitles, clearer speech, and carrying on from where it was left |
 | 0.14 | Games: sudoku, crosswords, word searches and more, made in a moment at the difficulty wanted, played on the screen or printed in large type |
