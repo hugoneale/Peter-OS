@@ -986,8 +986,8 @@ impl App {
                 widgets::button(ui, &look, None, label, style).clicked()
             }
         };
-        let (button, clock) = if tight { (145.0 * look.scale, 0.0) } else { (258.0 * look.scale, 104.0 * look.scale) };
-        let talk = if !self.can_talk() { 0.0 } else if tight { 92.0 * look.scale } else { 128.0 * look.scale };
+        let (button, clock) = if tight { (145.0 * look.scale, 0.0) } else { (292.0 * look.scale, 104.0 * look.scale) };
+        let talk = if !self.can_talk() { 0.0 } else if tight { 92.0 * look.scale } else if self.is_talking() { 128.0 * look.scale } else { 94.0 * look.scale };
         let height = ui.available_height();
         let text = ui.available_width() - button - talk - clock - 3.0 * ui.spacing().item_spacing.x - 14.0;
         let column = Layout::top_down(Align::Min);
