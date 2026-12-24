@@ -391,7 +391,7 @@ mod tests {
             assert!(!String::from_utf8_lossy(&fs::read(file.path()).unwrap()).contains("Jean") && !file.path().to_string_lossy().contains("letter"));
         }
         drawer.put("new", &[0; 5000]).unwrap();
-        drawer.tidy(5100);
+        drawer.tidy(5060);
         assert!(!drawer.has("letter") && drawer.has("new"));
         vault.empty_drawer("jean@example.com");
         assert!(!drawer.has("new"));
