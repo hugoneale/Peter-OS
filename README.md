@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.6.1-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.6.2-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -166,6 +166,17 @@ company's own kit, because the same conversation has to work with all of them.
   command, send anything or move money.
 - Conversations are kept in memory only. Keys go in the GNOME keyring, or in a
   file only this user can read if the keyring is missing or locked.
+
+## Size, spacing and pop-ups
+
+Settings, **Size and reading**. The writing, the whole screen, and the space
+between things each have their own size, and can be nudged a little at a time.
+
+Screens are laid out in blocks that use the width there is, and move by themselves
+when the window is small or everything is made larger. Forms, folders and choices
+open in a pop-up over the screen, one at a time, with Close or Back always in the
+same place. Closing a form in My Money by mistake keeps what was typed: press
+**Carry on**. In a very narrow window the menu becomes one **All places** button.
 
 ## The PIN
 

@@ -1,4 +1,4 @@
-use companion_core::{intent::Page, settings::{Lettering, MenuColours, Settings, Theme}};
+use companion_core::{intent::Page, settings::{Lettering, MenuColours, Settings, Spacing, Theme}};
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId, Stroke, vec2};
 use std::sync::Arc;
 
@@ -24,6 +24,8 @@ pub struct Look {
     pub panel_strength: f32,
     pub outline: f32,
     pub scale: f32,
+    /// How much room is left between things, where 1 is usual.
+    pub gap: f32,
     menu: MenuColours,
 }
 
@@ -46,6 +48,11 @@ impl Look {
             panel_strength: 0.86,
             outline: 0.0,
             scale: settings.text_scale,
+            gap: match settings.spacing {
+                Spacing::Close => 0.65,
+                Spacing::Normal => 1.0,
+                Spacing::Roomy => 1.5,
+            },
             menu: settings.menu,
         };
         match settings.theme {
@@ -124,7 +131,7 @@ impl Look {
         let light = look.background.intensity() > 0.5;
         ctx.set_theme(if light { egui::Theme::Light } else { egui::Theme::Dark });
         ctx.all_styles_mut(|style| {
-            style.spacing.item_spacing = vec2(14.0, 12.0);
+            style.spacing.item_spacing = vec2(14.0, 12.0) * look.gap;
             style.spacing.scroll.bar_width = 16.0;
             style.spacing.scroll.floating = false;
             style.text_styles.iter_mut().for_each(|(_, font)| *font = look.text(20.0));

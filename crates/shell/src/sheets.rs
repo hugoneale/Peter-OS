@@ -1,0 +1,145 @@
+//! Pop-ups. One is on the screen at a time, and Close is always in the same
+//! corner. One opened from another goes back to it. What was typed is kept, so
+//! closing by mistake loses nothing.
+
+use crate::{
+    app::App,
+    layout::{self, Kind, Tile},
+    pages::settings::Group,
+    widgets::{self, Style},
+};
+use eframe::egui::{self, Color32, Frame, Margin, ScrollArea, Stroke, Ui};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Sheet {
+    /// The list of places, when there is no room for it beside the page.
+    Places,
+    Choose(Group),
+    Name,
+    /// The company it is about is the current one.
+    ConnectAi,
+    EditAi,
+    AiModel,
+    AiSees,
+    AddAi,
+    /// Whatever is being written down in My Money.
+    Money,
+    AddBank,
+    FindEmail,
+    EmailFolders,
+}
+
+impl Sheet {
+    /// Closed when private records lock.
+    pub fn is_private(self) -> bool {
+        matches!(self, Self::Money | Self::AddBank | Self::FindEmail | Self::EmailFolders)
+    }
+}
+
+impl App {
+    /// Opens a pop-up, on top of the one it was asked for from.
+    pub fn open_sheet(&mut self, sheet: Sheet) {
+        self.sheets.retain(|open| *open != sheet);
+        self.sheets.push(sheet);
+    }
+
+    pub fn close_sheets(&mut self, ctx: &egui::Context) {
+        if !self.sheets.is_empty() {
+            self.sheets.clear();
+            self.sheets_closed(ctx);
+        }
+    }
+
+    fn sheets_closed(&mut self, ctx: &egui::Context) {
+        self.keep_connected_ai(ctx);
+    }
+
+    fn sheet_title(&self, sheet: Sheet) -> (String, f32) {
+        match sheet {
+            Sheet::Places => ("Where would you like to go?".into(), 900.0),
+            Sheet::Choose(group) => (self.group(group).title.to_owned(), 860.0),
+            Sheet::Name => ("Your name".into(), 560.0),
+            Sheet::ConnectAi => (format!("Connect to {}", self.brain.name()), 820.0),
+            Sheet::EditAi => (self.brain.name(), 820.0),
+            Sheet::AiModel => (format!("Which {} model?", self.brain.name()), 900.0),
+            Sheet::AiSees => ("What the AI may see".into(), 860.0),
+            Sheet::AddAi => ("Add another AI".into(), 700.0),
+            Sheet::Money => (self.money_form_title(), 960.0),
+            Sheet::AddBank => ("A bank that is not here".into(), 700.0),
+            Sheet::FindEmail => ("Look for an email".into(), 700.0),
+            Sheet::EmailFolders => ("All your folders".into(), 900.0),
+        }
+    }
+
+    /// Draws the pop-up that is open, if any.
+    pub fn sheet(&mut self, ctx: &egui::Context) {
+        let Some(sheet) = self.sheets.last().copied() else { return };
+        let look = self.look;
+        let before = self.settings.clone();
+        let (title, width) = self.sheet_title(sheet);
+        let screen = ctx.content_rect().size();
+        let pad = if screen.x < 760.0 { 16.0 } else { 26.0 };
+        let width = (width * look.scale.sqrt()).min(screen.x - 40.0) - 2.0 * pad;
+        let tallest = screen.y - 48.0 - 2.0 * pad;
+        let back = self.sheets.len() > 1;
+        let mut close = false;
+        let frame = Frame::new().fill(look.background).stroke(Stroke::new(3.0, look.accent_words)).corner_radius(18).inner_margin(Margin::same(pad as i8));
+        let modal = egui::Modal::new(egui::Id::unique(("sheet", sheet))).frame(frame).backdrop_color(Color32::from_black_alpha(185)).show(ctx, |ui| {
+            ui.set_width(width);
+            // Without this it would stay as small as whatever was in it first.
+            ui.set_max_height(tallest);
+            let top = ui.cursor().top();
+            close = widgets::heading_with_back(ui, &look, &title, 28.0, if back { "Back" } else { "Close" });
+            let used = ui.cursor().top() - top;
+            ScrollArea::vertical().id_salt(sheet).max_height((tallest - used).max(120.0)).auto_shrink([false, true]).show(ui, |ui| {
+                self.sheet_inside(ui, sheet);
+            });
+        });
+        ctx.accesskit_node_builder(modal.response.id, |node| {
+            node.set_role(egui::accesskit::Role::Dialog);
+            node.set_label(title.as_str());
+        });
+        self.settle_settings(&before, ctx);
+        // Only when it is still the one on top: a choice may have closed or changed it.
+        if (close || modal.should_close()) && self.sheets.last() == Some(&sheet) {
+            self.sheets.pop();
+            if self.sheets.is_empty() {
+                self.sheets_closed(ctx);
+            }
+        }
+    }
+
+    fn sheet_inside(&mut self, ui: &mut Ui, sheet: Sheet) {
+        let look = self.look;
+        match sheet {
+            Sheet::Places => self.places_sheet(ui),
+            Sheet::Choose(group) => self.group_choices(ui, group),
+            Sheet::Name => {
+                widgets::field(ui, &look, "What should I call you?", &mut self.settings.name, ui.available_width() - 4.0, true);
+                if widgets::button(ui, &look, None, "Done", Style::Main).clicked() {
+                    self.sheets.pop();
+                }
+            }
+            Sheet::ConnectAi => self.connect_ai(ui),
+            Sheet::EditAi => self.edit_ai(ui),
+            Sheet::AiModel => self.choose_model(ui),
+            Sheet::AiSees => self.ai_may_see(ui),
+            Sheet::AddAi => self.add_ai(ui),
+            Sheet::Money => self.money_form(ui),
+            Sheet::AddBank => self.add_bank(ui),
+            Sheet::FindEmail => self.find_email(ui),
+            Sheet::EmailFolders => self.folder_list(ui),
+        }
+    }
+
+    fn places_sheet(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        let ctx = ui.ctx().clone();
+        let tiles: Vec<_> = crate::app::PLACES.iter().map(|(icon, page)| Tile { icon: Some(*icon), title: crate::app::page_name(*page), about: "", kind: Kind::Open }).collect();
+        if let Some(index) = layout::tiles(ui, &look, 200.0, 3, &tiles) {
+            let page = crate::app::PLACES[index].1;
+            self.go(page, &ctx);
+            self.say(format!("This is {}.", crate::app::page_name(page)));
+        }
+    }
+}

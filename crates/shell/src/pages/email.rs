@@ -1,7 +1,9 @@
 use crate::{
     app::{App, Dialog},
     email::ByHand,
+    layout::{self, Kind, Tile},
     pages::files::day,
+    sheets::Sheet,
     theme::Look,
     widgets::{self, Icon, Style},
 };
@@ -136,7 +138,13 @@ impl App {
 
     fn list_page(&mut self, ui: &mut Ui) {
         let look = self.look;
-        widgets::heading(ui, &look, "Email");
+        if let Some(address) = self.email.shown.clone() {
+            if widgets::heading_with_back(ui, &look, "Email", 34.0, "Change this account") {
+                self.email.about = self.email.account(&address).cloned();
+            }
+        } else {
+            widgets::heading(ui, &look, "Email");
+        }
         self.account_row(ui);
         ui.horizontal_wrapped(|ui| {
             if widgets::button(ui, &look, Some(Icon::Document), "Write an email", Style::Main).clicked() {
@@ -146,6 +154,14 @@ impl App {
                 self.refresh_email();
                 self.say("I am checking for new email.");
             }
+            if self.email.searching {
+                if widgets::button(ui, &look, None, "Show everything again", Style::Plain).clicked() {
+                    let folder = self.email.folder.clone();
+                    self.show_email_folder(&folder);
+                }
+            } else if widgets::button(ui, &look, None, "Look for an email", Style::Plain).clicked() {
+                self.open_sheet(Sheet::FindEmail);
+            }
             if self.email.can_undo() && widgets::button(ui, &look, None, "Put it back", Style::Plain).clicked() {
                 self.put_back();
             }
@@ -154,24 +170,19 @@ impl App {
         if self.email.show_drafts {
             return self.draft_rows(ui);
         }
-        if self.email.all_folders {
-            return self.folder_list(ui);
-        }
-        if widgets::search(ui, &look, "Look for an email", &mut self.email.search, false) {
-            self.search_email();
-        }
-        if self.email.searching && widgets::button(ui, &look, None, "Show everything again", Style::Outline).clicked() {
-            let folder = self.email.folder.clone();
-            self.show_email_folder(&folder);
+        if self.email.searching {
+            let text = format!("Looking for “{}”", self.email.search.trim());
+            widgets::words(ui, &look, &text);
         }
         self.troubles(ui);
         self.letter_rows(ui);
-        ui.add_space(8.0);
-        let about = self.email.shown.clone();
-        if let Some(address) = about {
-            if widgets::button(ui, &look, Some(Icon::Settings), "Change this account", Style::Outline).clicked() {
-                self.email.about = self.email.account(&address).cloned();
-            }
+    }
+
+    pub fn find_email(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        if widgets::search(ui, &look, "Type a word from it, or who sent it", &mut self.email.search, false) {
+            self.search_email();
+            self.sheets.pop();
         }
     }
 
@@ -207,9 +218,6 @@ impl App {
                 self.add_account();
             }
         });
-        if let Some(address) = &self.email.shown {
-            widgets::words(ui, &look, address);
-        }
         if let Some(chosen) = chosen {
             self.show_account(chosen);
         }
@@ -227,7 +235,7 @@ impl App {
                 ui.ctx().accesskit_node_builder(shown.id, |node| node.set_selected(here));
                 shown.clicked()
             };
-            let plain = !self.email.show_drafts && !self.email.all_folders;
+            let plain = !self.email.show_drafts;
             if let Some(shown) = self.email.shown.clone() {
                 let folder = self.email.folder.clone();
                 if let Some(mailbox) = self.email.mailbox(&shown) {
@@ -244,16 +252,14 @@ impl App {
                         part(ui, &own.label, plain);
                     }
                 }
-                if part(ui, "More folders", self.email.all_folders) {
-                    self.email.all_folders = true;
-                    self.email.show_drafts = false;
+                if part(ui, "More folders", false) {
+                    self.open_sheet(Sheet::EmailFolders);
                 }
             } else if part(ui, "Inbox", plain) {
                 inbox = true;
             }
             if drafts > 0 && part(ui, &format!("Unfinished ({drafts})"), self.email.show_drafts) {
                 self.email.show_drafts = true;
-                self.email.all_folders = false;
             }
         });
         if inbox {
@@ -264,24 +270,17 @@ impl App {
         }
     }
 
-    fn folder_list(&mut self, ui: &mut Ui) {
+    pub fn folder_list(&mut self, ui: &mut Ui) {
         let look = self.look;
         let Some(address) = self.email.shown.clone() else { return };
         let folders = self.email.mailbox(&address).map(|mailbox| mailbox.folders.clone()).unwrap_or_default();
-        let mut open = None;
-        widgets::subheading(ui, &look, "All your folders");
-        widgets::panel(ui, &look, |ui| {
-            for folder in &folders {
-                if widgets::row(ui, &look, Icon::Folder, &folder.label, "", "Open").clicked() {
-                    open = Some(folder.name.clone());
-                }
-            }
-        });
-        if let Some(folder) = open {
-            return self.show_email_folder(&folder);
+        let tiles: Vec<_> = folders.iter().map(|folder| Tile { icon: Some(Icon::Folder), title: &folder.label, about: "", kind: Kind::Action("Open") }).collect();
+        if let Some(index) = layout::tiles(ui, &look, 210.0, 4, &tiles) {
+            self.show_email_folder(&folders[index].name);
+            return self.sheets.retain(|sheet| *sheet != Sheet::EmailFolders);
         }
         widgets::field(ui, &look, "Make a new folder called", &mut self.email.new_folder, 420.0, true);
-        if !self.email.new_folder.trim().is_empty() && widgets::button(ui, &look, None, "Make it", Style::Plain).clicked() {
+        if !self.email.new_folder.trim().is_empty() && widgets::button(ui, &look, None, "Make it", Style::Main).clicked() {
             self.make_folder();
         }
     }
@@ -362,48 +361,59 @@ impl App {
         if waiting {
             widgets::words(ui, &look, "Looking for anything newer…");
         }
+        // As many as there is room for. The rest are on this mailbox's next page.
+        let columns = layout::columns(ui.available_width(), 400.0 * look.scale, ui.spacing().item_spacing.x, rows.len(), 3);
+        let shown = columns * layout::rows_that_fit(ui, 70.0 * look.scale + 22.0, 3, 74.0);
+        let parts = rows.len().div_ceil(shown);
+        let part = self.email.part.min(parts - 1);
+        let these = &rows[part * shown..(part * shown + shown).min(rows.len())];
         let mut open = None;
-        widgets::panel(ui, &look, |ui| {
-            ui.spacing_mut().item_spacing.y = 8.0;
-            for (address, label, place, glance) in &rows {
-                let who = if sent { format!("To {}", glance.to.shown()) } else { glance.from.shown().to_owned() };
-                let mut about = when(glance.date);
-                for (on, word) in [(glance.files, "has a file"), (glance.answered, "you replied")] {
-                    if on {
-                        about += &format!(", {word}");
-                    }
+        layout::blocks(ui, &look, these.len(), 400.0, 3, |ui, index, width| {
+            let (address, label, place, glance) = &these[index];
+            let who = if sent { format!("To {}", glance.to.shown()) } else { glance.from.shown().to_owned() };
+            let mut about = when(glance.date);
+            for (on, word) in [(glance.files, "has a file"), (glance.answered, "you replied")] {
+                if on {
+                    about += &format!(", {word}");
                 }
-                if !label.is_empty() {
-                    about += &format!(", in {label}");
-                }
-                let subject = if glance.subject.trim().is_empty() { "No subject" } else { glance.subject.trim() };
-                if widgets::letter(ui, &look, &who, subject, &about, glance.new).clicked() {
-                    open = Some((address.clone(), place.clone(), glance.clone()));
-                }
+            }
+            if !label.is_empty() {
+                about += &format!(", in {label}");
+            }
+            let subject = if glance.subject.trim().is_empty() { "No subject" } else { glance.subject.trim() };
+            if widgets::letter(ui, &look, &who, subject, &about, glance.new, width).clicked() {
+                open = Some((address.clone(), place.clone(), glance.clone()));
             }
         });
         if let Some((address, place, glance)) = open {
             return self.read_email(&address, place, glance);
         }
-        match pages {
-            _ if many => widgets::words(ui, &look, "These are the newest. For older ones, choose one of your addresses at the top."),
-            Some((number, pages)) if pages > 1 => {
-                let mut turn = None;
-                ui.horizontal_wrapped(|ui| {
-                    ui.set_row_height(56.0);
-                    if number > 0 && widgets::button(ui, &look, None, "Newer", Style::Plain).clicked() {
-                        turn = Some(number - 1);
+        let (number, pages) = pages.filter(|_| !many).unwrap_or((0, 1));
+        let (before, after) = (part > 0 || number > 0, part + 1 < parts || number + 1 < pages);
+        if before || after {
+            ui.horizontal_wrapped(|ui| {
+                ui.set_row_height(56.0);
+                if before && widgets::button(ui, &look, None, "Newer", Style::Plain).clicked() {
+                    if part > 0 {
+                        self.email.part = part - 1;
+                    } else {
+                        self.turn_to(number - 1);
+                        // The last part of it, whatever that turns out to be.
+                        self.email.part = usize::MAX;
                     }
-                    ui.label(RichText::new(format!("Page {} of {pages}", number + 1)).font(look.bold(20.0)).color(look.on_dark));
-                    if number + 1 < pages && widgets::button(ui, &look, None, "Older", Style::Plain).clicked() {
-                        turn = Some(number + 1);
-                    }
-                });
-                if let Some(page) = turn {
-                    self.turn_to(page);
                 }
-            }
-            _ => {}
+                if after && widgets::button(ui, &look, None, "Older", Style::Plain).clicked() {
+                    if part + 1 < parts {
+                        self.email.part = part + 1;
+                    } else {
+                        self.turn_to(number + 1);
+                        self.email.part = 0;
+                    }
+                }
+            });
+        }
+        if many && !after {
+            widgets::words(ui, &look, "These are the newest. For older ones, choose one of your addresses at the top.");
         }
     }
 
@@ -484,8 +494,7 @@ impl App {
             if !message.cc.is_empty() {
                 to += &format!(", with a copy to {}", list(&message.cc));
             }
-            widgets::ink(ui, &look, &format!("To: {to}"), 18.0, false);
-            widgets::ink(ui, &look, &when(message.date), 18.0, false);
+            widgets::ink(ui, &look, &format!("To: {to}, {}", when(message.date)), 18.0, false);
             ui.separator();
             for (index, file) in message.files.iter().enumerate() {
                 ui.horizontal_wrapped(|ui| {
@@ -646,17 +655,23 @@ impl App {
                 }
             });
         }
-        changed |= widgets::field(ui, &look, "To", &mut writing.draft.to, width, true).changed();
+        layout::beside(ui, &look, 330.0, 2, |ui, index| {
+            let width = ui.available_width() - 4.0;
+            changed |= if index == 0 { widgets::field(ui, &look, "To", &mut writing.draft.to, width, true) } else { widgets::field(ui, &look, "What is it about?", &mut writing.draft.subject, width, true) }.changed();
+        });
         changed |= suggestions(ui, &look, &people, &mut writing.draft.to);
         if writing.copies {
-            changed |= widgets::field(ui, &look, "Send a copy to", &mut writing.draft.cc, width, true).changed();
-            changed |= widgets::field(ui, &look, "Send a hidden copy to. Nobody else can see this.", &mut writing.draft.bcc, width, true).changed();
+            layout::beside(ui, &look, 330.0, 2, |ui, index| {
+                let width = ui.available_width() - 4.0;
+                changed |= if index == 0 { widgets::field(ui, &look, "Send a copy to", &mut writing.draft.cc, width, true) } else { widgets::field(ui, &look, "Send a hidden copy, seen by nobody else", &mut writing.draft.bcc, width, true) }.changed();
+            });
         } else if widgets::small(ui, &look, "Send copies too", look.navigation, look.on_dark).clicked() {
             writing.copies = true;
         }
-        changed |= widgets::field(ui, &look, "What is it about?", &mut writing.draft.subject, width, true).changed();
+        let after = 80.0 + 60.0 * look.scale + if writing.draft.quoted.is_empty() { 0.0 } else { 58.0 } + 68.0 * writing.draft.files.len() as f32;
         let name = ui.label(RichText::new("Your email").font(look.bold(18.0)).color(look.on_dark));
-        let edit = TextEdit::multiline(&mut writing.draft.body).font(look.text(22.0)).text_color(look.ink).margin(Margin::same(20)).desired_rows(9).desired_width(width);
+        let rows = layout::lines_that_fit(ui, &look, after);
+        let edit = TextEdit::multiline(&mut writing.draft.body).font(look.text(22.0)).text_color(look.ink).margin(Margin::same(20)).desired_rows(rows).desired_width(width);
         changed |= ui.add(edit).labelled_by(name.id).changed();
         if !writing.draft.quoted.is_empty() {
             let mut leave_out = false;
@@ -710,7 +725,7 @@ impl App {
             if widgets::button(ui, &look, Some(Icon::Mail), "Send", Style::Main).clicked() {
                 self.ask_to_send();
             }
-            if widgets::button(ui, &look, None, "Add a file or picture", Style::Plain).clicked() {
+            if widgets::button(ui, &look, None, "Add a file", Style::Plain).clicked() {
                 if let Some(writing) = &mut self.email.writing {
                     writing.choosing = true;
                     writing.search.clear();

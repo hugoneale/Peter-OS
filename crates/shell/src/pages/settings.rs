@@ -1,17 +1,18 @@
 use crate::{
     app::{App, Dialog},
+    layout::{self, Kind, Tile},
+    sheets::Sheet,
     theme::install_fonts,
     widgets::{self, Icon, Style},
 };
-use companion_ai::Service;
 use companion_core::{
+    browse::Cookies,
     intent::Page,
-    settings::{Background, Lettering, MenuColours, Profile, Settings, StartMode, Theme},
+    settings::{Background, Lettering, MenuColours, Profile, Settings, Spacing, StartMode, Theme},
 };
 use companion_platform as platform;
 use companion_voice::{Speech, VOICES, download};
-use eframe::egui::{Context, Event, ProgressBar, Ui, ViewportCommand};
-use std::time::{Duration, Instant};
+use eframe::egui::{Context, ProgressBar, Ui};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Part {
@@ -35,20 +36,183 @@ impl Part {
         (Self::Starting, Icon::Power, "Starting up", "Open Companion with the computer"),
     ];
 
-    fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         Self::ALL.iter().find(|part| part.0 == self).map_or("Settings", |part| part.2)
     }
 }
 
-fn pick<T: Copy + PartialEq>(ui: &mut Ui, look: &crate::theme::Look, options: &[(&str, &str, T)], value: &mut T) {
-    for (label, about, option) in options {
-        if widgets::choice(ui, look, label, about, value == option, true).clicked() {
-            *value = *option;
-        }
+/// Something with several answers. Settings shows the answer now on a block,
+/// and the others in a pop-up. Setup shows them all at once.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Group {
+    Quick,
+    Everything,
+    Writing,
+    Letters,
+    Spacing,
+    Theme,
+    Background,
+    Menu,
+    Voice,
+    Speed,
+    Quiet,
+    Cookies,
+}
+
+pub struct Choices {
+    pub title: &'static str,
+    icon: Icon,
+    about: &'static str,
+    /// A name, a few words about it, and whether it is the one in use.
+    options: Vec<(String, String, bool)>,
+    /// What to call an answer set by hand.
+    by_hand: String,
+}
+
+impl Choices {
+    pub fn now(&self) -> &str {
+        self.options.iter().find(|option| option.2).map_or(self.by_hand.as_str(), |option| option.0.as_str())
     }
 }
 
+const THEMES: [(&str, &str, Theme); 3] = [
+    ("Evening", "Dark blue with light writing. Restful for the eyes", Theme::Evening),
+    ("Daylight", "Light and airy with dark writing", Theme::Daylight),
+    ("Strong contrast", "Black and white, with clear edges", Theme::Strong),
+];
+const LETTERS: [(&str, &str, Lettering); 3] = [
+    ("Clear", "Made for people with low vision", Lettering::Clear),
+    ("Familiar", "Like the letters in most programs", Lettering::Familiar),
+    ("Dyslexia friendly", "Heavier at the bottom, so letters stay the right way up", Lettering::Dyslexia),
+];
+const MENUS: [(&str, &str, MenuColours); 3] = [
+    ("Pastel", "A soft colour for each place", MenuColours::Pastel),
+    ("Colour blind", "Only blues and yellows, which are the easiest to tell apart", MenuColours::ColourBlind),
+    ("Plain", "One colour for everything", MenuColours::Plain),
+];
+const SPACINGS: [(&str, &str, Spacing); 3] = [
+    ("Close together", "More fits on the screen", Spacing::Close),
+    ("Normal", "What most people like", Spacing::Normal),
+    ("Roomy", "Further apart, so it is harder to press the wrong thing", Spacing::Roomy),
+];
+const BACKGROUNDS: [(&str, &str, Background); 3] =
+    [("The farm", "Fields and trees", Background::Farm), ("Plain", "One calm colour", Background::Plain), ("My own picture", "The one you chose in Pictures", Background::Own)];
+const SPEEDS: [(&str, &str, i32); 3] = [("Slow", "", -5), ("Steady", "", -2), ("Normal", "", 0)];
+const QUIET: [(&str, &str, u32); 4] = [("1 minute", "", 1), ("2 minutes", "", 2), ("5 minutes", "", 5), ("10 minutes", "", 10)];
+const COOKIES: [(&str, &str, Cookies); 3] = [
+    ("Allow essential cookies only", "The best choice for most people. Advertisers can't use them to follow you", Cookies::Essential),
+    ("Accept all cookies", "The question goes away on more websites, but advertisers learn more about you", Cookies::Accept),
+    ("Ask me each time", "I show the question at the top of the page", Cookies::AskEachTime),
+];
+
+fn options<T: PartialEq>(list: &[(&str, &str, T)], now: &T) -> Vec<(String, String, bool)> {
+    list.iter().map(|(name, about, value)| ((*name).to_owned(), (*about).to_owned(), value == now)).collect()
+}
+
+fn sizes(list: &[(&str, f32)], now: f32) -> Vec<(String, String, bool)> {
+    list.iter().map(|(name, size)| ((*name).to_owned(), String::new(), (now - size).abs() < 0.01)).collect()
+}
+
 impl App {
+    pub fn group(&self, group: Group) -> Choices {
+        let settings = &self.settings;
+        let percent = |size: f32| format!("Set by hand, {:.0}%", size * 100.0);
+        let (title, icon, about, options, by_hand) = match group {
+            Group::Quick => {
+                let list = Profile::ALL.map(|profile| (profile.name(), profile.description(), profile));
+                ("Quick choice", Icon::Tick, "Changes several things at once.", options(&list, &settings.profile), String::new())
+            }
+            Group::Everything => ("Size of everything", Icon::Eye, "Writing, buttons and pictures together.", sizes(&Settings::ZOOMS, settings.zoom), percent(settings.zoom)),
+            Group::Writing => ("Size of the writing", Icon::Document, "Only the words.", sizes(&Settings::TEXT_SIZES, settings.text_scale), percent(settings.text_scale)),
+            Group::Letters => ("Shape of the letters", Icon::Document, "", options(&LETTERS, &settings.lettering), String::new()),
+            Group::Spacing => ("Space between things", Icon::Grid, "", options(&SPACINGS, &settings.spacing), String::new()),
+            Group::Theme => ("Theme", Icon::Palette, "", options(&THEMES, &settings.theme), String::new()),
+            Group::Background => {
+                let mut list = options(&BACKGROUNDS, &settings.background);
+                if settings.own_picture.is_none() {
+                    list.pop();
+                }
+                ("Background", Icon::Photo, "To use your own, open it in Pictures and press Use as my background.", list, String::new())
+            }
+            Group::Menu => ("Colours of the list on the left", Icon::Palette, "", options(&MENUS, &settings.menu), String::new()),
+            Group::Voice => {
+                let list = VOICES.iter().map(|voice| (voice.name.to_owned(), voice.about.to_owned(), settings.voice == voice.name)).collect();
+                ("Who I sound like", Icon::Speaker, "", list, String::new())
+            }
+            Group::Speed => ("How fast I speak", Icon::Speaker, "", options(&SPEEDS, &settings.speech_rate), "Your own".into()),
+            Group::Quiet => ("Lock when nothing is pressed for", Icon::Lock, "Private screens lock by themselves.", options(&QUIET, &settings.lock_minutes), format!("{} minutes", settings.lock_minutes)),
+            Group::Cookies => ("When a website asks about cookies", Icon::Globe, "Cookies let a website remember you.", options(&COOKIES, &settings.cookies), "Not chosen yet".into()),
+        };
+        Choices { title, icon, about, options, by_hand }
+    }
+
+    fn choose(&mut self, group: Group, index: usize) {
+        let settings = &mut self.settings;
+        match group {
+            Group::Quick => settings.apply_profile(Profile::ALL[index]),
+            Group::Everything => settings.zoom = Settings::ZOOMS[index].1,
+            Group::Writing => settings.text_scale = Settings::TEXT_SIZES[index].1,
+            Group::Letters => settings.lettering = LETTERS[index].2,
+            Group::Spacing => settings.spacing = SPACINGS[index].2,
+            Group::Theme => settings.theme = THEMES[index].2,
+            Group::Background => settings.background = BACKGROUNDS[index].2,
+            Group::Menu => settings.menu = MENUS[index].2,
+            Group::Voice => settings.voice = VOICES[index].name.into(),
+            Group::Speed => settings.speech_rate = SPEEDS[index].2,
+            Group::Quiet => settings.lock_minutes = QUIET[index].2,
+            Group::Cookies => settings.cookies = COOKIES[index].2,
+        }
+    }
+
+    /// All the answers, each on a block. Pressing one tries it straight away.
+    pub fn group_choices(&mut self, ui: &mut Ui, group: Group) {
+        let look = self.look;
+        let choices = self.group(group);
+        if !choices.about.is_empty() {
+            widgets::words(ui, &look, choices.about);
+        }
+        let tiles: Vec<_> = choices.options.iter().map(|(title, about, on)| Tile { icon: None, title, about, kind: Kind::Choice(*on) }).collect();
+        let least = if choices.options.iter().all(|option| option.1.is_empty()) { 140.0 } else { 215.0 };
+        if let Some(index) = layout::tiles(ui, &look, least, 5, &tiles) {
+            self.choose(group, index);
+        }
+        let by_hand = match group {
+            Group::Everything => &mut self.settings.zoom,
+            Group::Writing => &mut self.settings.text_scale,
+            _ => return,
+        };
+        if !self.sheets.is_empty() {
+            widgets::words(ui, &look, "Or a little at a time:");
+            ui.horizontal(|ui| {
+                ui.set_row_height(56.0);
+                if widgets::button(ui, &look, None, "Smaller by a little", Style::Outline).clicked() {
+                    *by_hand = Settings::nudge(*by_hand, false);
+                }
+                ui.label(eframe::egui::RichText::new(format!("{:.0}%", *by_hand * 100.0)).font(look.bold(24.0)).color(look.on_dark));
+                if widgets::button(ui, &look, None, "Bigger by a little", Style::Outline).clicked() {
+                    *by_hand = Settings::nudge(*by_hand, true);
+                }
+            });
+        }
+    }
+
+    /// The answers there are now, on blocks. In setup, everything to choose from.
+    pub fn groups(&mut self, ui: &mut Ui, groups: &[Group]) {
+        let look = self.look;
+        if !self.settings.setup_done {
+            for group in groups {
+                widgets::subheading(ui, &look, self.group(*group).title);
+                self.group_choices(ui, *group);
+            }
+            return;
+        }
+        let all: Vec<_> = groups.iter().map(|group| self.group(*group)).collect();
+        let tiles: Vec<_> = all.iter().map(|one| Tile { icon: Some(one.icon), title: one.title, about: "", kind: Kind::Now(one.now()) }).collect();
+        if let Some(index) = layout::tiles(ui, &look, 270.0, 3, &tiles) {
+            self.open_sheet(Sheet::Choose(groups[index]));
+        }
+    }
+
     pub fn open_settings(&mut self, part: Part, ctx: &Context) {
         self.go(Page::Settings, ctx);
         self.settings_part = Some(part);
@@ -57,7 +221,9 @@ impl App {
     pub fn settings_page(&mut self, ui: &mut Ui) {
         let look = self.look;
         if let Some(part) = self.settings_part {
-            if !self.pin.is_showing_code() && widgets::button(ui, &look, None, "Back to Settings", Style::Outline).clicked() {
+            if self.pin.is_showing_code() {
+                widgets::heading(ui, &look, part.title());
+            } else if widgets::heading_with_back(ui, &look, part.title(), 34.0, "Back to Settings") {
                 self.settings_part = None;
                 self.pin = Default::default();
             }
@@ -65,16 +231,9 @@ impl App {
         }
         widgets::heading(ui, &look, "Settings");
         widgets::words(ui, &look, "Choose what you would like to change. Changes are saved for you.");
-        ui.add_space(6.0);
-        let width = (ui.available_width() - 14.0) / 2.0;
-        for row in Part::ALL.chunks(2) {
-            ui.horizontal_top(|ui| {
-                for (part, icon, title, about) in row {
-                    if widgets::card(ui, &look, *icon, title, about, width).clicked() {
-                        self.settings_part = Some(*part);
-                    }
-                }
-            });
+        let tiles = Part::ALL.map(|(_, icon, title, about)| Tile { icon: Some(icon), title, about, kind: Kind::Open });
+        if let Some(index) = layout::tiles(ui, &look, 260.0, 4, &tiles) {
+            self.settings_part = Some(Part::ALL[index].0);
         }
         ui.add_space(8.0);
         let label = format!("Go back to {}", platform::NORMAL_DESKTOP);
@@ -85,26 +244,32 @@ impl App {
 
     /// One group of settings. Setup shows the same ones.
     pub fn settings_part_page(&mut self, ui: &mut Ui, part: Part) {
-        let look = self.look;
         let ctx = ui.ctx().clone();
         let before = self.settings.clone();
-        widgets::heading(ui, &look, part.title());
         match part {
             Part::Reading => self.reading_section(ui),
-            Part::Looks => self.looks_section(ui),
+            Part::Looks => self.groups(ui, &[Group::Theme, Group::Background, Group::Menu]),
             Part::Voice => self.voice_section(ui),
-            Part::Assistant => self.assistant_section(ui),
+            Part::Assistant => self.ai_page(ui),
             Part::Privacy => self.pin_section(ui),
             Part::Backups => self.backup_section(ui),
             Part::Starting => self.starting_section(ui),
         }
-        if self.settings == before {
+        self.settle_settings(&before, &ctx);
+    }
+
+    /// Saves and shows whatever has just been changed.
+    pub fn settle_settings(&mut self, before: &Settings, ctx: &Context) {
+        if self.settings == *before {
             return;
         }
         if self.settings.lettering != before.lettering {
-            install_fonts(&ctx, self.settings.lettering);
+            install_fonts(ctx, self.settings.lettering);
         }
-        self.settings_changed(&ctx);
+        self.settings_changed(ctx);
+        if self.settings.cookies != before.cookies {
+            self.web.set_cookies(self.settings.cookies);
+        }
         if self.settings.speak && !before.speak {
             self.say("I will read my messages aloud from now on.");
         } else if before.speak && !self.settings.speak {
@@ -116,66 +281,29 @@ impl App {
 
     fn reading_section(&mut self, ui: &mut Ui) {
         let look = self.look;
-        widgets::words(ui, &look, "Press a choice to try it. It changes straight away.");
-        widgets::subheading(ui, &look, "Quick choice");
-        for profile in Profile::ALL {
-            if widgets::choice(ui, &look, profile.name(), profile.description(), self.settings.profile == profile, true).clicked() {
-                self.settings.apply_profile(profile);
-            }
+        if !self.settings.setup_done {
+            widgets::words(ui, &look, "Press a choice to try it. It changes straight away.");
+            return self.groups(ui, &[Group::Quick, Group::Writing, Group::Letters]);
         }
-        widgets::subheading(ui, &look, "Size of the writing");
-        for (label, size) in Settings::TEXT_SIZES {
-            if widgets::choice(ui, &look, label, "", (self.settings.text_scale - size).abs() < 0.01, true).clicked() {
-                self.settings.text_scale = size;
-            }
-        }
-        widgets::subheading(ui, &look, "Shape of the letters");
-        let letters = [
-            ("Clear", "Made for people with low vision", Lettering::Clear),
-            ("Familiar", "Like the letters in most programs", Lettering::Familiar),
-            ("Dyslexia friendly", "Heavier at the bottom, so letters stay the right way up", Lettering::Dyslexia),
+        widgets::words(ui, &look, "Press a block to change it.");
+        self.groups(ui, &[Group::Quick, Group::Everything, Group::Writing, Group::Letters, Group::Spacing]);
+        let name = self.settings.name.trim().to_owned();
+        let tiles = [
+            Tile { icon: Some(Icon::Help), title: "Instructions on every screen", about: "Tells you where you are and what to do next", kind: Kind::Switch(self.settings.guided) },
+            Tile { icon: Some(Icon::Home), title: "What I call you", about: "", kind: Kind::Now(if name.is_empty() { "Nothing yet" } else { &name }) },
         ];
-        pick(ui, &look, &letters, &mut self.settings.lettering);
-        widgets::subheading(ui, &look, "More help");
-        if widgets::choice(ui, &look, "Instructions on every screen", "Tells you where you are and what to do next", self.settings.guided, false).clicked() {
-            self.settings.guided = !self.settings.guided;
+        match layout::tiles(ui, &look, 270.0, 3, &tiles) {
+            Some(0) => self.settings.guided = !self.settings.guided,
+            Some(_) => self.open_sheet(Sheet::Name),
+            None => {}
         }
-        if self.settings.setup_done {
-            widgets::field(ui, &look, "What should I call you?", &mut self.settings.name, 460.0, true);
-        }
-    }
-
-    fn looks_section(&mut self, ui: &mut Ui) {
-        let look = self.look;
-        widgets::subheading(ui, &look, "Theme");
-        let themes = [
-            ("Evening", "Dark blue with light writing. Restful for the eyes", Theme::Evening),
-            ("Daylight", "Light and airy with dark writing", Theme::Daylight),
-            ("Strong contrast", "Black and white, with clear edges", Theme::Strong),
-        ];
-        pick(ui, &look, &themes, &mut self.settings.theme);
-        widgets::subheading(ui, &look, "Background");
-        let mut backgrounds = vec![("The farm", "Fields and trees", Background::Farm), ("Plain", "One calm colour", Background::Plain)];
-        if self.settings.own_picture.is_some() {
-            backgrounds.push(("My own picture", "The one you chose in Pictures", Background::Own));
-        }
-        pick(ui, &look, &backgrounds, &mut self.settings.background);
-        if self.settings.own_picture.is_none() {
-            widgets::words(ui, &look, "To use your own, open it in Pictures and press Use as my background.");
-        }
-        widgets::subheading(ui, &look, "Colours of the list on the left");
-        let menus = [
-            ("Pastel", "A soft colour for each place", MenuColours::Pastel),
-            ("Colour blind", "Only blues and yellows, which are the easiest to tell apart", MenuColours::ColourBlind),
-            ("Plain", "One colour for everything", MenuColours::Plain),
-        ];
-        pick(ui, &look, &menus, &mut self.settings.menu);
     }
 
     fn voice_section(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        if widgets::choice(ui, &look, "Read aloud", "I speak my messages. They are always written too", self.settings.speak, false).clicked() {
+        let aloud = Tile { icon: Some(Icon::Speaker), title: "Read aloud", about: "I speak my messages. They are always written too", kind: Kind::Switch(self.settings.speak) };
+        if layout::tiles(ui, &look, 400.0, 1, &[aloud]).is_some() {
             self.settings.speak = !self.settings.speak;
         }
         if Speech::POSSIBLE && !self.speech.is_ready() {
@@ -194,212 +322,10 @@ impl App {
             });
         }
         if self.speech.is_ready() {
-            widgets::subheading(ui, &look, "Who I sound like");
-            for voice in VOICES {
-                if widgets::choice(ui, &look, voice.name, voice.about, self.settings.voice == voice.name, true).clicked() {
-                    self.settings.voice = voice.name.into();
-                }
-            }
-        }
-        widgets::subheading(ui, &look, "How fast I speak");
-        pick(ui, &look, &[("Slow", "", -5), ("Steady", "", -2), ("Normal", "", 0)], &mut self.settings.speech_rate);
-    }
-
-    fn assistant_section(&mut self, ui: &mut Ui) {
-        let look = self.look;
-        let ctx = ui.ctx().clone();
-        widgets::words(ui, &look, "An AI can chat with you and answer questions. Everything else here works without one.");
-        widgets::subheading(ui, &look, "Who should help you?");
-        let services = self.brain.services.list.clone();
-        let on = self.brain.services.on;
-        for service in &services {
-            let here = on && self.brain.services.current == service.id;
-            if widgets::choice(ui, &look, &service.name, service.about(), here, true).clicked() && !here {
-                self.use_service(Some(&service.id), &ctx);
-            }
-        }
-        if widgets::choice(ui, &look, "No AI", "I will use simple built-in answers only", !on, true).clicked() {
-            self.use_service(None, &ctx);
-        }
-        if self.brain.form.adding {
-            self.add_service_form(ui, &ctx);
-        } else if widgets::button(ui, &look, None, "Add another service", Style::Outline).clicked() {
-            self.brain.form.adding = true;
-        }
-        let Some(service) = self.brain.services.current().filter(|_| on).cloned() else { return };
-        self.privacy_choice(ui, &service);
-        if self.brain.services.has_agreed() {
-            self.connect_section(ui, &ctx, &service);
-        }
-        if !service.is_built_in() && widgets::button(ui, &look, None, &format!("Remove {}", service.name), Style::Outline).clicked() {
-            self.remove_service(&ctx);
-        }
-    }
-
-    fn privacy_choice(&mut self, ui: &mut Ui, service: &Service) {
-        let look = self.look;
-        let name = &service.name;
-        widgets::subheading(ui, &look, "What it may see");
-        widgets::panel(ui, &look, |ui| {
-            let lines = if service.is_local() {
-                vec![format!("{name} runs on this computer, so nothing you say to it leaves here.")]
-            } else {
-                vec![
-                    format!("What you type or say to me is sent to {name}, with the name of the screen you are on."),
-                    "Web pages you ask about are read too, but not your bank, email or websites you sign in to, unless you say yes.".into(),
-                    "Your letters, file names and money totals are sent only if you say yes each time.".into(),
-                    "Your name, your PIN, your passwords, your keys and your photographs are never sent.".into(),
-                    format!("{name} has its own rules about what it keeps. You can read them on its website."),
-                ]
-            };
-            for line in lines {
-                widgets::ink(ui, &look, &line, 20.0, false);
-            }
-        });
-        if !service.is_local() {
-            let agreed = self.brain.services.has_agreed();
-            if widgets::choice(ui, &look, "I understand and agree", "You can turn this off at any time", agreed, false).clicked() {
-                self.agree(!agreed);
-            }
-        }
-        let toggle = |ui: &mut Ui, label: &str, about: &str, value: &mut bool| {
-            if widgets::choice(ui, &look, label, about, *value, false).clicked() {
-                *value = !*value;
-            }
-        };
-        toggle(ui, "Read web pages", "The words on the page you have open in SafeSerf, when you ask about it", &mut self.settings.ai_reads_web);
-        toggle(ui, "Look at web pages", "A picture of the page too. I will ask you each time", &mut self.settings.ai_sees_web);
-    }
-
-    fn connect_section(&mut self, ui: &mut Ui, ctx: &Context, service: &Service) {
-        let look = self.look;
-        widgets::subheading(ui, &look, &format!("Connect to {}", service.name));
-        if let Some(note) = service.note().filter(|_| !self.brain.has_key()) {
-            widgets::words(ui, &look, note);
-        }
-        if self.brain.is_checking() {
-            widgets::words(ui, &look, "Checking…");
-        } else if let Some(result) = &self.brain.checked {
-            widgets::words(ui, &look, match result { Ok(text) | Err(text) => text });
-        }
-        if service.is_local() {
-            if widgets::button(ui, &look, None, "Check the connection", Style::Main).clicked() {
-                self.check_service(ctx);
-            }
-        } else if self.brain.has_key() {
-            ui.horizontal_wrapped(|ui| {
-                if widgets::button(ui, &look, None, "Check the connection", Style::Main).clicked() {
-                    self.check_service(ctx);
-                }
-                if widgets::button(ui, &look, None, if service.only_signs_in() { "Remove my sign-in" } else { "Remove my key" }, Style::Outline).clicked() {
-                    self.remove_key();
-                }
-            });
+            self.groups(ui, &[Group::Voice, Group::Speed]);
         } else {
-            if service.can_sign_in() {
-                if self.brain.login.is_some() {
-                    widgets::words(ui, &look, "Waiting for you to finish signing in…");
-                    if widgets::button(ui, &look, None, "Cancel", Style::Outline).clicked() {
-                        self.brain.login = None;
-                    }
-                } else if widgets::button(ui, &look, None, &format!("Sign in to {}", service.name), Style::Main).clicked() {
-                    self.sign_in(ctx);
-                }
-                if service.only_signs_in() {
-                    return;
-                }
-                widgets::words(ui, &look, "Or use a key instead:");
-            }
-            if let Some(page) = service.key_page() {
-                let style = if service.can_sign_in() { Style::Outline } else { Style::Main };
-                if widgets::button(ui, &look, Some(Icon::Globe), &format!("Get a key from {}", service.name), style).clicked() {
-                    let title = format!("Get a key from {}", service.name);
-                    let help = "Sign in, make a key, then press its Copy button. I will do the rest.";
-                    if !self.web.open_popup(page, &title, help, true, ctx) {
-                        match platform::open_web(page) {
-                            Ok(()) => self.say("Sign in on that page, make a key and copy it. Then press the Home button to come back here."),
-                            Err(why) => self.say(why),
-                        }
-                    }
-                }
-            }
-            let field = widgets::secret(ui, &look, "Or put a key here", &mut self.brain.form.key, 620.0);
-            let pasted = self.brain.form.pasting.is_some().then(|| {
-                ui.input(|i| i.events.iter().find_map(|event| if let Event::Paste(text) = event { Some(text.trim().to_owned()) } else { None }))
-            });
-            if let Some(Some(key)) = pasted {
-                // One press does it all: paste, connect and check.
-                self.brain.form.pasting = None;
-                self.use_key(key, ctx);
-            } else if self.brain.form.pasting.is_some_and(|at| at.elapsed() > Duration::from_secs(1)) {
-                self.brain.form.pasting = None;
-                self.say("Nothing has been copied yet. Press the Copy button beside your key first, then come back and press Paste my key.");
-            }
-            ui.horizontal_wrapped(|ui| {
-                if widgets::button(ui, &look, Some(Icon::Document), "Paste my key", Style::Main).clicked() {
-                    self.brain.form.pasting = Some(Instant::now());
-                    field.request_focus();
-                    ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
-                }
-                if !self.brain.form.key.is_empty() && widgets::button(ui, &look, None, "Connect", Style::Plain).clicked() {
-                    let key = std::mem::take(&mut self.brain.form.key);
-                    self.use_key(key, ctx);
-                }
-            });
+            self.groups(ui, &[Group::Speed]);
         }
-        self.model_choice(ui, service);
-        let asked = self.brain.services.asked;
-        widgets::words(ui, &look, &format!("Questions sent this month: {asked}. Simple requests are answered here and cost nothing."));
-    }
-
-    fn model_choice(&mut self, ui: &mut Ui, service: &Service) {
-        let look = self.look;
-        widgets::subheading(ui, &look, "Model");
-        widgets::words(ui, &look, "This is the AI's brain. The one already chosen suits most people.");
-        let mut models = self.brain.models.clone();
-        if !service.model.is_empty() && !models.contains(&service.model) {
-            models.insert(0, service.model.clone());
-        }
-        let all = models.len();
-        if !self.brain.form.all_models && all > 6 {
-            models.truncate(6);
-            if !models.contains(&service.model) {
-                models[5] = service.model.clone();
-            }
-        }
-        for model in &models {
-            if widgets::choice(ui, &look, model, "", *model == service.model, true).clicked() {
-                self.use_model(model);
-                self.say("I will use that model from now on.");
-            }
-        }
-        if all > 6 {
-            let label = if self.brain.form.all_models { "Show fewer".to_owned() } else { format!("Show all {all} models") };
-            if widgets::button(ui, &look, None, &label, Style::Outline).clicked() {
-                self.brain.form.all_models = !self.brain.form.all_models;
-            }
-        }
-        widgets::field(ui, &look, "Or type the name of another model", &mut self.brain.form.model, 620.0, true);
-        if !self.brain.form.model.trim().is_empty() && widgets::button(ui, &look, None, "Use this model", Style::Plain).clicked() {
-            let model = std::mem::take(&mut self.brain.form.model);
-            self.use_model(&model);
-        }
-    }
-
-    fn add_service_form(&mut self, ui: &mut Ui, ctx: &Context) {
-        let look = self.look;
-        widgets::subheading(ui, &look, "Add another service");
-        widgets::words(ui, &look, "For a helper. Any service that works like OpenAI's will do, such as Mistral.");
-        widgets::field(ui, &look, "Name", &mut self.brain.form.name, 620.0, true);
-        widgets::field(ui, &look, "API address, such as https://api.example.com/v1", &mut self.brain.form.address, 620.0, true);
-        ui.horizontal_wrapped(|ui| {
-            if widgets::button(ui, &look, None, "Add it", Style::Main).clicked() {
-                self.add_service(ctx);
-            }
-            if widgets::button(ui, &look, None, "Cancel", Style::Outline).clicked() {
-                self.brain.form = Default::default();
-            }
-        });
     }
 
     pub fn replace_desktop_choice(&mut self, ui: &mut Ui, starts: bool) {

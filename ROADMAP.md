@@ -11,8 +11,9 @@ Small releases, each usable on its own.
 | 0.5 (done) | Email inside Companion for BT, Gmail, Outlook, Yahoo and others, with several accounts to switch between. Automatic locking. The print window. Our own document viewer |
 | 0.6 (done) | My Money as a full budget program, with the bank's own website beside it. "Is this a scam?" |
 | 0.6.1 (done) | Faster email that checks by itself and opens emails it has already fetched at once |
-| 0.6.2 | Every screen laid out again. Blocks across the width instead of long rows, less scrolling, one pop-up at a time that remembers where you were, your own size and spacing, and no gaps or squashed parts at any window size. The AI connections screen is the pattern: a grid of companies, each showing in words and a sign whether it is connected and chosen |
+| 0.6.2 (done) | Every screen laid out again. Blocks across the width instead of long rows, less scrolling, one pop-up at a time that remembers where you were, your own size and spacing, and no gaps or squashed parts at any window size. The AI connections screen is the pattern: a grid of companies, each showing in words and a sign whether it is connected and chosen |
 | 0.6.3 | One shared layer under every screen for layout, reading aloud, screen readers and other needs, including web pages. AI connections by MCP, always behind the same question. Context managers: passive for what is on the screen, active for what the AI looks up |
+| 0.6.4 | Typing help that works everywhere, from the address bar to letters. Pressing any text box opens it in full, in very large type, on top of everything, with big Enter and Close buttons. Suggested words, a list of suggestions under every search, and Tab to accept one. One dictionary for the whole app |
 | 0.7 | Weather and a weather journal. News. Calendar and reminders, with what is coming up shown on Home. Simple photo editor |
 | 0.8 | Letters, spreadsheets and slides, on LibreOffice's engine behind our own simple screens |
 | 0.9 | Trusted helper, video calls, and simple controls for Wi-Fi and volume |
@@ -20,6 +21,7 @@ Small releases, each usable on its own.
 | 0.11 | Pictures again: numbered pages, sections, folders, drag and drop |
 | 0.12 | Smart search, and Home that turns into a conversation |
 | 0.13 | Our own music and video player, made for older and disabled people. Very large controls, subtitles, clearer speech, and carrying on from where it was left |
+| 0.14 | Games: sudoku, crosswords, word searches and more, made in a moment at the difficulty wanted, played on the screen or printed in large type |
 | Last | A full regression test of the whole app |
 
 ## Last of all: the full regression test
@@ -38,6 +40,22 @@ with a real mouse and keyboard, and must do what that person would expect:
   the user has said so.
 - A report of what was tested, what was only simulated, and what has to be tried
   on a real computer with real accounts.
+
+## Typing help (0.6.4)
+
+- **The large typing box** shows everything in the box at once, so nobody needs
+  the arrow keys to read a long address. Enter does what Enter does in that box.
+  Close, or Escape, goes back and keeps what was typed.
+- **Suggestions** come from words used before, the dictionary, contacts, files,
+  favourites and past searches. They stay on this computer.
+- **Tab** accepts a suggestion only while one is showing. Otherwise it moves to
+  the next box, as people who use the keyboard or a screen reader expect.
+- **The dictionary** marks words it does not know, offers spellings, and has "Add
+  to dictionary". The list is changed in Settings and is used by every box.
+- **Never in private boxes.** Passwords, PINs, keys and anything on a bank's page
+  are not suggested, checked or remembered.
+- **Live suggestions from the search company** send each letter as it is typed, so
+  they are a choice in Settings that starts switched off.
 
 ## A rule for the whole app
 

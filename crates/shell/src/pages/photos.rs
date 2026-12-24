@@ -1,6 +1,7 @@
 use super::files::day;
 use crate::{
     app::{App, Dialog},
+    layout,
     widgets::{self, Icon, Style},
 };
 use companion_core::{
@@ -8,7 +9,7 @@ use companion_core::{
     files::{Item, Kind},
 };
 use eframe::egui::{
-    self, ColorImage, Context, Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui,
+    self, ColorImage, Context, Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2,
     WidgetInfo, vec2,
 };
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
@@ -55,7 +56,6 @@ enum Naming {
     Rename,
 }
 
-const PER_PAGE: usize = 6;
 const SMALL: u32 = 480;
 const LARGE: u32 = 2400;
 
@@ -199,7 +199,11 @@ impl App {
 
     fn photo_grid(&mut self, ui: &mut Ui, photos: &[Item]) {
         let look = self.look;
-        let pages = photos.len().div_ceil(PER_PAGE);
+        // Measured where the pictures begin, one drawing ago.
+        let place = egui::Id::unique("photo grid");
+        let (columns, rows, size) = ui.data(|data| data.get_temp(place)).unwrap_or((3, 2, vec2(300.0, 200.0)));
+        let many = columns * rows;
+        let pages = photos.len().div_ceil(many);
         self.photos.page = self.photos.page.min(pages - 1);
         let page = self.photos.page;
         let mut turn = page;
@@ -232,14 +236,18 @@ impl App {
                 }
             }
         });
-        let width = (ui.available_width() - 28.0) / 3.0;
-        let shown = &photos[page * PER_PAGE..photos.len().min((page + 1) * PER_PAGE)];
-        for row in shown.chunks(3) {
+        let now = layout::pictures(ui, &look, photos.len(), 0.0);
+        if now != (columns, rows, size) {
+            ui.data_mut(|data| data.insert_temp(place, now));
+            ui.ctx().request_repaint();
+        }
+        let shown = &photos[page * many..photos.len().min((page + 1) * many)];
+        for row in shown.chunks(columns) {
             ui.horizontal(|ui| {
                 for item in row {
                     let ticked = choosing.as_ref().map(|chosen| chosen.contains(&item.path));
                     let name = format!("Photograph {}, {}", item.name, day(item.changed));
-                    if self.thumbnail(ui, item, &name, width, ticked).clicked() {
+                    if self.thumbnail(ui, item, &name, size, ticked).clicked() {
                         match &mut choosing {
                             Some(chosen) if ticked == Some(true) => chosen.retain(|path| *path != item.path),
                             Some(chosen) => chosen.push(item.path.clone()),
@@ -258,9 +266,9 @@ impl App {
         }
     }
 
-    fn thumbnail(&mut self, ui: &mut Ui, item: &Item, name: &str, width: f32, ticked: Option<bool>) -> egui::Response {
+    fn thumbnail(&mut self, ui: &mut Ui, item: &Item, name: &str, size: Vec2, ticked: Option<bool>) -> egui::Response {
         let look = self.look;
-        let (rect, response) = ui.allocate_exact_size(vec2(width, width * 0.66), Sense::click());
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         response.widget_info(|| match ticked {
             Some(on) => WidgetInfo::selected(Role::CheckBox, true, on, name),
             None => WidgetInfo::labeled(Role::Button, true, name),
@@ -272,7 +280,7 @@ impl App {
             }
             state => {
                 let text = if matches!(state, Picture::Loading) { "Loading…" } else { &item.name };
-                let words = ui.painter().layout(text.to_owned(), look.text(18.0), look.on_dark, width - 24.0);
+                let words = ui.painter().layout(text.to_owned(), look.text(18.0), look.on_dark, size.x - 24.0);
                 ui.painter().galley(rect.center() - words.size() / 2.0, words, look.on_dark);
             }
         }
@@ -321,7 +329,9 @@ impl App {
 
     fn album_tiles(&mut self, ui: &mut Ui, albums: &[Album], action: &str) -> Option<Album> {
         let look = self.look;
-        let pages = albums.len().div_ceil(PER_PAGE).max(1);
+        let (columns, rows, size) = layout::pictures(ui, &look, albums.len(), 56.0 * look.scale);
+        let many = columns * rows.max(2);
+        let pages = albums.len().div_ceil(many).max(1);
         self.photos.page = self.photos.page.min(pages - 1);
         let page = self.photos.page;
         let mut turn = page;
@@ -337,19 +347,18 @@ impl App {
             });
         }
         let mut picked = None;
-        let width = (ui.available_width() - 28.0) / 3.0;
-        for row in albums.iter().skip(page * PER_PAGE).take(PER_PAGE).collect::<Vec<_>>().chunks(3) {
+        for row in albums.iter().skip(page * many).take(many).collect::<Vec<_>>().chunks(columns) {
             ui.horizontal_top(|ui| {
                 for album in row {
                     let count = crate::devices::files(album.count, "photograph", "photographs");
                     let name = format!("{action}{}, {count}", album.name);
                     ui.vertical(|ui| {
-                        ui.set_width(width);
+                        ui.set_width(size.x);
                         ui.spacing_mut().item_spacing.y = 3.0;
                         let response = match &album.cover {
-                            Some(cover) => self.thumbnail(ui, cover, &name, width, None),
+                            Some(cover) => self.thumbnail(ui, cover, &name, size, None),
                             None => {
-                                let (rect, response) = ui.allocate_exact_size(vec2(width, width * 0.66), Sense::click());
+                                let (rect, response) = ui.allocate_exact_size(size, Sense::click());
                                 response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
                                 ui.painter().rect_filled(rect, 10.0, look.navigation);
                                 Icon::Album.paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(64.0, 64.0)), look.on_dark);

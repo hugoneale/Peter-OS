@@ -24,6 +24,8 @@ pub struct Brain {
     pub login: Option<Login>,
     /// The result of the last check, in words.
     pub checked: Option<Result<String, String>>,
+    /// Whether an AI was in use, and which, before a new one was looked at.
+    pub before: Option<(bool, String)>,
     folder: PathBuf,
     key: Option<String>,
     opening_key: Waiting<(String, Option<String>)>,
@@ -52,8 +54,8 @@ pub struct ServiceForm {
     pub model: String,
     /// When Paste was pressed.
     pub pasting: Option<Instant>,
-    pub adding: bool,
-    pub all_models: bool,
+    /// Which page of the list of models is showing.
+    pub page: usize,
 }
 
 /// A key is used as it is. A ChatGPT sign-in may have to be renewed first.
@@ -75,6 +77,7 @@ impl Brain {
             models: Vec::new(),
             login: None,
             checked: None,
+            before: None,
             folder,
             key: None,
             opening_key: None,
@@ -107,10 +110,6 @@ impl Brain {
             ctx.request_repaint();
         });
         self.opening_key = Some(receive);
-    }
-
-    pub fn has_key(&self) -> bool {
-        self.key.is_some()
     }
 
     pub fn is_checking(&self) -> bool {
@@ -165,6 +164,8 @@ impl App {
     pub fn use_service(&mut self, id: Option<&str>, ctx: &Context) {
         self.brain.forget();
         self.brain.models.clear();
+        self.brain.form.page = 0;
+        self.brain.form.key.clear();
         self.brain.checked = None;
         self.brain.login = None;
         self.brain.services.on = id.is_some();
@@ -192,14 +193,19 @@ impl App {
         self.services_changed();
     }
 
-    pub fn add_service(&mut self, ctx: &Context) {
+    /// Returns whether it was added.
+    pub fn add_service(&mut self, ctx: &Context) -> bool {
         let form = &self.brain.form;
         match self.brain.services.add(&form.name, &form.address) {
             Ok(id) => {
                 self.brain.form = ServiceForm::default();
                 self.use_service(Some(&id), ctx);
+                true
             }
-            Err(why) => self.say(why),
+            Err(why) => {
+                self.say(why);
+                false
+            }
         }
     }
 
@@ -226,12 +232,26 @@ impl App {
         self.check_service(ctx);
     }
 
+    /// Notes whether the current one has been connected.
+    fn mark_connected(&mut self, connected: bool) {
+        let services = &mut self.brain.services;
+        if services.connected.contains(&services.current) != connected {
+            let id = services.current.clone();
+            services.connected.retain(|other| *other != id);
+            if connected {
+                services.connected.push(id);
+            }
+            self.services_changed();
+        }
+    }
+
     pub fn remove_key(&mut self) {
         self.brain.forget();
         let key = self.brain.key.take().unwrap_or_default();
         self.brain.checked = None;
         self.brain.models.clear();
         let (folder, id) = (self.brain.folder.clone(), self.brain.services.current.clone());
+        self.mark_connected(false);
         std::thread::spawn(move || {
             let _ = ai::keys::remove(&folder, &id);
             if id == ai::chatgpt::ID {
@@ -338,6 +358,10 @@ impl App {
             self.brain.opening_key = None;
             if id == self.brain.services.current && self.brain.key.is_none() {
                 self.brain.key = key;
+                let service = self.brain.services.current().is_some_and(Service::is_local);
+                if !service {
+                    self.mark_connected(self.brain.key.is_some());
+                }
             }
         }
         if let Some(result) = self.brain.checking.as_ref().and_then(|wait| wait.try_recv().ok()) {
@@ -351,6 +375,10 @@ impl App {
                 self.brain.models = models;
                 format!("{name} is connected.")
             });
+            // A key that is refused was never a connection. One that worked before is kept.
+            if result.is_ok() {
+                self.mark_connected(true);
+            }
             self.say(result.clone().unwrap_or_else(|why| why));
             self.brain.checked = Some(result);
         }

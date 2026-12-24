@@ -1,5 +1,8 @@
 use crate::{
     app::{App, Dialog},
+    layout::{self, Kind, Tile},
+    pages::settings::Group,
+    sheets::Sheet,
     widgets::{self, Icon, Style},
 };
 use companion_core::vault::{Unlock, Vault};
@@ -187,17 +190,18 @@ impl App {
         let ctx = ui.ctx().clone();
         widgets::subheading(ui, &look, "Locking by itself");
         let on = self.settings.lock_on_leaving;
-        if widgets::choice(ui, &look, "Lock as soon as I leave", "Email, My Money and your passwords lock when you go to another screen", on, false).clicked() {
-            self.settings.lock_on_leaving = !on;
-            self.settings_changed(&ctx);
-        }
-        widgets::words(ui, &look, "And if nothing is pressed for:");
-        for minutes in [1, 2, 5, 10] {
-            let label = if minutes == 1 { "1 minute".to_owned() } else { format!("{minutes} minutes") };
-            if widgets::choice(ui, &look, &label, "", self.settings.lock_minutes == minutes, true).clicked() {
-                self.settings.lock_minutes = minutes;
+        let quiet = self.group(Group::Quiet);
+        let tiles = [
+            Tile { icon: Some(Icon::Lock), title: "Lock as soon as I leave", about: "Email, My Money and your passwords lock when you go to another screen", kind: Kind::Switch(on) },
+            Tile { icon: Some(Icon::Lock), title: quiet.title, about: "", kind: Kind::Now(quiet.now()) },
+        ];
+        match layout::tiles(ui, &look, 320.0, 2, &tiles) {
+            Some(0) => {
+                self.settings.lock_on_leaving = !on;
                 self.settings_changed(&ctx);
             }
+            Some(_) => self.open_sheet(Sheet::Choose(Group::Quiet)),
+            None => {}
         }
     }
 

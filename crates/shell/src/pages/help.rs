@@ -1,5 +1,6 @@
 use crate::{
     app::App,
+    layout::{self, Kind, Tile},
     widgets::{self, Icon, Style},
 };
 use companion_core::intent::Page;
@@ -40,7 +41,7 @@ const LESSONS: [Lesson; 4] = [
         icon: Icon::Settings,
         steps: &[
             "Press Settings in the list on the left. Then press Size and reading.",
-            "Under Size of the writing, press the size that is easiest to read. It changes straight away.",
+            "Press Size of the writing, then the size that is easiest to read. It changes straight away.",
         ],
     },
     Lesson {
@@ -63,31 +64,27 @@ impl App {
         }
         widgets::heading(ui, &look, "Help");
         widgets::words(ui, &look, "You can't break anything by looking around. Home always brings you back.");
-        if widgets::button(ui, &look, None, "What was I doing?", Style::Main).clicked() {
-            self.what_was_i_doing(&ctx);
-            return;
-        }
-        if widgets::button(ui, &look, None, "Is this a scam?", Style::Plain).clicked() {
-            return self.check_for_scam(Default::default(), None, &ctx);
-        }
-        widgets::subheading(ui, &look, "Show me how");
-        let width = (ui.available_width() - 14.0) / 2.0;
-        for (row, lessons) in LESSONS.chunks(2).enumerate() {
-            ui.horizontal_top(|ui| {
-                for (column, lesson) in lessons.iter().enumerate() {
-                    if widgets::card(ui, &look, lesson.icon, lesson.title, lesson.about, width).clicked() {
-                        self.lesson = Some((row * 2 + column, 0));
-                        self.say(lesson.steps[0]);
-                    }
-                }
-            });
-        }
-        widgets::subheading(ui, &look, "Things you can ask me");
-        widgets::panel(ui, &look, |ui| {
-            for example in ["Show my pictures", "Is this a scam?", "Find the letter I wrote last Tuesday", "How much have I spent this month?", "Make the writing bigger", "Go back to the normal desktop"] {
-                widgets::ink(ui, &look, &format!("“{example}”"), 20.0, false);
+        let mut tiles = vec![
+            Tile { icon: Some(Icon::Home), title: "What was I doing?", about: "Goes back to the last thing you had open", kind: Kind::Open },
+            Tile { icon: Some(Icon::Lock), title: "Is this a scam?", about: "Check a message, a call or a website", kind: Kind::Open },
+        ];
+        tiles.extend(LESSONS.iter().map(|lesson| Tile { icon: Some(lesson.icon), title: lesson.title, about: lesson.about, kind: Kind::Open }));
+        match layout::tiles(ui, &look, 270.0, 3, &tiles) {
+            Some(0) => return self.what_was_i_doing(&ctx),
+            Some(1) => return self.check_for_scam(Default::default(), None, &ctx),
+            Some(index) => {
+                self.lesson = Some((index - 2, 0));
+                self.say(LESSONS[index - 2].steps[0]);
             }
-        });
+            None => {}
+        }
+        widgets::subheading(ui, &look, "Things you can ask me. Press one to try it");
+        const ASK: [&str; 6] = ["Show my pictures", "Is this a scam?", "Find the letter I wrote last Tuesday", "How much have I spent this month?", "Make the writing bigger", "Go back to the normal desktop"];
+        let quoted = ASK.map(|text| format!("“{text}”"));
+        let tiles: Vec<_> = quoted.iter().map(|text| Tile { icon: None, title: text, about: "", kind: Kind::Open }).collect();
+        if let Some(index) = layout::tiles(ui, &look, 270.0, 3, &tiles) {
+            self.request(ASK[index], &ctx);
+        }
     }
 
     fn show_lesson(&mut self, ui: &mut Ui, index: usize, step: usize) {

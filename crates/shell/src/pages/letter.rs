@@ -1,5 +1,6 @@
 use crate::{
     app::App,
+    layout,
     widgets::{self, Icon, Style},
 };
 use companion_core::{intent::today, letters};
@@ -84,11 +85,12 @@ impl App {
         } else {
             "It will save by itself when you start typing."
         };
+        let rows = layout::lines_that_fit(ui, &look, 72.0 + 40.0 * look.scale);
         let edit = TextEdit::multiline(&mut letter.text)
             .font(look.text(22.0))
             .text_color(look.ink)
             .margin(Margin::same(24))
-            .desired_rows(12)
+            .desired_rows(rows)
             .desired_width(width);
         let response = ui.add(edit);
         ui.ctx().accesskit_node_builder(response.id, |node| node.set_label("Your letter"));

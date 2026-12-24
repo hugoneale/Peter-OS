@@ -43,13 +43,13 @@ impl Service {
 
     pub fn about(&self) -> &'static str {
         match self.id.as_str() {
-            "groq" => "Free to start, and very quick",
-            "openrouter" => "Many models with one sign-in. Some are free",
-            "chatgpt" => "Sign in with your own ChatGPT. Needs a Plus or Pro plan",
-            "claude" => "Made by Anthropic. Needs a key, and you pay for what you use",
-            "openai" => "ChatGPT with a key instead. You pay for what you use",
-            "gemini" => "Made by Google. Needs a key with billing turned on",
-            "ollama" => "Private. Runs on this computer with the Ollama app",
+            "groq" => "Free to start, and quick",
+            "openrouter" => "Many models. Some are free",
+            "chatgpt" => "Sign in with a paid plan",
+            "claude" => "By Anthropic. Pay as you go",
+            "openai" => "ChatGPT by key. Pay as you go",
+            "gemini" => "By Google. Pay as you go",
+            "ollama" => "Private, on this computer",
             _ => "Added by you",
         }
     }
@@ -107,6 +107,8 @@ pub struct Services {
     pub list: Vec<Service>,
     /// Services the user has agreed may receive what they say and type.
     pub agreed: Vec<String>,
+    /// Services that have a key or a sign-in on this computer.
+    pub connected: Vec<String>,
     /// The month being counted, such as "2026-12", and questions asked in it.
     pub month: String,
     pub asked: u32,
@@ -119,6 +121,7 @@ impl Default for Services {
             current: "groq".into(),
             list: built_in(),
             agreed: Vec::new(),
+            connected: Vec::new(),
             month: String::new(),
             asked: 0,
         }
@@ -171,6 +174,7 @@ impl Services {
     pub fn remove(&mut self, id: &str) {
         self.list.retain(|service| service.id != id || service.is_built_in());
         self.agreed.retain(|agreed| *agreed != agreement(id));
+        self.connected.retain(|other| other != id);
         if self.current().is_none() {
             self.current = "groq".into();
         }

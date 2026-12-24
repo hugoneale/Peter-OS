@@ -1,6 +1,7 @@
 use super::{devices::kind_icon, files::day};
 use crate::{
     app::{App, greeting},
+    layout,
     pages::settings::Part,
     widgets::{self, Icon},
 };
@@ -18,11 +19,26 @@ impl App {
         let name = self.settings.name.trim();
         let hello = if name.is_empty() { format!("{}.", greeting()) } else { format!("{}, {name}.", greeting()) };
         let now = Local::now();
+        let (time, date) = (now.format("%-I:%M %p").to_string(), now.format("%A %-d %B %Y").to_string());
+        // The large clock needs room beside the greeting.
+        if ui.available_width() < 780.0 * look.scale.sqrt() {
+            ui.label(RichText::new(hello).font(look.bold(30.0)).color(look.on_dark));
+            ui.label(RichText::new(format!("{time}, {date}")).font(look.bold(22.0)).color(look.on_dark));
+        } else {
+            self.greeting_and_clock(ui, &hello, time, date);
+        }
+        ui.add_space(1.0);
+        self.home_search(ui, &ctx);
+        ui.add_space(1.0);
+        layout::beside(ui, &look, 330.0, 2, |ui, index| if index == 0 { self.recent_files(ui, &ctx) } else { self.notices(ui, &ctx) });
+    }
+
+    fn greeting_and_clock(&self, ui: &mut Ui, hello: &str, time: String, date: String) {
+        let look = self.look;
         ui.horizontal_top(|ui| {
             let width = ui.available_width();
             ui.vertical(|ui| {
                 ui.set_width(width * 0.44);
-                ui.add_space(8.0);
                 ui.label(RichText::new(hello).font(look.bold(38.0)).color(look.on_dark));
                 widgets::words(ui, &look, "What would you like to do?");
             });
@@ -30,28 +46,12 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 // Already very large, so it grows less than other words do.
                 let grow = 1.0 / look.scale.sqrt();
-                let time = now.format("%-I:%M %p").to_string();
                 ui.label(RichText::new(time).font(look.bold(92.0 * grow)).color(look.on_dark));
-                let date = now.format("%A %-d %B %Y").to_string();
                 // On one line, however large the writing is.
                 let size = 34.0 * grow;
                 let wide = ui.painter().layout_no_wrap(date.clone(), look.bold(size), look.on_dark).size().x;
                 let size = size * (ui.available_width() / wide).min(1.0) * if wide > ui.available_width() { 0.98 } else { 1.0 };
                 ui.label(RichText::new(date).font(look.bold(size)).color(look.on_dark));
-            });
-        });
-        ui.add_space(6.0);
-        self.home_search(ui, &ctx);
-        ui.add_space(6.0);
-        ui.horizontal_top(|ui| {
-            let width = (ui.available_width() - 14.0) / 2.0;
-            ui.vertical(|ui| {
-                ui.set_width(width);
-                self.recent_files(ui, &ctx);
-            });
-            ui.vertical(|ui| {
-                ui.set_width(width);
-                self.notices(ui, &ctx);
             });
         });
     }

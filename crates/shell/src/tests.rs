@@ -49,12 +49,16 @@ impl Computer {
     }
 
     fn open_with_web(&self, web: bool) -> Harness<'static, App> {
+        self.open_at([1280.0, 760.0], web)
+    }
+
+    fn open_at(&self, size: [f32; 2], web: bool) -> Harness<'static, App> {
         let root = self.dir.path().to_owned();
         let folder = |name: &str| Some(root.join(name));
         let folders = Folders { documents: folder("Documents"), pictures: folder("Pictures"), downloads: None, desktop: None };
         let data = root.join("data");
         let mut harness = Harness::builder()
-            .with_size([1280.0, 760.0])
+            .with_size(size)
             .with_max_steps(8)
             .build_eframe(move |cc| App::new(&cc.egui_ctx, &data, folders, web));
         settle(&mut harness);
@@ -174,7 +178,7 @@ fn a_letter_saves_itself_and_comes_back() {
 
     let mut harness = computer.open();
     press(&mut harness, "Help");
-    press(&mut harness, "What was I doing?");
+    press(&mut harness, "What was I doing? Goes back to the last thing you had open");
     assert!(harness.state().letter.is_some() && harness.state().page == Page::Documents);
 }
 
@@ -411,6 +415,9 @@ fn a_usb_stick_can_be_looked_at_and_copied_from() {
     assert!(album.join("Lake.jpg").exists() && !album.join("P1.png").exists());
     // Putting a file on it.
     press(&mut harness, "Put files on it");
+    while harness.query_by_label("Copy Electricity bill March").is_none() {
+        press(&mut harness, "Next page ›");
+    }
     press(&mut harness, "Copy Electricity bill March");
     wait_for(&mut harness, |app| app.devices.copying.is_none());
     assert!(place.join("Electricity bill March.pdf").exists(), "{}", harness.state().caption());
@@ -727,7 +734,7 @@ fn email_works_with_a_real_mail_server() {
     // A reply, with a file.
     press(&mut h, "Reply");
     write(&mut h, "Your email", "Yes please, 12 is perfect. ");
-    press(&mut h, "Add a file or picture");
+    press(&mut h, "Add a file");
     open(&mut h, "Add Garden");
     shot(&mut h, "writing");
     press(&mut h, "Send");
@@ -745,12 +752,13 @@ fn email_works_with_a_real_mail_server() {
     press(&mut h, "Put it back");
     wait(&mut h, "Lloyds Bank");
     press(&mut h, "Older");
-    wait(&mut h, "Page 2 of");
-    write(&mut h, "Look for an email", "umbrella");
+    wait(&mut h, "Newer");
+    press(&mut h, "Look for an email");
+    write(&mut h, "Type a word from it, or who sent it", "umbrella");
     press(&mut h, "Search");
     until(&mut h, "found", |h| h.state().caption() == "I found one email.");
     press(&mut h, "Show everything again");
-    wait(&mut h, "Page 1 of");
+    wait(&mut h, "Older");
     shot(&mut h, "list");
 
     // A second address, and all of them together.
@@ -901,6 +909,8 @@ fn the_budget_and_a_bank_work_side_by_side() {
         h.run_steps(3);
     }
     fn part(h: &mut Harness<'_, App>, name: &str) {
+        h.get_by_role_and_label(egui::accesskit::Role::Tab, name).scroll_to_me();
+        h.run_steps(3);
         h.get_by_role_and_label(egui::accesskit::Role::Tab, name).click();
         settle(h);
     }
@@ -924,7 +934,7 @@ fn the_budget_and_a_bank_work_side_by_side() {
     press(&mut h, "Add a regular bill");
     write(&mut h, "What was it for?", "Council tax");
     write(&mut h, "How much, in pounds?", "142");
-    write(&mut h, "When is it next due? Such as 28, or 3 January", "tomorrow");
+    write(&mut h, "When is it next due?", "tomorrow");
     shot(&mut h, "bill-form");
     press(&mut h, "Save");
     assert_eq!(h.state().ledger.bills.len(), 2, "{}", h.state().caption());
@@ -971,11 +981,13 @@ fn the_budget_and_a_bank_work_side_by_side() {
     // The user's own bank, typed in.
     press(&mut h, "Choose my banks");
     shot(&mut h, "banks");
+    press(&mut h, "A bank that is not here");
     write(&mut h, "The bank's name", "Bad bank");
     write(&mut h, "Its web address, such as www.example.co.uk", "hsbc.secure-login.com");
     press(&mut h, "Add this bank");
     assert_eq!(h.state().ledger.banks, None, "{}", h.state().caption());
     h.state_mut().ledger.banks = Some(vec![companion_core::money::Bank { name: "Garden Bank".into(), address: "https://garden.test/login.html".into() }]);
+    press(&mut h, "Back");
     press(&mut h, "I have finished");
     press(&mut h, "Open Garden Bank's own website");
     for _ in 0..200 {
@@ -1043,4 +1055,161 @@ fn a_scam_is_noticed_and_nothing_is_called_safe() {
     h.state_mut().go(companion_core::intent::Page::Scam, &ctx);
     settle(&mut h);
     assert!(h.query_by_label("Check it").is_some() && h.query_all_by_value("See you on Sunday").next().is_none());
+}
+
+/// Every place and pop-up, as (its name, how to get there).
+fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
+    use crate::{pages::settings::{Group, Part}, sheets::Sheet};
+    use companion_core::intent::Page;
+    let mut all: Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> = Vec::new();
+    for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam] {
+        all.push((format!("{page:?}"), Box::new(move |app, ctx| app.go(page, ctx))));
+    }
+    for part in [Part::Reading, Part::Looks, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Starting] {
+        all.push((format!("Settings-{part:?}"), Box::new(move |app, ctx| app.open_settings(part, ctx))));
+    }
+    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AddAi] {
+        all.push((format!("Sheet-{sheet:?}").replace(['(', ')'], ""), Box::new(move |app, ctx| {
+            app.go(Page::Settings, ctx);
+            app.open_sheet(sheet);
+        })));
+    }
+    all
+}
+
+/// Window sizes from a small tablet to a very wide screen, with sizes of
+/// everything and of the writing.
+const WINDOWS: [([f32; 2], f32, f32); 9] = [
+    ([1280.0, 760.0], 1.0, 1.0),
+    ([1366.0, 768.0], 1.0, 1.3),
+    ([1024.0, 600.0], 1.0, 1.0),
+    ([800.0, 600.0], 1.0, 1.0),
+    ([800.0, 1280.0], 1.0, 1.0),
+    ([1920.0, 1080.0], 1.0, 1.0),
+    ([2560.0, 1080.0], 1.0, 1.0),
+    ([1280.0, 760.0], 1.6, 1.0),
+    ([1280.0, 760.0], 1.0, 2.0),
+];
+
+/// Nothing runs off the side, and no button covers another, on any screen.
+#[test]
+fn every_screen_fits_every_window() {
+    let mut wrong = Vec::new();
+    for (size, zoom, text) in WINDOWS {
+        let computer = Computer::new(Settings { zoom, text_scale: text, ..ready() });
+        let mut harness = computer.open_at(size, false);
+        let ctx = harness.ctx.clone();
+        for (name, go) in everywhere() {
+            go(harness.state_mut(), &ctx);
+            harness.run_steps(4);
+            let window = ctx.content_rect();
+            let mut seen: Vec<(String, egui::Rect)> = Vec::new();
+            for role in [egui::accesskit::Role::Button, egui::accesskit::Role::RadioButton, egui::accesskit::Role::CheckBox, egui::accesskit::Role::TextInput] {
+                for node in harness.query_all_by_role(role) {
+                    let label = node.accesskit_node().label().unwrap_or_default();
+                    // Part of a long page is out of sight, behind the bar at the bottom.
+                    if ["Say it again", "Talk"].contains(&label.as_str()) {
+                        continue;
+                    }
+                    seen.push((label, node.rect()));
+                }
+            }
+            for (index, (label, rect)) in seen.iter().enumerate() {
+                if rect.left() < window.left() - 1.0 || rect.right() > window.right() + 1.0 {
+                    wrong.push(format!("{size:?} x{zoom} words x{text}, {name}: “{label}” is off the side: {rect:?} in {window:?}"));
+                }
+                // A pop-up covers what is behind it, so only pages are checked for this.
+                if name.starts_with("Sheet") {
+                    continue;
+                }
+                for (other, there) in &seen[index + 1..] {
+                    let both = rect.intersect(*there);
+                    if both.width() > 3.0 && both.height() > 3.0 && !other.starts_with("Close ") && !other.starts_with("Remove ") && !both.is_negative() {
+                        wrong.push(format!("{size:?} x{zoom} words x{text}, {name}: “{label}” and “{other}” overlap by {:?}", both.size()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+#[test]
+#[ignore = "needs a graphics driver"]
+fn pictures_at_every_size() {
+    let out = std::env::var("SCREENS").unwrap_or_else(|_| "screens".into());
+    fs::create_dir_all(&out).unwrap();
+    let only = std::env::var("ONLY").unwrap_or_default();
+    let which = std::env::var("WINDOW").ok().and_then(|text| text.parse::<usize>().ok());
+    for (index, (size, zoom, text)) in WINDOWS.into_iter().enumerate().filter(|(index, _)| which.is_none_or(|which| which == *index)) {
+        let computer = Computer::new(Settings { zoom, text_scale: text, name: "Margaret".into(), ..ready() });
+        let mut harness = computer.open_at(size, false);
+        let ctx = harness.ctx.clone();
+        let services = &mut harness.state_mut().brain.services;
+        services.on = true;
+        services.connected = vec!["groq".into(), "claude".into()];
+        for (name, go) in everywhere().into_iter().filter(|(name, _)| name.contains(&only)) {
+            go(harness.state_mut(), &ctx);
+            harness.run_steps(6);
+            harness.render().unwrap().save(Path::new(&out).join(format!("{index}-{name}.png"))).unwrap();
+        }
+    }
+}
+
+#[test]
+fn pop_ups_keep_what_was_typed_and_lead_back() {
+    use crate::{pages::settings::Part, sheets::Sheet};
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    // Closing a form by mistake loses nothing.
+    press(&mut h, "My Money");
+    press(&mut h, "Add money spent");
+    h.get_by_label("What was it for?").focus();
+    h.run_steps(2);
+    h.get_by_label("What was it for?").type_text("Wool");
+    h.run_steps(3);
+    press(&mut h, "Close");
+    assert!(h.state().sheets.is_empty() && h.query_by_label("What was it for?").is_none());
+    press(&mut h, "Carry on");
+    assert_eq!(h.get_by_label("What was it for?").accesskit_node().value().as_deref(), Some("Wool"));
+    press(&mut h, "Cancel");
+    assert!(h.state().sheets.is_empty() && h.query_by_label("Carry on").is_none());
+
+    // Looking at another AI, then changing your mind, keeps the one there was.
+    // Written straight to the file, so the password store of whoever runs this is left alone.
+    let keys = computer.data().join("keys");
+    std::fs::create_dir_all(&keys).unwrap();
+    std::fs::write(keys.join("groq"), "made-up").unwrap();
+    let services = &mut h.state_mut().brain.services;
+    (services.on, services.connected) = (true, vec!["groq".into()]);
+    h.state_mut().open_settings(Part::Assistant, &ctx);
+    settle(&mut h);
+    press(&mut h, "Connect to Claude");
+    assert_eq!(h.state().sheets, [Sheet::ConnectAi]);
+    assert_eq!(h.state().brain.services.current, "claude");
+    press(&mut h, "I understand and agree");
+    h.get_by_label("Your key");
+    press(&mut h, "Close");
+    assert_eq!(h.state().brain.services.current, "groq");
+    assert!(h.state().brain.services.on);
+    // One pop-up opened from another goes back to it.
+    press(&mut h, "Edit Groq");
+    h.get_by_label_contains("Model. Now").click();
+    settle(&mut h);
+    assert_eq!(h.state().sheets, [Sheet::EditAi, Sheet::AiModel]);
+    press(&mut h, "Back");
+    assert_eq!(h.state().sheets, [Sheet::EditAi]);
+    press(&mut h, "Close");
+
+    // A size is tried straight away, and kept.
+    h.state_mut().open_settings(Part::Reading, &ctx);
+    settle(&mut h);
+    h.get_by_label_contains("Size of everything. Now").click();
+    settle(&mut h);
+    press(&mut h, "Bigger by a little");
+    assert_eq!(h.state().settings.zoom, 1.05);
+    press(&mut h, "Close");
+    let saved: Settings = Store::new(computer.data()).load("settings").0;
+    assert_eq!(saved.zoom, 1.05);
 }

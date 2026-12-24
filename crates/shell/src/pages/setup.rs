@@ -1,5 +1,6 @@
 use crate::{
     app::App,
+    layout::{self, Kind, Tile},
     pages::settings::Part,
     widgets::{self, Icon, Style},
 };
@@ -27,6 +28,7 @@ impl App {
             });
             return;
         };
+        widgets::heading(ui, &look, part.title());
         self.settings_part_page(ui, part);
     }
 
@@ -78,7 +80,8 @@ impl App {
             }
         });
         let starts = self.starts_with_computer(ui);
-        if widgets::choice(ui, &look, "Start with the computer", "Companion opens by itself when you sign in", starts, false).clicked() {
+        let tile = Tile { icon: Some(Icon::Power), title: "Start with the computer", about: "Companion opens by itself when you sign in", kind: Kind::Switch(starts) };
+        if layout::tiles(ui, &look, 400.0, 1, &[tile]).is_some() {
             if self.set_start(!starts, StartMode::OverWindows, &ctx) {
                 self.say(if starts { "Companion will no longer start by itself." } else { "Companion will start when the computer is switched on." });
             }

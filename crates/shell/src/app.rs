@@ -2,9 +2,11 @@ use crate::{
     email::Email,
     assistant::{Brain, Talk},
     devices::{self, Devices},
+    layout,
     paper::{Printers, Printing},
     reader::{self, Reader},
     pages::{files::FileList, letter::Letter, money::MoneyForm, photos::{self, Photos}, privacy::PinForm, settings::Part},
+    sheets::Sheet,
     theme::{Look, install_fonts},
     web::{View, Web},
     widgets::{self, Icon, Style},
@@ -101,6 +103,8 @@ pub struct App {
     pub web: Web,
     pub money: MoneyForm,
     pub list: FileList,
+    /// Which page of a long list is showing.
+    pub list_page: usize,
     pub photos: Photos,
     pub devices: Devices,
     pub letter: Option<Letter>,
@@ -116,6 +120,8 @@ pub struct App {
     pub scam: crate::pages::scam::ScamCheck,
     pub setup_step: usize,
     pub settings_part: Option<Part>,
+    /// The pop-ups that are open. Only the last is on the screen.
+    pub sheets: Vec<Sheet>,
     pub pin: PinForm,
     pub vault: Vault,
     pub vault_used: Instant,
@@ -187,6 +193,7 @@ impl App {
             web: Web::new(data.join("safeserf"), downloads, web, favourites, settings.cookies),
             money: MoneyForm::default(),
             list: FileList::default(),
+            list_page: 0,
             photos: Photos::new(ctx),
             reader: None,
             wait_to_read: false,
@@ -199,6 +206,7 @@ impl App {
             scam: Default::default(),
             setup_step: 0,
             settings_part: None,
+            sheets: Vec::new(),
             pin: PinForm::default(),
             vault: Vault::open(data),
             vault_used: Instant::now(),
@@ -374,8 +382,10 @@ impl App {
         self.money.clear();
         self.list = FileList::default();
         self.settings_part = None;
+        self.close_sheets(ctx);
         self.pin = PinForm::default();
         self.page = page;
+        self.list_page = 0;
         self.web.view = View::Pages;
         self.web.logins = None;
         self.web.ready_to_type = if page == Page::Internet { 3 } else { 0 };
@@ -598,6 +608,7 @@ impl App {
         }
         self.close_reader();
         self.vault.lock();
+        self.sheets.retain(|sheet| !sheet.is_private());
         self.close_money();
         self.money.clear();
         self.web.logins = None;
@@ -773,16 +784,14 @@ impl App {
         self.background_of = Some(wanted);
     }
 
-    /// Makes the whole layout fit any screen. Text size is separate from this.
-    fn fit_screen(ctx: &egui::Context) {
+    /// Fits every screen to the window, and to the size the user likes.
+    fn fit_screen(&self, ctx: &egui::Context) {
         let Some(native) = ctx.native_pixels_per_point() else { return };
         let pixels = ctx.content_rect().size() * ctx.pixels_per_point();
         if pixels.x < 200.0 || pixels.y < 200.0 {
             return;
         }
-        let fit = (pixels.x / 1280.0).min(pixels.y / 760.0) / native;
-        // Rounded, so tiny changes do not redraw everything.
-        let fit = ((fit * 50.0).round() / 50.0).clamp(0.4, 4.0);
+        let fit = crate::layout::pixels_per_point(pixels, native, self.settings.zoom) / native;
         if (ctx.zoom_factor() - fit).abs() > 0.015 {
             ctx.set_zoom_factor(fit);
         }
@@ -790,27 +799,30 @@ impl App {
 
     pub fn draw(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        Self::fit_screen(&ctx);
+        self.fit_screen(&ctx);
         self.background_work(&ctx);
         let look = self.look;
         self.paint_background(ui);
         let web = self.page == Page::Internet && self.settings.setup_done;
+        // The list on the left needs room for itself and for the page beside it.
+        let beside = 236.0 + 150.0 * (look.scale - 1.0).clamp(-0.2, 0.7);
+        let roomy = ui.available_width() - beside > 560.0 && ui.available_height() > 480.0;
         if web && self.web.large && !self.web.pages.is_empty() && self.web.view == View::Pages {
             // The page has the whole screen, with "Smaller" always at its top.
+        } else if self.settings.setup_done && !roomy {
+            Panel::top("places")
+                .show_separator_line(false)
+                .frame(Frame::new().fill(look.navigation.gamma_multiply(look.panel_strength)).inner_margin(Margin::symmetric(12, 8)))
+                .show(ui, |ui| self.places_bar(ui));
+            self.assistant_panel(ui);
         } else if self.settings.setup_done {
             Panel::left("navigation")
-                .exact_size(236.0 + 150.0 * (look.scale - 1.0))
+                .exact_size(beside)
                 .resizable(false)
                 .show_separator_line(false)
                 .frame(Frame::new().fill(look.navigation.gamma_multiply(look.panel_strength)).inner_margin(Margin::symmetric(12, 14)))
                 .show(ui, |ui| self.navigation(ui));
-            self.bar_height = self.bar_height.clamp(100.0 * look.scale, (ui.available_height() * 0.36).max(100.0 * look.scale));
-            Panel::bottom("assistant")
-                .exact_size(self.bar_height)
-                .resizable(false)
-                .show_separator_line(false)
-                .frame(Frame::new().fill(look.navigation.gamma_multiply(look.panel_strength)).inner_margin(Margin::symmetric(24, 12)))
-                .show(ui, |ui| self.assistant_bar(ui));
+            self.assistant_panel(ui);
         } else {
             Panel::bottom("setup")
                 .exact_size(84.0 * look.scale)
@@ -836,8 +848,10 @@ impl App {
             if self.page == Page::Money && self.money_is_open() && self.web.bank.is_some() {
                 return self.money_beside_bank(ui);
             }
+            let height = ui.available_height();
             // Each page keeps its own scroll position, starting at the top.
             ScrollArea::vertical().id_salt((self.page as u8, self.setup_step, self.settings_part, self.devices.screen as u8, self.photos.album.clone(), self.email_place(), self.money.section, self.scam.place())).auto_shrink(false).show(ui, |ui| {
+                layout::page_starts(ui, height);
                 ui.set_width(ui.available_width() - 24.0);
                 if !self.settings.setup_done {
                     return self.setup_page(ui);
@@ -864,7 +878,11 @@ impl App {
         });
         self.print_window(&ctx);
         if self.dialog.is_none() {
-            self.popup(&ctx);
+            if self.web.popup.is_some() {
+                self.popup(&ctx);
+            } else {
+                self.sheet(&ctx);
+            }
         }
         self.dialog(&ctx);
         if self.dialog.is_none() {
@@ -873,18 +891,40 @@ impl App {
         self.web_rest();
     }
 
+    fn assistant_panel(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        // Very large writing in a small window must still leave room for the page.
+        let (least, part) = if ui.available_width() < 760.0 * look.scale { (76.0, 0.25) } else { (100.0, 0.36) };
+        self.bar_height = self.bar_height.clamp(least * look.scale, (ui.available_height() * part).max(least * look.scale));
+        Panel::bottom("assistant")
+            .exact_size(self.bar_height)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(look.navigation.gamma_multiply(look.panel_strength)).inner_margin(Margin::symmetric(24, 12)))
+            .show(ui, |ui| self.assistant_bar(ui));
+    }
+
+    /// In a narrow window, in place of the list on the left.
+    fn places_bar(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        ui.horizontal_wrapped(|ui| {
+            if widgets::button(ui, &look, Some(Icon::Settings), "All places", Style::Main).clicked() {
+                self.open_sheet(Sheet::Places);
+            }
+            for (icon, name, colour, dialog) in [(Icon::Power, "Turn off", look.danger, Dialog::TurnOff), (Icon::Desktop, platform::LEAVE_BUTTON, YELLOW, Dialog::ReturnToWindows)] {
+                let width = 70.0 + 13.0 * look.scale * name.len() as f32;
+                let pressed = ui.scope(|ui| {
+                    ui.set_width(width);
+                    widgets::navigation(ui, &look, icon, name, Some(colour), false, 56.0).clicked()
+                });
+                if pressed.inner {
+                    self.dialog = Some(dialog);
+                }
+            }
+        });
+    }
+
     fn navigation(&mut self, ui: &mut Ui) {
-        const PLACES: [(Icon, Page); 9] = [
-            (Icon::Home, Page::Home),
-            (Icon::Globe, Page::Internet),
-            (Icon::Money, Page::Money),
-            (Icon::Document, Page::Documents),
-            (Icon::Photo, Page::Photos),
-            (Icon::Mail, Page::Email),
-            (Icon::Folder, Page::Files),
-            (Icon::Help, Page::Help),
-            (Icon::Settings, Page::Settings),
-        ];
         let look = self.look;
         ui.spacing_mut().item_spacing.y = 5.0;
         let height = ((ui.available_height() - 16.0) / 11.0 - 5.0).clamp(36.0, 58.0);
@@ -917,8 +957,19 @@ impl App {
         let look = self.look;
         let mood = self.mood();
         // Fixed columns, so long messages never push the button or clock away.
-        let (button, clock) = (188.0 * look.scale, 104.0 * look.scale);
-        let talk = if self.can_talk() { 128.0 * look.scale } else { 0.0 };
+        // With little room the buttons are lower and the clock is left out, so that
+        // there is still space to read.
+        let tight = ui.available_width() < 760.0 * look.scale;
+        let press = |ui: &mut Ui, label: &str, style: Style| {
+            if tight {
+                let fill = if style == Style::Main { (look.accent, look.ink) } else { (look.navigation, look.on_dark) };
+                widgets::small(ui, &look, label, fill.0, fill.1).clicked()
+            } else {
+                widgets::button(ui, &look, None, label, style).clicked()
+            }
+        };
+        let (button, clock) = if tight { (145.0 * look.scale, 0.0) } else { (188.0 * look.scale, 104.0 * look.scale) };
+        let talk = if !self.can_talk() { 0.0 } else if tight { 92.0 * look.scale } else { 128.0 * look.scale };
         let height = ui.available_height();
         let text = ui.available_width() - button - talk - clock - 3.0 * ui.spacing().item_spacing.x;
         let column = Layout::top_down(Align::Min);
@@ -941,10 +992,10 @@ impl App {
             ui.allocate_ui_with_layout(vec2(button, height), Layout::top_down(Align::Max), |ui| {
                 ui.set_min_size(vec2(button, height));
                 if self.is_speaking() {
-                    if widgets::button(ui, &look, None, "Stop speaking", Style::Outline).clicked() {
+                    if press(ui, "Stop speaking", Style::Outline) {
                         self.stop_speaking();
                     }
-                } else if widgets::button(ui, &look, None, "Say it again", Style::Outline).clicked() {
+                } else if press(ui, "Say it again", Style::Outline) {
                     self.read_aloud(&self.caption);
                 }
             });
@@ -954,13 +1005,16 @@ impl App {
                 if !self.can_talk() {
                     // Nothing goes here.
                 } else if self.is_talking() {
-                    if widgets::button(ui, &look, None, "End talk", Style::Main).clicked() {
+                    if press(ui, "End talk", Style::Main) {
                         self.end_talking("Goodbye. Press Talk whenever you need me.");
                     }
-                } else if widgets::button(ui, &look, None, "Talk", Style::Main).clicked() {
+                } else if press(ui, "Talk", Style::Main) {
                     self.start_talking(&ctx);
                 }
             });
+            if tight {
+                return;
+            }
             ui.allocate_ui_with_layout(vec2(clock, height), column, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 // Home has a much larger clock of its own.
@@ -1207,6 +1261,19 @@ impl eframe::App for App {
         self.save_draft();
     }
 }
+
+/// The list on the left, in the order it never changes from.
+pub const PLACES: [(Icon, Page); 9] = [
+    (Icon::Home, Page::Home),
+    (Icon::Globe, Page::Internet),
+    (Icon::Money, Page::Money),
+    (Icon::Document, Page::Documents),
+    (Icon::Photo, Page::Photos),
+    (Icon::Mail, Page::Email),
+    (Icon::Folder, Page::Files),
+    (Icon::Help, Page::Help),
+    (Icon::Settings, Page::Settings),
+];
 
 /// Strong enough for a warning, and dark words on it stay above 12 to 1.
 const YELLOW: Color32 = Color32::from_rgb(255, 214, 72);

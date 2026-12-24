@@ -142,7 +142,8 @@ pub struct Email {
     pub folder: String,
     pub search: String,
     pub searching: bool,
-    pub all_folders: bool,
+    /// Which part of the fetched page is on the screen, when it does not all fit.
+    pub part: usize,
     pub new_folder: String,
     pub show_drafts: bool,
     pub reading: Option<Reading>,
@@ -461,7 +462,7 @@ impl App {
         self.email.folder = folder.into();
         self.email.searching = false;
         self.email.show_drafts = false;
-        self.email.all_folders = false;
+        self.email.part = 0;
         self.email.search.clear();
         self.email.reading = None;
         self.refresh_email();
@@ -469,6 +470,7 @@ impl App {
 
     pub fn search_email(&mut self) {
         self.email.searching = !self.email.search.trim().is_empty();
+        self.email.part = 0;
         self.refresh_email();
     }
 

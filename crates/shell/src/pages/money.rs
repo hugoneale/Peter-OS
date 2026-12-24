@@ -1,5 +1,7 @@
 use crate::{
     app::{App, Dialog},
+    layout::{self, Kind, Tile},
+    sheets::Sheet,
     theme::Look,
     widgets::{self, Icon, Style},
 };
@@ -10,7 +12,7 @@ use companion_core::{
     money::{BANKS, Bank, Bill, Direction, Entry, Every, INCOME, KINDS, kind_of, parse_amount, pounds},
     safety,
 };
-use eframe::egui::{self, Align, Color32, Context, Layout, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
+use eframe::egui::{self, Align, Color32, Context, Frame, Layout, Margin, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Section {
@@ -49,6 +51,8 @@ enum Form {
 pub struct MoneyForm {
     pub section: Section,
     form: Form,
+    /// The pop-up for it has been opened.
+    shown: bool,
     what: String,
     amount: String,
     date: String,
@@ -165,11 +169,31 @@ impl App {
                 shown.widget_info(|| WidgetInfo::selected(Role::Tab, true, here, name));
                 if shown.clicked() {
                     self.money = MoneyForm { section, ..MoneyForm::default() };
+                    self.list_page = 0;
                 }
             }
         });
         if self.money.form != Form::None {
-            return self.money_form(ui);
+            // Beside the bank it stays on the page, so that the bank can be read
+            // while typing. Otherwise it is a pop-up.
+            if self.web.bank.is_some() {
+                let title = self.money_form_title();
+                widgets::subheading(ui, &look, &title);
+                return self.money_form(ui);
+            }
+            if !std::mem::replace(&mut self.money.shown, true) {
+                self.open_sheet(Sheet::Money);
+            } else if self.sheets.is_empty() {
+                // Closed by mistake, perhaps. What was typed is still there.
+                let mut answer = None;
+                let text = format!("You had not finished: {}", self.money_form_title());
+                widgets::banner(ui, &look, look.warning, look.ink, &text, &["Carry on", "Forget it"], |index| answer = Some(index));
+                match answer {
+                    Some(0) => self.open_sheet(Sheet::Money),
+                    Some(_) => self.money.clear(),
+                    None => {}
+                }
+            }
         }
         match self.money.section {
             Section::Month => self.this_month(ui),
@@ -243,19 +267,21 @@ impl App {
 
     fn entry_rows(&mut self, ui: &mut Ui, entries: &[Entry]) {
         let look = self.look;
-        let mut open = None;
-        widgets::panel(ui, &look, |ui| {
-            ui.spacing_mut().item_spacing.y = 8.0;
-            for entry in entries {
+        // As many as there is room for, and the rest on the next page.
+        let columns = layout::columns(ui.available_width(), 280.0 * look.scale, ui.spacing().item_spacing.x, entries.len(), 4);
+        let shown = columns * layout::rows_that_fit(ui, 48.0 * look.scale + 30.0, 2, 62.0);
+        let start = self.list_page.min((entries.len() - 1) / shown) * shown;
+        let these = &entries[start..(start + shown).min(entries.len())];
+        let words: Vec<_> = these
+            .iter()
+            .map(|entry| {
                 let word = if entry.direction == Direction::In { "in" } else { "out" };
-                let about = format!("{}, {}", entry.date.format("%A %-d %B"), entry.kind());
-                let icon = if entry.direction == Direction::In { Icon::Money } else { Icon::Card };
-                let shown = widgets::row(ui, &look, icon, &format!("{} {word}: {}", pounds(entry.pence), entry.what), &about, "Change");
-                if shown.clicked() {
-                    open = Some(entry.clone());
-                }
-            }
-        });
+                (format!("{} {word}: {}", pounds(entry.pence), entry.what), format!("{}, {}", entry.date.format("%a %-d %B"), entry.kind()))
+            })
+            .collect();
+        let tiles: Vec<_> = these.iter().zip(&words).map(|(entry, (title, about))| Tile { icon: Some(if entry.direction == Direction::In { Icon::Money } else { Icon::Card }), title, about, kind: Kind::Open }).collect();
+        let open = layout::tiles(ui, &look, 280.0, 4, &tiles).map(|index| these[index].clone());
+        layout::page_turner(ui, &look, &mut self.list_page, entries.len().div_ceil(shown));
         if let Some(entry) = open {
             self.money.open(Form::Entry { old: Some(entry.id), received: entry.direction == Direction::In });
             self.money.kind = Some(entry.kind().to_owned());
@@ -296,11 +322,9 @@ impl App {
             Remove,
         }
         let mut act = None;
-        widgets::panel(ui, &look, |ui| {
-            for (index, bill) in bills.iter().enumerate() {
-                if index > 0 {
-                    ui.separator();
-                }
+        layout::beside(ui, &look, 300.0, bills.len(), |ui, index| {
+            let bill = &bills[index];
+            widgets::panel(ui, &look, |ui| {
                 let word = if bill.direction == Direction::In { "in" } else { "out" };
                 widgets::ink(ui, &look, &format!("{}: {} {word}", bill.what, pounds(bill.pence)), 22.0, true);
                 let when = match (bill.next - today).num_days() {
@@ -328,7 +352,7 @@ impl App {
                         press(ui, "Remove", Do::Remove);
                     }
                 });
-            }
+            });
         });
         let Some((what, bill)) = act else { return };
         let said = match what {
@@ -386,27 +410,35 @@ impl App {
                 widgets::ink(ui, &look, &words, 20.0, false);
             }
             widgets::ink(ui, &look, "You can also set an amount for each kind of thing. This is how much you have spent so far this month.", 18.0, false);
-            let others = KINDS.iter().filter(|kind| !kinds.iter().any(|(name, _, _)| name == *kind)).map(|kind| ((*kind).to_owned(), 0, None));
-            for (kind, spent, limit) in kinds.iter().cloned().chain(others) {
-                ui.separator();
-                ui.horizontal_wrapped(|ui| {
-                    ui.set_row_height(18.0 * look.scale + 20.0);
+        });
+        let others = KINDS.iter().filter(|kind| !kinds.iter().any(|(name, _, _)| name == *kind)).map(|kind| ((*kind).to_owned(), 0, None));
+        let all: Vec<_> = kinds.iter().cloned().chain(others).collect();
+        layout::blocks(ui, &look, all.len(), 215.0, 5, |ui, index, width| {
+            let (kind, spent, limit) = &all[index];
+            ui.vertical(|ui| {
+                ui.set_width(width);
+                Frame::new().fill(look.surface).stroke(Stroke::new(look.outline, look.ink)).corner_radius(13).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 7.0;
+                    widgets::ink(ui, &look, kind, 19.0, true);
                     let words = match limit {
-                        Some(limit) if spent > limit => format!("{kind}: {} spent, {} over", pounds(spent), pounds(spent - limit)),
-                        Some(limit) => format!("{kind}: {} of {}", pounds(spent), pounds(limit)),
-                        None => format!("{kind}: {}", pounds(spent)),
+                        Some(limit) if spent > limit => format!("{} spent, {} over", pounds(*spent), pounds(spent - limit)),
+                        Some(limit) => format!("{} of {}", pounds(*spent), pounds(*limit)),
+                        None => format!("{} spent", pounds(*spent)),
                     };
-                    widgets::ink(ui, &look, &words, 20.0, true);
+                    widgets::ink(ui, &look, &words, 18.0, false);
+                    match limit {
+                        Some(limit) => bar(ui, &look, *spent as f32 / (*limit).max(1) as f32, spent > limit, &format!("{kind}: {words}")),
+                        // Kept free, so every block is as tall as the others.
+                        None => ui.add_space(29.0),
+                    }
                     let shown = widgets::small(ui, &look, if limit.is_some() { "Change" } else { "Set an amount" }, look.surface, look.ink);
                     ui.ctx().accesskit_node_builder(shown.id, |node| node.set_label(format!("Set an amount for {kind}")));
                     if shown.clicked() {
                         change = Some(kind.clone());
                     }
                 });
-                if let Some(limit) = limit {
-                    bar(ui, &look, spent as f32 / limit.max(1) as f32, spent > limit, &format!("{} of {}", pounds(spent), pounds(limit)));
-                }
-            }
+            });
         });
         if let Some(kind) = change {
             self.money.open(Form::Limit(kind));
@@ -426,7 +458,8 @@ impl App {
         });
         let pots = self.ledger.pots.clone();
         let mut act = None;
-        for pot in &pots {
+        layout::beside(ui, &look, 300.0, pots.len(), |ui, index| {
+            let pot = &pots[index];
             widgets::panel(ui, &look, |ui| {
                 widgets::ink(ui, &look, &pot.name, 24.0, true);
                 let words = match pot.goal {
@@ -448,7 +481,7 @@ impl App {
                     }
                 });
             });
-        }
+        });
         match act {
             Some((pot, Some(out))) => self.money.open(Form::Save { id: pot.id, out }),
             Some((pot, None)) => {
@@ -471,41 +504,58 @@ impl App {
         let name = month.format("%B %Y").to_string();
         let months = self.ledger.months(first, 6);
         let mut chosen = None;
-        widgets::panel(ui, &look, |ui| {
-            widgets::ink(ui, &look, "The last six months", 22.0, true);
-            let most = months.iter().map(|(_, total)| total.money_in.max(total.money_out)).max().unwrap_or(0).max(1) as f32;
-            let tall = 150.0;
-            let line = 24.0 * look.scale;
-            let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), tall + line + 8.0), Sense::hover());
-            let wide = area.width() / months.len() as f32;
-            for (index, (start, total)) in months.iter().enumerate() {
-                let left = area.left() + wide * index as f32;
-                let column = Rect::from_min_size(pos2(left, area.top()), vec2(wide, area.height())).shrink2(vec2(4.0, 0.0));
-                let shown = ui.interact(column, ui.scope_id().with(("month", index)), Sense::click());
-                let words = format!("{}: {} in, {} out", start.format("%B"), pounds(total.money_in), pounds(total.money_out));
-                shown.widget_info(|| WidgetInfo::selected(Role::Button, true, *start == month, &words));
-                if *start == month || shown.hovered() || shown.has_focus() {
-                    ui.painter().rect_stroke(column, 8.0, Stroke::new(2.5, if *start == month { look.good } else { look.accent_soft }), StrokeKind::Inside);
-                }
-                let floor = area.top() + tall;
-                let thick = (column.width() * 0.3).min(44.0);
-                // Outlined and filled, so that the two are not told apart by colour alone.
-                for (side, amount) in [(-1.0, total.money_in), (1.0, total.money_out)] {
-                    let high = (tall - 14.0) * amount as f32 / most;
-                    let middle = column.center().x + side * (thick / 2.0 + 2.0);
-                    let block = Rect::from_min_max(pos2(middle - thick / 2.0, floor - high), pos2(middle + thick / 2.0, floor));
-                    if side < 0.0 {
-                        ui.painter().rect(block, 3.0, look.surface, Stroke::new(3.0, look.good), StrokeKind::Inside);
-                    } else {
-                        ui.painter().rect_filled(block, 3.0, look.good);
+        let total = self.ledger.month(month);
+        layout::beside(ui, &look, 330.0, 2, |ui, side| {
+            if side == 1 {
+                widgets::panel(ui, &look, |ui| {
+                    widgets::ink(ui, &look, &name, 22.0, true);
+                    let left = total.money_in - total.money_out;
+                    let ending = if left >= 0 { format!("{} more came in than went out.", pounds(left)) } else { format!("{} more went out than came in.", pounds(-left)) };
+                    widgets::ink(ui, &look, &format!("{} in, {} out. {ending}", pounds(total.money_in), pounds(total.money_out)), 20.0, true);
+                    for (kind, spent, _) in self.ledger.by_kind(month).iter().filter(|(_, spent, _)| *spent > 0) {
+                        let words = format!("{kind}: {}", pounds(*spent));
+                        widgets::ink(ui, &look, &words, 18.0, false);
+                        bar(ui, &look, *spent as f32 / total.money_out.max(1) as f32, false, &words);
+                    }
+                });
+                return;
+            }
+            widgets::panel(ui, &look, |ui| {
+                widgets::ink(ui, &look, "The last six months", 22.0, true);
+                let most = months.iter().map(|(_, total)| total.money_in.max(total.money_out)).max().unwrap_or(0).max(1) as f32;
+                let tall = 150.0;
+                let line = 24.0 * look.scale;
+                let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), tall + line + 8.0), Sense::hover());
+                let wide = area.width() / months.len() as f32;
+                for (index, (start, total)) in months.iter().enumerate() {
+                    let left = area.left() + wide * index as f32;
+                    let column = Rect::from_min_size(pos2(left, area.top()), vec2(wide, area.height())).shrink2(vec2(4.0, 0.0));
+                    let shown = ui.interact(column, ui.scope_id().with(("month", index)), Sense::click());
+                    let words = format!("{}: {} in, {} out", start.format("%B"), pounds(total.money_in), pounds(total.money_out));
+                    shown.widget_info(|| WidgetInfo::selected(Role::Button, true, *start == month, &words));
+                    if *start == month || shown.hovered() || shown.has_focus() {
+                        ui.painter().rect_stroke(column, 8.0, Stroke::new(2.5, if *start == month { look.good } else { look.accent_soft }), StrokeKind::Inside);
+                    }
+                    let floor = area.top() + tall;
+                    let thick = (column.width() * 0.3).min(44.0);
+                    // Outlined and filled, so that the two are not told apart by colour alone.
+                    for (side, amount) in [(-1.0, total.money_in), (1.0, total.money_out)] {
+                        let high = (tall - 14.0) * amount as f32 / most;
+                        let middle = column.center().x + side * (thick / 2.0 + 2.0);
+                        let block = Rect::from_min_max(pos2(middle - thick / 2.0, floor - high), pos2(middle + thick / 2.0, floor));
+                        if side < 0.0 {
+                            ui.painter().rect(block, 3.0, look.surface, Stroke::new(3.0, look.good), StrokeKind::Inside);
+                        } else {
+                            ui.painter().rect_filled(block, 3.0, look.good);
+                        }
+                    }
+                    ui.painter().text(pos2(column.center().x, floor + 6.0), egui::Align2::CENTER_TOP, start.format("%b").to_string(), look.bold(17.0), look.ink);
+                    if shown.on_hover_text(&words).clicked() {
+                        chosen = Some(months.len() as u32 - 1 - index as u32);
                     }
                 }
-                ui.painter().text(pos2(column.center().x, floor + 6.0), egui::Align2::CENTER_TOP, start.format("%b").to_string(), look.bold(17.0), look.ink);
-                if shown.on_hover_text(&words).clicked() {
-                    chosen = Some(months.len() as u32 - 1 - index as u32);
-                }
-            }
-            widgets::ink(ui, &look, "Outlined is money in. Filled is money out. Press a month to see it.", 18.0, false);
+                widgets::ink(ui, &look, "Outlined is money in. Filled is money out. Press a month to see it.", 18.0, false);
+            });
         });
         if let Some(back) = chosen {
             self.money.back = back;
@@ -520,18 +570,6 @@ impl App {
             if widgets::button(ui, &look, None, &format!("Print {name}"), Style::Outline).clicked() {
                 let text = self.month_in_words(month);
                 self.print_words(Icon::Money, "My Money", &format!("My money, {name}"), true, &text, &ctx);
-            }
-        });
-        let total = self.ledger.month(month);
-        widgets::subheading(ui, &look, &name);
-        widgets::panel(ui, &look, |ui| {
-            let left = total.money_in - total.money_out;
-            let ending = if left >= 0 { format!("{} more came in than went out.", pounds(left)) } else { format!("{} more went out than came in.", pounds(-left)) };
-            widgets::ink(ui, &look, &format!("{} in, {} out. {ending}", pounds(total.money_in), pounds(total.money_out)), 20.0, true);
-            for (kind, spent, _) in self.ledger.by_kind(month).iter().filter(|(_, spent, _)| *spent > 0) {
-                let words = format!("{kind}: {}", pounds(*spent));
-                widgets::ink(ui, &look, &words, 18.0, false);
-                bar(ui, &look, *spent as f32 / total.money_out.max(1) as f32, false, &words);
             }
         });
         let entries: Vec<_> = self.ledger.in_month(month).into_iter().cloned().collect();
@@ -556,14 +594,9 @@ impl App {
 
     // ---- Writing things down ----------------------------------------------
 
-    fn money_form(&mut self, ui: &mut Ui) {
-        let look = self.look;
-        let form = self.money.form.clone();
-        if form == Form::Banks {
-            return self.choose_banks(ui);
-        }
-        let today = today();
-        let title = match &form {
+    pub fn money_form_title(&self) -> String {
+        match &self.money.form {
+
             Form::Entry { old: Some(_), .. } => "Put this right".to_owned(),
             Form::Entry { received: true, .. } => "Add money received".into(),
             Form::Entry { .. } => "Add money spent".into(),
@@ -573,13 +606,24 @@ impl App {
             Form::Budget => "Set a monthly budget".into(),
             Form::Limit(kind) => format!("How much a month for {}?", kind.to_lowercase()),
             Form::Pot => "What are you saving for?".into(),
+            Form::Banks => "Which banks do you use?".into(),
             Form::Save { out: true, .. } => "Take some out".into(),
             _ => "Add to it".into(),
-        };
+        }
+    }
+
+    pub fn money_form(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        let form = self.money.form.clone();
+        if form == Form::None {
+            return self.sheets.retain(|sheet| *sheet != Sheet::Money);
+        }
+        if form == Form::Banks {
+            return self.choose_banks(ui);
+        }
+        let today = today();
         let mut remove = false;
         widgets::panel(ui, &look, |ui| {
-            widgets::ink(ui, &look, &title, 24.0, true);
-            let width = ui.available_width().min(520.0);
             let money = &mut self.money;
             let what = match &form {
                 Form::Entry { received: true, .. } | Form::Bill { received: true, .. } => Some("Who was it from?"),
@@ -587,11 +631,24 @@ impl App {
                 Form::Pot => Some("Its name, such as Holiday"),
                 _ => None,
             };
-            if let Some(label) = what {
-                widgets::field(ui, &look, label, &mut money.what, width, false);
-            }
             let amount = if form == Form::Pot { "How much will you need? You can leave this empty." } else { "How much, in pounds?" };
-            widgets::field(ui, &look, amount, &mut money.amount, width, false);
+            let bill = matches!(form, Form::Bill { .. });
+            let date = matches!(form, Form::Entry { .. } | Form::Bill { .. }).then_some(if bill { "When is it next due?" } else { "When was it?" });
+            let boxes: Vec<(&str, usize)> = [(what, 0), (Some(amount), 1), (date, 2)].into_iter().filter_map(|(label, which)| Some((label?, which))).collect();
+            // Side by side, with the boxes level even when one label is longer.
+            layout::beside(ui, &look, 240.0, boxes.len(), |ui, index| {
+                let (label, which) = boxes[index];
+                let text = [&mut money.what, &mut money.amount, &mut money.date].into_iter().nth(which);
+                let width = ui.available_width() - 4.0;
+                if let Some(text) = text {
+                    widgets::field(ui, &look, label, text, width, false);
+                }
+            });
+            if date.is_some() {
+                let empty = if bill { "For the day, type something like 28, or 3 January." } else { "Leave the day empty for today, or type yesterday, 3, or 3 January." };
+                let words = if money.date.trim().is_empty() { empty.to_owned() } else { parse_date(&money.date, today, bill).map_or("I can't read that date yet.".to_owned(), |date| date.format("That is %A %-d %B %Y.").to_string()) };
+                widgets::ink(ui, &look, &words, 18.0, false);
+            }
             if let Form::Entry { received, .. } | Form::Bill { received, .. } = form {
                 let direction = if received { Direction::In } else { Direction::Out };
                 let kinds: &[&str] = if received { &INCOME } else { &KINDS };
@@ -599,13 +656,6 @@ impl App {
                 let list: Vec<_> = kinds.iter().map(|name| (*name, kind == *name)).collect();
                 if let Some(index) = pick(ui, &look, "What kind of thing?", &list) {
                     money.kind = Some(kinds[index].to_owned());
-                }
-                let bill = matches!(form, Form::Bill { .. });
-                let label = if bill { "When is it next due? Such as 28, or 3 January" } else { "When? Leave empty for today, or type yesterday, 3 or 3 January" };
-                widgets::field(ui, &look, label, &mut money.date, width, false);
-                if !money.date.trim().is_empty() {
-                    let words = parse_date(&money.date, today, bill).map_or("I can't read that date yet.".to_owned(), |date| date.format("That is %A %-d %B %Y.").to_string());
-                    widgets::ink(ui, &look, &words, 18.0, false);
                 }
                 if bill {
                     let every = money.every.unwrap_or(Every::Month);
@@ -747,32 +797,40 @@ impl App {
     fn choose_banks(&mut self, ui: &mut Ui) {
         let look = self.look;
         let mut banks = self.banks();
-        let before = banks.clone();
-        widgets::subheading(ui, &look, "Which banks do you use?");
         widgets::words(ui, &look, "Each opens the bank's own website, right here beside your budget.");
-        if widgets::button(ui, &look, None, "I have finished", Style::Main).clicked() {
-            self.money.clear();
-        }
-        for (name, address) in BANKS {
-            let on = banks.iter().any(|bank| bank.address == address);
-            if widgets::choice(ui, &look, name, host(address).unwrap_or_default(), on, false).clicked() {
-                if on {
-                    banks.retain(|bank| bank.address != address);
-                } else {
-                    banks.push(Bank { name: name.into(), address: address.into() });
-                }
+        let known = BANKS.iter().map(|(name, address)| Bank { name: (*name).into(), address: (*address).into() });
+        let added = banks.iter().filter(|bank| !BANKS.iter().any(|(_, address)| *address == bank.address)).cloned();
+        let all: Vec<Bank> = known.chain(added).collect();
+        let tiles: Vec<_> = all.iter().map(|bank| Tile { icon: None, title: &bank.name, about: host(&bank.address).unwrap_or_default(), kind: Kind::Switch(banks.iter().any(|on| on.address == bank.address)) }).collect();
+        if let Some(index) = layout::tiles(ui, &look, 180.0, 5, &tiles) {
+            let bank = &all[index];
+            if banks.iter().any(|on| on.address == bank.address) {
+                banks.retain(|on| on.address != bank.address);
+            } else {
+                banks.push(bank.clone());
+            }
+            self.ledger.banks = Some(banks);
+            if self.money_changed() {
+                self.say("Your banks are changed.");
             }
         }
-        for bank in before.iter().filter(|bank| !BANKS.iter().any(|(_, address)| *address == bank.address)) {
-            if widgets::choice(ui, &look, &bank.name, host(&bank.address).unwrap_or_default(), true, false).clicked() {
-                banks.retain(|other| other != bank);
+        ui.horizontal_wrapped(|ui| {
+            if widgets::button(ui, &look, None, "I have finished", Style::Main).clicked() {
+                self.money.clear();
             }
-        }
-        widgets::subheading(ui, &look, "A bank that is not here");
+            if widgets::button(ui, &look, None, "A bank that is not here", Style::Outline).clicked() {
+                self.open_sheet(Sheet::AddBank);
+            }
+        });
+    }
+
+    pub fn add_bank(&mut self, ui: &mut Ui) {
+        let look = self.look;
         widgets::words(ui, &look, "Copy the web address from your bank card or a paper statement. Never from an email or a text message.");
-        widgets::field(ui, &look, "The bank's name", &mut self.money.bank_name, 520.0, true);
-        widgets::field(ui, &look, "Its web address, such as www.example.co.uk", &mut self.money.bank_address, 520.0, true);
-        if widgets::button(ui, &look, None, "Add this bank", Style::Plain).clicked() {
+        let width = ui.available_width() - 4.0;
+        widgets::field(ui, &look, "The bank's name", &mut self.money.bank_name, width, true);
+        widgets::field(ui, &look, "Its web address, such as www.example.co.uk", &mut self.money.bank_address, width, true);
+        if widgets::button(ui, &look, None, "Add this bank", Style::Main).clicked() {
             let typed = self.money.bank_address.trim().to_lowercase();
             let typed = typed.split_once("://").map_or(typed.as_str(), |(_, rest)| rest).trim_end_matches('/').to_owned();
             let address = format!("https://{typed}/");
@@ -783,15 +841,16 @@ impl App {
             } else if let Some(why) = safety::site_warning(&site) {
                 self.say(format!("I have not added that. {why}"));
             } else {
+                let said = format!("I have added {name}.");
+                let mut banks = self.banks();
                 banks.push(Bank { name, address });
+                self.ledger.banks = Some(banks);
                 self.money.bank_name.clear();
                 self.money.bank_address.clear();
-            }
-        }
-        if banks != before {
-            self.ledger.banks = Some(banks);
-            if self.money_changed() {
-                self.say("Your banks are changed.");
+                self.sheets.pop();
+                if self.money_changed() {
+                    self.say(said);
+                }
             }
         }
     }
@@ -855,7 +914,9 @@ impl App {
     pub fn money_beside_bank(&mut self, ui: &mut Ui) {
         let share = self.web.bank.as_ref().map(|bank| bank.share).unwrap_or_default();
         let budget = |app: &mut Self, ui: &mut Ui| {
+            let height = ui.available_height();
             egui::ScrollArea::vertical().id_salt("budget beside bank").auto_shrink(false).show(ui, |ui| {
+                layout::page_starts(ui, height);
                 ui.set_width(ui.available_width() - 20.0);
                 app.money_page(ui);
                 ui.add_space(16.0);

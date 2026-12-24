@@ -1,6 +1,7 @@
 use crate::{
     app::App,
     devices::Screen,
+    layout::{self, Kind as Act, Tile},
     widgets::{self, Icon, Style},
 };
 use chrono::{Local, TimeDelta};
@@ -10,7 +11,7 @@ use companion_core::{
     letters,
 };
 use companion_platform::{OfficeApp, has_office};
-use eframe::egui::{Align, Layout, Ui};
+use eframe::egui::Ui;
 
 #[derive(Default)]
 pub struct FileList {
@@ -38,15 +39,17 @@ impl FileList {
     }
 }
 
-const MOST_SHOWN: usize = 30;
-
 impl App {
     pub fn files_page(&mut self, ui: &mut Ui) {
         if self.devices.screen != Screen::Files {
             return self.devices_page(ui);
         }
         let look = self.look;
-        widgets::heading(ui, &look, "My Files");
+        if self.devices.sending.is_some() {
+            widgets::heading(ui, &look, "My Files");
+        } else if widgets::heading_with_back(ui, &look, "My Files", 34.0, "Connected devices") {
+            self.devices.screen = Screen::List;
+        }
         self.copy_panel(ui);
         if let Some(name) = self.devices.sending.as_ref().map(|device| device.name.clone()) {
             widgets::words(ui, &look, &format!("Press Copy beside each file you would like on “{name}”."));
@@ -56,13 +59,9 @@ impl App {
             }
         } else {
             self.device_tiles(ui);
-            if widgets::button(ui, &look, Some(Icon::Stick), "Connected devices", Style::Plain).clicked() {
-                self.devices.screen = Screen::List;
-            }
         }
-        widgets::subheading(ui, &look, "On this computer");
         let width = ui.available_width();
-        widgets::field(ui, &look, "Type a word from its name", &mut self.list.text, width, true);
+        widgets::field(ui, &look, "Look for a file. Type a word from its name", &mut self.list.text, width, true);
         if let Some(when) = self.list.base.when {
             let kind = self.list.base.kind.map_or("Files", |kind| match kind {
                 Kind::Document => "Letters and documents",
@@ -150,48 +149,34 @@ impl App {
     fn file_rows(&mut self, ui: &mut Ui, kind: Option<Kind>) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        let mut found = self
-            .files
-            .iter()
-            .filter(|item| kind.is_none_or(|kind| kind == item.kind) && self.list.shows(item));
-        let items: Vec<Item> = found.by_ref().take(MOST_SHOWN).cloned().collect();
-        let more = found.count();
-        if items.is_empty() {
+        let found: Vec<Item> = self.files.iter().filter(|item| kind.is_none_or(|kind| kind == item.kind) && self.list.shows(item)).cloned().collect();
+        if found.is_empty() {
             let text = if self.is_looking_for_files() { "Looking through your files…" } else { "There is nothing here yet." };
             widgets::subheading(ui, &look, text);
             return;
         }
-        widgets::subheading(ui, &look, if more > 0 { "The newest ones" } else { "What I found" });
-        widgets::panel(ui, &look, |ui| {
-            for (index, item) in items.iter().enumerate() {
-                if index > 0 {
-                    ui.separator();
-                }
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(ui.available_width() - 130.0 * look.scale);
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        widgets::ink(ui, &look, &item.name, 20.0, true);
-                        let about = format!("{} in {}, {}", item.kind.name(), item.folder, day(item.changed));
-                        widgets::ink(ui, &look, &about, 18.0, false);
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let sending = self.devices.sending.as_ref().and_then(|device| Some((device.name.clone(), device.place.clone()?)));
-                        let action = if sending.is_some() { "Copy" } else { "Open" };
-                        if !widgets::named_button(ui, &look, action, &format!("{action} {}", item.name), Style::Outline).clicked() {
-                            return;
-                        }
-                        match sending {
-                            Some((name, place)) => self.copy_files(vec![item.path.clone()], place, format!("Copying “{}”", item.name), format!("on “{name}”"), &ctx),
-                            None => self.open_item(item, &ctx),
-                        }
-                    });
-                });
+        let count = found.len();
+        let kinds = if count == 1 { "1 file".to_owned() } else { format!("{count} files") };
+        widgets::subheading(ui, &look, &format!("{kinds}, newest first"));
+        let sending = self.devices.sending.as_ref().and_then(|device| Some((device.name.clone(), device.place.clone()?)));
+        // As many as there is room for, and the rest on the next page.
+        let gap = ui.spacing().item_spacing.x;
+        let columns = layout::columns(ui.available_width(), 270.0 * look.scale, gap, count, 5);
+        let rows = layout::rows_that_fit(ui, 24.0 * if sending.is_some() { 3.0 } else { 2.0 } * look.scale + 34.0, 2, 64.0);
+        let shown = columns * rows;
+        let start = self.list_page.min((count - 1) / shown) * shown;
+        let items = &found[start..(start + shown).min(count)];
+        let act = if sending.is_some() { "Copy" } else { "Open" };
+        let abouts: Vec<_> = items.iter().map(|item| format!("In {}, {}", item.folder, day(item.changed))).collect();
+        let tiles: Vec<_> = items.iter().zip(&abouts).map(|(item, about)| Tile { icon: Some(super::devices::kind_icon(Some(item.kind))), title: &item.name, about, kind: Act::Action(act) }).collect();
+        if let Some(index) = layout::tiles(ui, &look, 270.0, 5, &tiles) {
+            let item = &items[index];
+            match sending {
+                Some((name, place)) => self.copy_files(vec![item.path.clone()], place, format!("Copying “{}”", item.name), format!("on “{name}”"), &ctx),
+                None => self.open_item(item, &ctx),
             }
-        });
-        if more > 0 {
-            widgets::words(ui, &look, &format!("There are {more} more. Use My Files to look for one by name."));
         }
+        layout::page_turner(ui, &look, &mut self.list_page, count.div_ceil(shown));
     }
 
     pub fn open_item(&mut self, item: &Item, ctx: &eframe::egui::Context) {

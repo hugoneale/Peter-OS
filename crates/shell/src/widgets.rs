@@ -269,7 +269,7 @@ fn colours(look: &Look, style: Style) -> (Color32, Color32) {
     }
 }
 
-fn focus_ring(ui: &Ui, look: &Look, response: &Response, radius: f32) {
+pub fn focus_ring(ui: &Ui, look: &Look, response: &Response, radius: f32) {
     if response.has_focus() {
         let painter = ui.painter();
         painter.rect_stroke(response.rect.expand(2.0), radius, Stroke::new(4.0, look.warning), StrokeKind::Outside);
@@ -278,7 +278,7 @@ fn focus_ring(ui: &Ui, look: &Look, response: &Response, radius: f32) {
     }
 }
 
-fn shade(fill: Color32, response: &Response) -> Color32 {
+pub fn shade(fill: Color32, response: &Response) -> Color32 {
     let towards = if fill.intensity() > 0.5 { Color32::BLACK } else { Color32::WHITE };
     if response.is_pointer_button_down_on() {
         fill.lerp_to_gamma(towards, 0.2)
@@ -312,28 +312,6 @@ pub fn button(ui: &mut Ui, look: &Look, icon: Option<Icon>, label: &str, style: 
     let at = pos2(rect.left() + 24.0 + icon_size + gap, rect.center().y - words.size().y / 2.0);
     ui.painter().galley(at, words, ink);
     focus_ring(ui, look, &response, 12.0);
-    response
-}
-
-/// A wide button with a picture, a title and a line of explanation.
-pub fn card(ui: &mut Ui, look: &Look, icon: Icon, title: &str, about: &str, width: f32) -> Response {
-    let icon_size = 34.0 * look.scale;
-    let room = width - icon_size - 58.0;
-    let title_text = ui.painter().layout(title.to_owned(), look.bold(22.0), look.ink, room);
-    let about_text = ui.painter().layout(about.to_owned(), look.text(18.0), look.ink_soft, room);
-    let words = title_text.size().y + 4.0 + about_text.size().y;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, (words + 34.0).max(92.0)), Sense::click());
-    let name = format!("{title}. {about}");
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
-    ui.painter().rect(rect, 14.0, shade(look.surface, &response), Stroke::new(look.outline, look.ink), StrokeKind::Inside);
-    let at = pos2(rect.left() + 20.0, rect.center().y - icon_size / 2.0);
-    icon.paint(ui.painter(), Rect::from_min_size(at, Vec2::splat(icon_size)), look.good);
-    let left = at.x + icon_size + 18.0;
-    let top = rect.center().y - words / 2.0;
-    let below = top + title_text.size().y + 4.0;
-    ui.painter().galley(pos2(left, top), title_text, look.ink);
-    ui.painter().galley(pos2(left, below), about_text, look.ink_soft);
-    focus_ring(ui, look, &response, 14.0);
     response
 }
 
@@ -417,6 +395,8 @@ pub fn secret(ui: &mut Ui, look: &Look, label: &str, text: &mut String, width: f
 
 fn any_field(ui: &mut Ui, look: &Look, label: &str, text: &mut String, width: f32, dark: bool, hidden: bool) -> Response {
     ui.vertical(|ui| {
+        // A long label goes onto a second line, and pushes nothing aside.
+        ui.set_max_width(width.max(60.0));
         ui.spacing_mut().item_spacing.y = 6.0;
         let ink = if dark { look.on_dark } else { look.ink };
         let name = ui.label(RichText::new(label).font(look.bold(18.0)).color(ink));
@@ -441,6 +421,24 @@ pub fn heading(ui: &mut Ui, look: &Look, text: &str) {
         node.set_role(egui::accesskit::Role::Heading);
         node.set_label(text);
     });
+}
+
+/// A heading with the way back at the other end of the line. Returns whether to go back.
+pub fn heading_with_back(ui: &mut Ui, look: &Look, text: &str, size: f32, back: &str) -> bool {
+    let end = ui.painter().layout_no_wrap(back.to_owned(), look.bold(20.0), look.ink).size().x + 50.0;
+    ui.horizontal(|ui| {
+        let width = ui.available_width() - end - ui.spacing().item_spacing.x;
+        ui.vertical(|ui| {
+            ui.set_width(width.max(60.0));
+            let name = ui.label(RichText::new(text).font(look.bold(size)).color(look.on_dark));
+            name.ctx.accesskit_node_builder(name.id, |node| {
+                node.set_role(egui::accesskit::Role::Heading);
+                node.set_label(text);
+            });
+        });
+        button(ui, look, None, back, Style::Outline).clicked()
+    })
+    .inner
 }
 
 pub fn subheading(ui: &mut Ui, look: &Look, text: &str) {
@@ -617,8 +615,7 @@ pub fn row(ui: &mut Ui, look: &Look, icon: Icon, title: &str, about: &str, actio
 
 /// A box as wide as the screen allows, with Search at its end. Returns whether to search.
 pub fn search(ui: &mut Ui, look: &Look, label: &str, text: &mut String, ready: bool) -> bool {
-    let id = ui.scope_id().with(label);
-    let button_width = ui.data(|data| data.get_temp(id)).unwrap_or(130.0 * look.scale);
+    let button_width = ui.painter().layout_no_wrap("Search".into(), look.bold(20.0), look.ink).size().x + 50.0;
     ui.horizontal(|ui| {
         let width = ui.available_width() - button_width - ui.spacing().item_spacing.x;
         let typed = field(ui, look, label, text, width, true);
@@ -630,7 +627,6 @@ pub fn search(ui: &mut Ui, look: &Look, label: &str, text: &mut String, ready: b
             ui.add_space(24.0 * look.scale + 6.0);
             button(ui, look, None, "Search", Style::Main)
         });
-        ui.data_mut(|data| data.insert_temp(id, pressed.inner.rect.width()));
         entered || pressed.inner.clicked()
     })
     .inner
@@ -682,8 +678,7 @@ pub fn place(ui: &mut Ui, look: &Look, parts: &[(String, std::path::PathBuf)]) -
 }
 
 /// One email in a list. A new one has the word New as well as bold letters.
-pub fn letter(ui: &mut Ui, look: &Look, who: &str, subject: &str, about: &str, new: bool) -> Response {
-    let width = ui.available_width();
+pub fn letter(ui: &mut Ui, look: &Look, who: &str, subject: &str, about: &str, new: bool, width: f32) -> Response {
     let tag = ui.painter().layout_no_wrap("New".to_owned(), look.bold(16.0), Color32::WHITE);
     let left = 14.0 + if new { tag.size().x + 34.0 } else { 0.0 };
     let words = |text: &str, font, ink, room: f32| {

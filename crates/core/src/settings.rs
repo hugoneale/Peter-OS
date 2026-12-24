@@ -71,6 +71,15 @@ pub enum Lettering {
     Dyslexia,
 }
 
+/// How much room is left between things.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Spacing {
+    Close,
+    #[default]
+    Normal,
+    Roomy,
+}
+
 /// How the list on the left is coloured. Pictures and words are always there too.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum MenuColours {
@@ -114,6 +123,9 @@ pub struct Settings {
     pub name: String,
     pub profile: Profile,
     pub text_scale: f32,
+    /// The size of everything: writing, buttons and pictures together.
+    pub zoom: f32,
+    pub spacing: Spacing,
     pub theme: Theme,
     pub background: Background,
     pub own_picture: Option<PathBuf>,
@@ -154,6 +166,8 @@ impl Default for Settings {
             name: String::new(),
             profile: Profile::Standard,
             text_scale: 1.0,
+            zoom: 1.0,
+            spacing: Spacing::Normal,
             theme: Theme::Evening,
             background: Background::Farm,
             own_picture: None,
@@ -186,6 +200,16 @@ impl Settings {
         ("Largest", 1.5),
     ];
 
+    pub const ZOOMS: [(&'static str, f32); 5] = [("Smaller", 0.85), ("Normal", 1.0), ("Bigger", 1.15), ("Much bigger", 1.35), ("Biggest", 1.6)];
+    /// The furthest either size can be set by hand.
+    pub const LEAST_AND_MOST: (f32, f32) = (0.8, 2.0);
+
+    /// A size a little larger or smaller, for setting it by hand.
+    pub fn nudge(size: f32, bigger: bool) -> f32 {
+        let (least, most) = Self::LEAST_AND_MOST;
+        (((size + if bigger { 0.05 } else { -0.05 }) * 20.0).round() / 20.0).clamp(least, most)
+    }
+
     pub fn apply_profile(&mut self, profile: Profile) {
         self.profile = profile;
         self.text_scale = 1.0;
@@ -210,26 +234,20 @@ impl Settings {
     /// Moves the text size one step. Returns false when already at the end.
     pub fn step_text(&mut self, bigger: bool) -> bool {
         let sizes = Self::TEXT_SIZES.map(|(_, size)| size);
-        let now = sizes
-            .iter()
-            .position(|size| *size >= self.text_scale - 0.01)
-            .unwrap_or(sizes.len() - 1);
-        let next = if bigger {
-            (now + 1).min(sizes.len() - 1)
-        } else {
-            now.saturating_sub(1)
-        };
-        self.text_scale = sizes[next];
-        next != now
+        // A size set by hand may lie between two of these, or past them.
+        let next = if bigger { sizes.iter().find(|size| **size > self.text_scale + 0.01) } else { sizes.iter().rfind(|size| **size < self.text_scale - 0.01) };
+        self.text_scale = next.copied().unwrap_or(self.text_scale);
+        next.is_some()
     }
 
     /// Values from a hand-edited or older file are brought back into range.
     pub fn cleaned(mut self) -> Self {
         self.text_scale = if self.text_scale.is_finite() {
-            self.text_scale.clamp(1.0, 1.5)
+            self.text_scale.clamp(Self::LEAST_AND_MOST.0, Self::LEAST_AND_MOST.1)
         } else {
             1.0
         };
+        self.zoom = if self.zoom.is_finite() { self.zoom.clamp(Self::LEAST_AND_MOST.0, Self::LEAST_AND_MOST.1) } else { 1.0 };
         self.web_size = if self.web_size.is_finite() { self.web_size.clamp(0.5, 3.0) } else { 1.0 };
         self.reading.size = if self.reading.size.is_finite() { self.reading.size.clamp(18.0, 70.0) } else { 26.0 };
         self.speech_rate = self.speech_rate.clamp(-10, 10);

@@ -1,5 +1,8 @@
 use crate::{
     app::App,
+    layout,
+    pages::settings::Group,
+    sheets::Sheet,
     web::View,
     widgets::{self, Icon, Style},
 };
@@ -361,20 +364,16 @@ impl App {
         if list.is_empty() {
             widgets::words(ui, &look, "Press Save at the top of any page to keep it here.");
         }
-        let width = (ui.available_width() - 28.0) / 3.0;
         let mut remove = None;
-        for row in list.chunks(3) {
-            ui.horizontal(|ui| {
-                for favourite in row {
-                    let (open, gone) = favourite_tile(ui, &look, &favourite.name, host(&favourite.address).unwrap_or_default(), width);
-                    if gone {
-                        remove = Some(favourite.address.clone());
-                    } else if open {
-                        self.search_or_open(&favourite.address, &ctx);
-                    }
-                }
-            });
-        }
+        layout::blocks(ui, &look, list.len(), 260.0, 5, |ui, index, width| {
+            let favourite = &list[index];
+            let (open, gone) = favourite_tile(ui, &look, &favourite.name, host(&favourite.address).unwrap_or_default(), width);
+            if gone {
+                remove = Some(favourite.address.clone());
+            } else if open {
+                self.search_or_open(&favourite.address, &ctx);
+            }
+        });
         if let Some(address) = remove {
             self.web.favourites.remove(&address);
             self.save_favourites();
@@ -388,23 +387,10 @@ impl App {
             if widgets::button(ui, &look, None, "Forget where I have been", Style::Outline).clicked() {
                 self.dialog = Some(crate::app::Dialog::ForgetWeb);
             }
-        });
-        widgets::subheading(ui, &look, "When a website asks about cookies");
-        let mut rule = self.settings.cookies;
-        for (label, about, option) in [
-            ("Allow essential cookies only", "The best choice for most people. Advertisers can't use them to follow you", Cookies::Essential),
-            ("Accept all cookies", "The question goes away on more websites, but advertisers learn more about you", Cookies::Accept),
-            ("Ask me each time", "I show the question at the top of the page", Cookies::AskEachTime),
-        ] {
-            if widgets::choice(ui, &look, label, about, rule == option, true).clicked() {
-                rule = option;
+            if widgets::button(ui, &look, None, "Cookie choices", Style::Outline).clicked() {
+                self.open_sheet(Sheet::Choose(Group::Cookies));
             }
-        }
-        if rule != self.settings.cookies {
-            self.settings.cookies = rule;
-            self.settings_changed(&ctx);
-            self.web.set_cookies(rule);
-        }
+        });
         if !self.web.is_possible() {
             widgets::words(ui, &look, &format!("For now, pages open in {}.", companion_platform::BROWSER));
         }

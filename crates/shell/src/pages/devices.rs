@@ -1,6 +1,7 @@
 use crate::{
     app::App,
     devices::{Screen, about},
+    layout::{self, Kind as Act, Tile},
     widgets::{self, Icon, Style},
 };
 use companion_core::files::Kind;
@@ -67,15 +68,10 @@ impl App {
         let look = self.look;
         let ctx = ui.ctx().clone();
         let found: Vec<Device> = self.devices.storage().cloned().collect();
-        let width = (ui.available_width() - 14.0) / 2.0;
-        for pair in found.chunks(2) {
-            ui.horizontal_top(|ui| {
-                for device in pair {
-                    if widgets::card(ui, &look, icon(device.kind), &device.name, &about(device), width).clicked() {
-                        self.open_device(device, &ctx);
-                    }
-                }
-            });
+        let abouts: Vec<_> = found.iter().map(about).collect();
+        let tiles: Vec<_> = found.iter().zip(&abouts).map(|(device, about)| Tile { icon: Some(icon(device.kind)), title: &device.name, about, kind: Act::Open }).collect();
+        if let Some(index) = layout::tiles(ui, &look, 250.0, 4, &tiles) {
+            self.open_device(&found[index], &ctx);
         }
     }
 
@@ -89,11 +85,10 @@ impl App {
     fn device_list(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        if widgets::button(ui, &look, None, "Back to My Files", Style::Outline).clicked() {
+        if widgets::heading_with_back(ui, &look, "Connected devices", 34.0, "Back to My Files") {
             self.stop_looking(&ctx);
             self.devices.screen = Screen::Files;
         }
-        widgets::heading(ui, &look, "Connected devices");
         self.copy_panel(ui);
         self.join_step(ui);
         let list = self.devices.list.clone();

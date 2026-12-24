@@ -1,0 +1,308 @@
+//! Blocks that fill the width before they go down the page, and how big
+//! everything is drawn. Every screen uses these, so all of them behave alike
+//! at any window size and with any size of writing.
+
+use crate::{
+    theme::Look,
+    widgets::{self, Icon},
+};
+use eframe::egui::{
+    self, Color32, Galley, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2,
+};
+use std::sync::Arc;
+
+/// The size every screen is drawn for. Larger screens draw it larger.
+const DESIGN: Vec2 = vec2(1280.0, 760.0);
+/// Writing is never made smaller than this to fit a small window. The blocks
+/// move instead.
+const SMALLEST: f32 = 0.85;
+/// The least room, in points, that any screen can work in.
+const LEAST: Vec2 = vec2(560.0, 520.0);
+
+/// Pixels for each point, for a window of this many pixels.
+pub fn pixels_per_point(window: Vec2, native: f32, wanted: f32) -> f32 {
+    let fit = (window.x / DESIGN.x).min(window.y / DESIGN.y);
+    let size = fit.max(SMALLEST * native).min(6.0) * wanted;
+    let most = (window.x / LEAST.x).min(window.y / LEAST.y);
+    // Rounded, so tiny changes do not redraw everything.
+    ((size.min(most) * 50.0).round() / 50.0).max(0.3)
+}
+
+/// How many blocks go side by side.
+pub fn columns(width: f32, least: f32, gap: f32, count: usize, most: usize) -> usize {
+    let fit = ((width + gap) / (least + gap)).floor().max(1.0) as usize;
+    let columns = fit.min(most.max(1)).min(count.max(1));
+    // Four blocks look better as two and two than as three and one.
+    if columns > 2 && count > columns && count % columns == 1 && count % (columns - 1) == 0 { columns - 1 } else { columns }
+}
+
+/// Draws `count` things side by side, each as wide as the others.
+pub fn blocks(ui: &mut Ui, look: &Look, count: usize, least: f32, most: usize, mut add: impl FnMut(&mut Ui, usize, f32)) {
+    if count == 0 {
+        return;
+    }
+    let gap = ui.spacing().item_spacing.x;
+    let columns = columns(ui.available_width(), least * look.scale, gap, count, most);
+    let width = ((ui.available_width() - gap * (columns - 1) as f32) / columns as f32).floor();
+    for row in 0..count.div_ceil(columns) {
+        ui.horizontal_top(|ui| {
+            for index in row * columns..((row + 1) * columns).min(count) {
+                add(ui, index, width);
+            }
+        });
+    }
+}
+
+/// Panels side by side when there is room, one above the other when not.
+pub fn beside(ui: &mut Ui, look: &Look, least: f32, count: usize, mut add: impl FnMut(&mut Ui, usize)) {
+    blocks(ui, look, count, least, count, |ui, index, width| {
+        ui.vertical(|ui| {
+            ui.set_width(width);
+            add(ui, index);
+        });
+    });
+}
+
+#[derive(Clone, Copy)]
+pub enum Kind<'a> {
+    /// Opens something.
+    Open,
+    /// Opens something, with the word for what it does.
+    Action(&'a str),
+    /// One of several.
+    Choice(bool),
+    /// On or off.
+    Switch(bool),
+    /// Something with an answer that can be changed. This is the answer now.
+    Now(&'a str),
+}
+
+/// A block that can be pressed anywhere.
+#[derive(Clone, Copy)]
+pub struct Tile<'a> {
+    pub icon: Option<Icon>,
+    pub title: &'a str,
+    pub about: &'a str,
+    pub kind: Kind<'a>,
+}
+
+struct Measured {
+    title: Arc<Galley>,
+    about: Option<Arc<Galley>>,
+    foot: Option<Arc<Galley>>,
+    height: f32,
+}
+
+const PAD: f32 = 16.0;
+
+impl Tile<'_> {
+    fn mark(&self, look: &Look) -> f32 {
+        if self.icon.is_some() { 30.0 * look.scale.min(1.4) + 14.0 } else { 0.0 }
+    }
+
+    /// The words at the foot. The state is always a word, never only a colour.
+    fn foot(&self) -> Option<&str> {
+        match self.kind {
+            // Most blocks open something, so only other words are shown.
+            Kind::Open | Kind::Action("Open") => None,
+            Kind::Action(word) => Some(word),
+            Kind::Choice(on) => Some(if on { "Chosen" } else { "Choose" }),
+            Kind::Switch(on) => Some(if on { "On" } else { "Off" }),
+            Kind::Now(now) => Some(now),
+        }
+    }
+
+    fn measure(&self, ui: &Ui, look: &Look, width: f32) -> Measured {
+        let room = (width - 2.0 * PAD - self.mark(look)).max(40.0);
+        let lay = |text: &str, font, ink| ui.painter().layout(text.to_owned(), font, ink, room);
+        let title = lay(self.title, look.bold(20.0), look.ink);
+        let about = (!self.about.is_empty()).then(|| lay(self.about, look.text(17.0), look.ink_soft));
+        let (on, tag) = match self.kind {
+            Kind::Choice(on) | Kind::Switch(on) => (on, 28.0),
+            _ => (false, 0.0),
+        };
+        let foot = self.foot().map(|text| {
+            let ink = if on { Color32::WHITE } else { look.good };
+            ui.painter().layout(text.to_owned(), look.bold(17.0), ink, room - tag)
+        });
+        let words = title.size().y + about.as_ref().map_or(0.0, |about| about.size().y + 2.0) + foot.as_ref().map_or(0.0, |foot| foot.size().y + 14.0);
+        Measured { title, about, foot, height: (words + 2.0 * PAD - 4.0).max(60.0) }
+    }
+
+    fn show(&self, ui: &mut Ui, look: &Look, measured: Measured, size: Vec2) -> Response {
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        let (role, on, name) = match self.kind {
+            Kind::Choice(on) => (Role::RadioButton, Some(on), self.title.to_owned()),
+            Kind::Switch(on) => (Role::CheckBox, Some(on), self.title.to_owned()),
+            Kind::Now(now) => (Role::Button, None, format!("{}. Now {now}. Change", self.title)),
+            Kind::Action(word) => (Role::Button, None, format!("{word} {}", self.title)),
+            Kind::Open if self.about.is_empty() => (Role::Button, None, self.title.to_owned()),
+            Kind::Open => (Role::Button, None, format!("{}{} {}", self.title, if self.title.ends_with('?') { "" } else { "." }, self.about)),
+        };
+        response.widget_info(|| match on {
+            Some(on) => WidgetInfo::selected(role, true, on, &name),
+            None => WidgetInfo::labeled(role, true, &name),
+        });
+        if (on.is_some() || matches!(self.kind, Kind::Action(_))) && !self.about.is_empty() {
+            ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(self.about));
+        }
+        let edge = match on {
+            Some(true) => Stroke::new(3.5, look.good),
+            Some(false) => Stroke::new(1.0, look.ink_soft),
+            None => Stroke::new(look.outline, look.ink),
+        };
+        ui.painter().rect(rect, 13.0, widgets::shade(look.surface, &response), edge, StrokeKind::Inside);
+        let mark = self.mark(look);
+        let left = rect.left() + PAD + mark;
+        // Words with nothing beneath them sit in the middle.
+        let mut top = if measured.foot.is_none() { rect.center().y - measured.height / 2.0 + PAD - 2.0 } else { rect.top() + PAD - 2.0 };
+        let title = measured.title.size().y;
+        if let Some(icon) = self.icon {
+            let area = Rect::from_min_size(pos2(rect.left() + PAD, top + 1.0), Vec2::splat(mark - 14.0));
+            icon.paint(ui.painter(), area, look.good);
+        }
+        ui.painter().galley(pos2(left, top), measured.title, look.ink);
+        top += title + 2.0;
+        if let Some(about) = measured.about {
+            ui.painter().galley(pos2(left, top), about, look.ink_soft);
+        }
+        if let Some(foot) = measured.foot {
+            let size = foot.size();
+            let at = pos2(left, rect.bottom() - PAD - size.y + 2.0);
+            match self.kind {
+                Kind::Choice(on) | Kind::Switch(on) => {
+                    let pill = Rect::from_min_size(at - vec2(0.0, 4.0), size + vec2(if on { 46.0 } else { 24.0 }, 8.0));
+                    let fill = if on { look.good } else { Color32::TRANSPARENT };
+                    ui.painter().rect(pill, 7.0, fill, Stroke::new(1.5, if on { look.good } else { look.ink_soft }), StrokeKind::Inside);
+                    let mut words = at + vec2(12.0, 0.0);
+                    if on {
+                        let tick = Rect::from_center_size(pos2(pill.left() + 20.0, pill.center().y), Vec2::splat(14.0));
+                        Icon::Tick.paint(ui.painter(), tick, Color32::WHITE);
+                        words.x += 22.0;
+                    }
+                    ui.painter().galley(words, foot, look.ink);
+                }
+                Kind::Now(_) => {
+                    ui.painter().galley(at, foot, look.good);
+                    let change = ui.painter().layout_no_wrap("Change".into(), look.bold(16.0), look.ink_soft);
+                    if size.x + change.size().x + mark + 2.0 * PAD + 12.0 < rect.width() {
+                        let at = pos2(rect.right() - PAD - change.size().x, at.y + size.y - change.size().y);
+                        ui.painter().galley(at, change, look.ink_soft);
+                    }
+                }
+                _ => {
+                    ui.painter().galley(at, foot, look.good);
+                }
+            }
+        }
+        widgets::focus_ring(ui, look, &response, 13.0);
+        response
+    }
+}
+
+/// Blocks in rows, all in one row as tall as each other. Returns the one pressed.
+pub fn tiles(ui: &mut Ui, look: &Look, least: f32, most: usize, tiles: &[Tile]) -> Option<usize> {
+    let mut pressed = None;
+    let gap = ui.spacing().item_spacing.x;
+    let columns = columns(ui.available_width(), least * look.scale, gap, tiles.len(), most);
+    let width = ((ui.available_width() - gap * (columns - 1) as f32) / columns as f32).floor();
+    for (row, these) in tiles.chunks(columns).enumerate() {
+        let measured: Vec<_> = these.iter().map(|tile| tile.measure(ui, look, width)).collect();
+        let height = measured.iter().map(|one| one.height).fold(0.0, f32::max);
+        ui.horizontal_top(|ui| {
+            for (index, (tile, measured)) in these.iter().zip(measured).enumerate() {
+                if tile.show(ui, look, measured, vec2(width, height)).clicked() {
+                    pressed = Some(row * columns + index);
+                }
+            }
+        });
+    }
+    pressed
+}
+
+/// How many rows of this height fit in what is left of the screen, so a long
+/// list can be turned like pages of a book.
+pub fn rows_that_fit(ui: &Ui, height: f32, least: usize, below: f32) -> usize {
+    ((room_left(ui, below) / (height + ui.spacing().item_spacing.y)).floor().max(0.0) as usize).max(least)
+}
+
+/// The height between here and the end of the page, leaving some for what comes after.
+pub fn room_left(ui: &Ui, below: f32) -> f32 {
+    // Counted from the top of the page, so that scrolling changes nothing.
+    let (height, top) = ui.ctx().data(|data| data.get_temp::<(f32, f32)>(page_place())).unwrap_or((600.0, 0.0));
+    height - (ui.cursor().top() - top) - below
+}
+
+/// How many lines a box for writing in can have, so that what comes after it is
+/// still on the screen.
+pub fn lines_that_fit(ui: &Ui, look: &Look, below: f32) -> usize {
+    let line = 22.0 * look.scale * 1.27;
+    ((room_left(ui, below + 44.0) / line).floor().max(0.0) as usize).max(5)
+}
+
+/// Columns, rows and the size of each, for pictures that fill what is left of the page.
+pub fn pictures(ui: &Ui, look: &Look, count: usize, words: f32) -> (usize, usize, Vec2) {
+    let gap = ui.spacing().item_spacing;
+    let columns = columns(ui.available_width(), 230.0 * look.scale.min(1.3), gap.x, count.max(3), 5).max(1);
+    let columns = if columns == 4 && ui.available_width() < 1000.0 { 3 } else { columns };
+    let width = ((ui.available_width() + gap.x) / columns as f32 - gap.x).floor();
+    let left = room_left(ui, 20.0);
+    let rows = (left / (width * 0.56 + words + gap.y)).floor().max(1.0);
+    let height = (left / rows - gap.y - words).clamp(width * 0.5, width * 0.66);
+    (columns, rows as usize, vec2(width, height))
+}
+
+fn page_place() -> egui::Id {
+    egui::Id::unique("place of the page")
+}
+
+/// Called first inside a page that can scroll, with the height that can be seen.
+pub fn page_starts(ui: &Ui, height: f32) {
+    let place = (height, ui.cursor().top());
+    ui.ctx().data_mut(|data| data.insert_temp(page_place(), place));
+}
+
+/// Page 2 of 5, with a button each way. Nothing is shown when there is one page.
+pub fn page_turner(ui: &mut Ui, look: &Look, page: &mut usize, pages: usize) {
+    *page = (*page).min(pages.max(1) - 1);
+    if pages < 2 {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.set_row_height(44.0);
+        if ui.add_enabled_ui(*page > 0, |ui| widgets::small(ui, look, "‹ Page before", look.navigation, look.on_dark)).inner.clicked() {
+            *page -= 1;
+        }
+        ui.label(egui::RichText::new(format!("Page {} of {pages}", *page + 1)).font(look.bold(19.0)).color(look.on_dark));
+        if ui.add_enabled_ui(*page + 1 < pages, |ui| widgets::small(ui, look, "Next page ›", look.navigation, look.on_dark)).inner.clicked() {
+            *page += 1;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_windows_move_things_and_large_ones_grow_them() {
+        let size = |w, h, wanted| pixels_per_point(vec2(w, h), 1.0, wanted);
+        assert_eq!(size(1280.0, 760.0, 1.0), 1.0);
+        assert!((size(3840.0, 2160.0, 1.0) - 2.84).abs() < 0.01);
+        assert_eq!(size(800.0, 600.0, 1.0), 0.86);
+        // However large it is asked to be, there is always room to work.
+        for (w, h) in [(800.0, 600.0), (1024.0, 768.0), (1920.0, 1080.0), (1080.0, 1920.0)] {
+            let points = vec2(w, h) / size(w, h, 2.0);
+            assert!(points.x > LEAST.x * 0.98 && points.y > LEAST.y * 0.98, "{points}");
+        }
+    }
+
+    #[test]
+    fn blocks_use_the_width_first() {
+        assert_eq!(columns(960.0, 300.0, 14.0, 7, 4), 3);
+        assert_eq!(columns(960.0, 300.0, 14.0, 4, 4), 2);
+        assert_eq!(columns(960.0, 200.0, 14.0, 4, 4), 4);
+        assert_eq!(columns(250.0, 300.0, 14.0, 4, 4), 1);
+        assert_eq!(columns(1800.0, 300.0, 14.0, 2, 4), 2);
+    }
+}

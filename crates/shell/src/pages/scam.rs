@@ -1,5 +1,6 @@
 use crate::{
     app::App,
+    layout::{self, Kind, Tile},
     widgets::{self, Icon, Style},
 };
 use companion_core::{
@@ -106,11 +107,11 @@ impl App {
     fn already_done(&mut self, ui: &mut Ui) {
         let look = self.look;
         widgets::subheading(ui, &look, "Has something already happened?");
-        for done in Done::ALL {
-            if widgets::button(ui, &look, None, done.name(), Style::Outline).clicked() {
-                self.scam.done = Some(done);
-                self.say(format!("You are not the only one, and it is not your fault. {}", done.advice()[0]));
-            }
+        let tiles = Done::ALL.map(|done| Tile { icon: None, title: done.name(), about: "", kind: Kind::Open });
+        if let Some(index) = layout::tiles(ui, &look, 215.0, 4, &tiles) {
+            let done = Done::ALL[index];
+            self.scam.done = Some(done);
+            self.say(format!("You are not the only one, and it is not your fault. {}", done.advice()[0]));
         }
     }
 
