@@ -14,7 +14,7 @@ fn main() {
     let mut said = Conversation::default();
     said.person(question);
     let started = std::time::Instant::now();
-    match ask(service, key.trim(), "Answer in one short sentence of plain British English.", &said) {
+    match ask(service, key.trim(), "Answer in one short sentence of plain British English.", &said, &Default::default()) {
         Ok(reply) => println!("{:?}: {:?} {:?}", started.elapsed(), reply.text, reply.calls),
         Err(problem) => println!("{}", problem.words(&service.name)),
     }

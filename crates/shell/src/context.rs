@@ -14,6 +14,13 @@ pub struct Part {
     pub private: bool,
 }
 
+/// What is around the user now. The AI is told these facts, and only the names of
+/// the parts. The user can see the same list in Settings.
+pub struct Around {
+    pub facts: Vec<String>,
+    pub parts: Vec<Part>,
+}
+
 const SCREENS: Part = Part { id: "screens", name: "the list of screens", about: "What each screen of this desktop is for", private: false };
 const LETTER: Part = Part { id: "letter", name: "the letter you have open", about: "The words of the letter that is open now", private: true };
 const DOCUMENT: Part = Part { id: "document", name: "this page of the document", about: "The words on the page of the document that is open now", private: true };
@@ -95,30 +102,41 @@ impl App {
         self.parts().into_iter().find(|part| part.id == id)
     }
 
-    /// Sent with every question: the open screen and the names of the parts.
-    pub fn instructions(&self) -> String {
-        let mut text = format!("{INSTRUCTIONS}\n\nToday is {}.\nThe open screen is {}.", chrono::Local::now().format("%A %-d %B %Y, %-I:%M %p"), page_name(self.page));
-        text += match self.page {
-            _ if self.reader.is_some() => " The user is reading a document. To answer about it, read document.",
-            _ if self.letter.is_some() => " The user is writing a letter.",
-            Page::Money if self.money_is_open() => " It shows their household records.",
-            Page::Money => " It is locked and waiting for their PIN.",
-            Page::Email if self.email.writing.is_some() => " The user is writing an email. To answer about it, read email.",
-            Page::Email if self.email.reading.is_some() => " The user is reading an email. To answer about it, read email.",
+    /// What the AI is told without asking. Kept short, and never private.
+    pub fn around(&self) -> Around {
+        let mut facts = vec![format!("Today is {}.", chrono::Local::now().format("%A %-d %B %Y, %-I:%M %p")), format!("The open screen is {}.", page_name(self.page))];
+        let more = match self.page {
+            _ if self.reader.is_some() => "The user is reading a document.",
+            _ if self.letter.is_some() => "The user is writing a letter.",
+            Page::Money if self.money_is_open() => "It shows their household records.",
+            Page::Money => "It is locked and waiting for their PIN.",
+            Page::Email if self.email.writing.is_some() => "The user is writing an email.",
+            Page::Email if self.email.reading.is_some() => "The user is reading an email.",
             _ => "",
         };
+        facts.extend((!more.is_empty()).then(|| more.to_owned()));
         match (self.web_page_is_private(), self.web.page()) {
-            (Some(true), _) => text += " It shows a private web page.",
+            (Some(true), _) => facts.push("It shows a private web page.".into()),
             (Some(false), Some(page)) if self.settings.ai_reads_web => {
                 let title: String = page.title.chars().filter(|c| !c.is_control()).take(100).collect();
-                text += &format!(" It shows a web page from {}, titled “{title}”. To answer about it, read web-page.", host(&page.address).unwrap_or_default());
+                facts.push(format!("It shows a web page from {}, titled “{title}”.", host(&page.address).unwrap_or_default()));
             }
             _ => {}
         }
-        text += "\nParts you can read with look_closer:";
-        for part in self.parts() {
+        if !self.links.all.is_empty() {
+            facts.push("The user has connected other services. Tools whose names start with link_ belong to them.".into());
+        }
+        Around { facts, parts: self.parts() }
+    }
+
+    /// Sent with every question: the open screen and the names of the parts.
+    pub fn instructions(&self) -> String {
+        let now = self.around();
+        let mut text = format!("{INSTRUCTIONS}\n\n{}\nParts you can read with look_closer:", now.facts.join("\n"));
+        for part in &now.parts {
             text += &format!("\n- {}: {}{}", part.id, part.about, if part.private { " (private)" } else { "" });
         }
+        text += "\nTo answer about what is on the screen, read the part for it first.";
         text
     }
 

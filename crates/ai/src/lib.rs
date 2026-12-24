@@ -9,6 +9,7 @@ mod chat;
 pub mod chatgpt;
 mod claude;
 pub mod keys;
+pub mod links;
 pub mod login;
 mod openai;
 mod services;

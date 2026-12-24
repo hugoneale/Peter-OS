@@ -14,7 +14,7 @@ use eframe::egui::{
 };
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, Sender, channel},
 };
@@ -34,6 +34,8 @@ pub struct Photos {
     showing: Option<PathBuf>,
     zoom: f32,
     pictures: HashMap<Key, Picture>,
+    /// The small ones, oldest first.
+    order: VecDeque<Key>,
     /// Showing the albums, instead of every photograph.
     pub albums: bool,
     pub album: Option<PathBuf>,
@@ -56,6 +58,8 @@ enum Naming {
     Rename,
 }
 
+/// How many small pictures are kept ready. About 30 megabytes.
+const KEPT: usize = 40;
 const SMALL: u32 = 480;
 const LARGE: u32 = 2400;
 
@@ -74,7 +78,8 @@ impl Photos {
                 ctx.request_repaint();
             }
         });
-        Self { page: 0, showing: None, zoom: 1.0, pictures: HashMap::new(), albums: false, album: None, choosing: None, placing: false, naming: None, undo: None, wanted, loaded }
+        Self { page: 0, showing: None, zoom: 1.0, pictures: HashMap::new(),
+ order: VecDeque::new(), albums: false, album: None, choosing: None, placing: false, naming: None, undo: None, wanted, loaded }
     }
 
     pub fn close(&mut self) {
@@ -82,6 +87,7 @@ impl Photos {
         self.page = 0;
         self.zoom = 1.0;
         self.pictures.clear();
+        self.order.clear();
         self.album = None;
         self.choosing = None;
         self.placing = false;
@@ -91,7 +97,13 @@ impl Photos {
 
     fn turn_to(&mut self, page: usize) {
         self.page = page;
-        self.pictures.clear();
+        // The pages just looked at are kept, so that turning back shows them at once.
+        self.pictures.retain(|(_, size), _| *size == SMALL);
+        while self.order.len() > KEPT {
+            if let Some(oldest) = self.order.pop_front() {
+                self.pictures.remove(&oldest);
+            }
+        }
     }
 
     pub fn open_album(&mut self, album: Option<PathBuf>) {
@@ -120,6 +132,9 @@ impl Photos {
         let wanted = &self.wanted;
         // Small versions of online-only pictures would each start a download.
         let skip = item.online_only && size == SMALL;
+        if size == SMALL && !self.pictures.contains_key(&key) {
+            self.order.push_back(key.clone());
+        }
         self.pictures.entry(key.clone()).or_insert_with(|| {
             if skip || wanted.send(key).is_err() { Picture::Elsewhere } else { Picture::Loading }
         })

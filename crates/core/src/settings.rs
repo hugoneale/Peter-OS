@@ -1,4 +1,4 @@
-use crate::browse::Cookies;
+use crate::browse::{Cookies, PageColours};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -11,10 +11,12 @@ pub enum Profile {
     LowVision,
     Hearing,
     Guided,
+    Steady,
+    Reading,
 }
 
 impl Profile {
-    pub const ALL: [Self; 4] = [Self::Standard, Self::LowVision, Self::Hearing, Self::Guided];
+    pub const ALL: [Self; 6] = [Self::Standard, Self::LowVision, Self::Hearing, Self::Guided, Self::Steady, Self::Reading];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -22,6 +24,8 @@ impl Profile {
             Self::LowVision => "Low vision",
             Self::Hearing => "Hearing support",
             Self::Guided => "Guided",
+            Self::Steady => "Shaky hands",
+            Self::Reading => "Help with reading",
         }
     }
 
@@ -31,6 +35,8 @@ impl Profile {
             Self::LowVision => "Very large text, high contrast, spoken aloud",
             Self::Hearing => "Everything is shown in writing, never only spoken",
             Self::Guided => "Fewer choices, with instructions on every screen",
+            Self::Steady => "Things further apart, and a shake never presses twice",
+            Self::Reading => "Letters that are easier to tell apart, and a band to follow the line",
         }
     }
 }
@@ -88,6 +94,49 @@ pub enum MenuColours {
     /// Only blues and yellows, which look different with every kind of colour blindness.
     ColourBlind,
     Plain,
+}
+
+/// How much a shaking hand is steadied. A second press that comes sooner than
+/// this is not counted.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Steady {
+    #[default]
+    Off,
+    Some,
+    Most,
+}
+
+impl Steady {
+    pub fn seconds(self) -> f64 {
+        match self {
+            Self::Off => 0.0,
+            Self::Some => 0.35,
+            Self::Most => 0.8,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Pointer {
+    #[default]
+    Normal,
+    Large,
+    VeryLarge,
+}
+
+/// Help with seeing, moving and reading that works on every screen.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+#[serde(default)]
+pub struct Needs {
+    pub steady: Steady,
+    /// Seconds of holding the pointer still that count as a press. 0 is never.
+    pub rest_to_press: f32,
+    pub pointer: Pointer,
+    /// Everything but a band around the pointer is made darker.
+    pub band: bool,
+    /// Reads out whatever is pointed at or moved to with the keyboard.
+    pub point_to_hear: bool,
+    pub page_colours: PageColours,
 }
 
 /// The colours of a document while it is being read.
@@ -151,6 +200,7 @@ pub struct Settings {
     pub signed_in: Vec<String>,
     pub start_mode: StartMode,
     pub reading: Reading,
+    pub needs: Needs,
     /// Whether private screens lock as soon as they are left.
     pub lock_on_leaving: bool,
     /// How many quiet minutes a private screen stays open.
@@ -185,6 +235,7 @@ impl Default for Settings {
             signed_in: Vec::new(),
             start_mode: StartMode::OverWindows,
             reading: Reading::default(),
+            needs: Needs::default(),
             lock_on_leaving: true,
             lock_minutes: 2,
             pin_offered: false,
@@ -216,17 +267,34 @@ impl Settings {
         self.theme = Theme::Evening;
         self.speak = false;
         self.guided = false;
+        self.spacing = Spacing::Normal;
+        self.lettering = Lettering::Clear;
+        self.needs = Needs::default();
         match profile {
             Profile::Standard => {}
             Profile::LowVision => {
                 self.text_scale = 1.3;
                 self.theme = Theme::Strong;
                 self.speak = true;
+                self.needs.pointer = Pointer::Large;
+                self.needs.page_colours = PageColours::Stronger;
             }
             Profile::Hearing => self.text_scale = 1.15,
             Profile::Guided => {
                 self.text_scale = 1.15;
                 self.guided = true;
+            }
+            Profile::Steady => {
+                self.text_scale = 1.15;
+                self.spacing = Spacing::Roomy;
+                self.needs.steady = Steady::Some;
+                self.needs.pointer = Pointer::Large;
+            }
+            Profile::Reading => {
+                self.text_scale = 1.15;
+                self.lettering = Lettering::Dyslexia;
+                self.spacing = Spacing::Roomy;
+                self.needs.band = true;
             }
         }
     }
@@ -250,6 +318,7 @@ impl Settings {
         self.zoom = if self.zoom.is_finite() { self.zoom.clamp(Self::LEAST_AND_MOST.0, Self::LEAST_AND_MOST.1) } else { 1.0 };
         self.web_size = if self.web_size.is_finite() { self.web_size.clamp(0.5, 3.0) } else { 1.0 };
         self.reading.size = if self.reading.size.is_finite() { self.reading.size.clamp(18.0, 70.0) } else { 26.0 };
+        self.needs.rest_to_press = if self.needs.rest_to_press.is_finite() { self.needs.rest_to_press.clamp(0.0, 10.0) } else { 0.0 };
         self.speech_rate = self.speech_rate.clamp(-10, 10);
         self
     }

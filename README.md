@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.6.2-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.6.3-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -177,6 +177,37 @@ when the window is small or everything is made larger. Forms, folders and choice
 open in a pop-up over the screen, one at a time, with Close or Back always in the
 same place. Closing a form in My Money by mistake keeps what was typed: press
 **Carry on**. In a very narrow window the menu becomes one **All places** button.
+
+### What the AI knows, and other services
+
+**What it knows now** shows two lists. The first is what the AI is told with every
+question: the day, and which screen is open. The second is what it has asked to
+look at. What was in those things is dropped as soon as the answer has been given.
+
+**Services it may use** connects other services by MCP, the Model Context Protocol,
+such as a calendar or a library. Type the service's MCP address, and a key if it
+needs one. Companion shows exactly what would be sent and asks before every single
+use. Anything that may change something starts switched off. Services that need a
+sign-in page can't be connected yet.
+
+## Seeing, moving and reading
+
+**Read this page**, or F8, reads any screen aloud from where you are, marks the
+place, and moves the page along. It works on websites too.
+
+Settings, **Seeing, moving and reading**, has help that works on every screen:
+
+- **Read out what I point at**, or move to with the Tab key.
+- **Reading band**: everything is darker except the lines around the pointer.
+- **Steady my presses**: a shake of the hand does not press twice.
+- **Press by resting**: hold the pointer still, and a ring shows when it presses.
+- **Size of the pointer**, up to three times as large.
+- **Colours of websites**: stronger, or light on dark.
+
+In SafeSerf, **Words** shows only the words of a page, in your own letters and
+size, with its links as buttons. Screen readers such as Orca are told what is on a
+web page: its headings, links, buttons and boxes. What is in a password box is never
+read out or passed on.
 
 ## The PIN
 

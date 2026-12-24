@@ -5,12 +5,15 @@
 //! watches. It opens the second one, which draws the screen, and makes sure the
 //! user always ends up at a working desktop if that one closes or fails.
 
+mod aloud;
 mod app;
 mod assistant;
 mod context;
 mod devices;
 mod email;
 mod layout;
+mod links;
+mod needs;
 mod pages;
 mod paper;
 mod reader;

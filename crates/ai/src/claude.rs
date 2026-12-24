@@ -1,7 +1,7 @@
 //! Claude has its own way of writing a conversation, so it is turned into that
 //! here and the answer is turned back.
 
-use crate::{Service, agent, chat::{Problem, Reply, make_reply, plain, read, status}, tools};
+use crate::{Service, agent, chat::{Problem, Reply, make_reply, plain, read, status}};
 use serde_json::{Value, json};
 
 const VERSION: &str = "2026-10-21";
@@ -9,13 +9,13 @@ const VERSION: &str = "2026-10-21";
 /// they are left out rather than stopping the conversation.
 const EXTRAS: &str = "server-side-fallback-2026-07-01,thinking-binding-controls-2026-08-01";
 
-pub fn ask(service: &Service, key: &str, instructions: &str, said: &[Value]) -> Result<Reply, Problem> {
+pub fn ask(service: &Service, key: &str, instructions: &str, said: &[Value], tools: &Value) -> Result<Reply, Problem> {
     let mut body = json!({
         "model": service.model,
         "max_tokens": 8000,
         "system": instructions,
         "messages": messages(said),
-        "tools": tools(),
+        "tools": shaped(tools),
     });
     // Older models know nothing of these, and refuse a request that has them.
     let newest = !["-3-", "-4-", "claude-2"].iter().any(|old| service.model.contains(old));
@@ -53,8 +53,7 @@ pub fn models(service: &Service, key: &str) -> Result<Vec<String>, Problem> {
     Ok(answer["data"].as_array().into_iter().flatten().filter_map(|model| model["id"].as_str().map(str::to_owned)).collect())
 }
 
-fn tools() -> Value {
-    let list = tools::list();
+fn shaped(list: &Value) -> Value {
     let shown = |tool: &Value| {
         let tool = &tool["function"];
         json!({"name": tool["name"], "description": tool["description"], "input_schema": tool["parameters"]})
@@ -140,16 +139,16 @@ mod tests {
         service.model = "claude-opus-5-6".into();
         let mut said = Conversation::default();
         said.person("Show my photos");
-        let reply = crate::ask(&service, "secret", "Be kind", &said).unwrap();
+        let reply = crate::ask(&service, "secret", "Be kind", &said, &Default::default()).unwrap();
         assert_eq!(reply.calls[0].name, "open_page");
         said.assistant(&reply);
         said.result(&reply.calls[0], "Done");
         said.picture("abc");
-        let reply = crate::ask(&service, "secret", "Be kind", &said).unwrap();
+        let reply = crate::ask(&service, "secret", "Be kind", &said, &Default::default()).unwrap();
         assert_eq!(reply.text, "Here they are.");
         said.assistant(&reply);
         said.person("And now?");
-        assert_eq!(crate::ask(&service, "secret", "Be kind", &said), Err(Problem::Trouble));
+        assert_eq!(crate::ask(&service, "secret", "Be kind", &said, &Default::default()), Err(Problem::Trouble));
         let sent = thread.join().unwrap();
         assert!(sent[0].contains("x-api-key: secret") && sent[0].contains("input_schema"));
         let body: Value = serde_json::from_str(sent[1].split("\r\n\r\n").nth(1).unwrap()).unwrap();

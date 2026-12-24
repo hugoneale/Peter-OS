@@ -26,7 +26,9 @@ pub struct Brain {
     pub checked: Option<Result<String, String>>,
     /// Whether an AI was in use, and which, before a new one was looked at.
     pub before: Option<(bool, String)>,
-    folder: PathBuf,
+    pub folder: PathBuf,
+    /// What the AI has looked up in this conversation, newest last.
+    pub looked: Vec<String>,
     key: Option<String>,
     opening_key: Waiting<(String, Option<String>)>,
     checking: Waiting<Result<Vec<String>, Problem>>,
@@ -79,6 +81,7 @@ impl Brain {
             checked: None,
             before: None,
             folder,
+            looked: Vec::new(),
             key: None,
             opening_key: None,
             checking: None,
@@ -110,6 +113,30 @@ impl Brain {
             ctx.request_repaint();
         });
         self.opening_key = Some(receive);
+    }
+
+    pub fn note(&mut self, what: impl Into<String>) {
+        self.looked.push(format!("{}: {}", Local::now().format("%-I:%M %p"), what.into()));
+        if self.looked.len() > 20 {
+            self.looked.remove(0);
+        }
+    }
+
+    /// The answer to something the AI asked for.
+    pub fn result(&mut self, call: &Call, text: &str) {
+        self.said.result(call, text);
+    }
+
+    pub fn put_back(&mut self, call: Call) {
+        self.calls.push_front(call);
+    }
+
+    pub fn take_call(&mut self) -> Option<Call> {
+        self.calls.pop_front()
+    }
+
+    pub fn questions(&self) -> usize {
+        self.said.questions()
     }
 
     pub fn is_checking(&self) -> bool {
@@ -151,6 +178,12 @@ impl Brain {
     pub fn forget(&mut self) {
         self.stop();
         self.said.clear();
+        self.looked.clear();
+    }
+
+    /// Takes back a question that a service was still being asked about.
+    pub fn undo(&mut self) {
+        self.said.undo_last();
     }
 }
 
@@ -301,6 +334,7 @@ impl App {
         let known = intent::understand(text, intent::today());
         // Quick, private and free, so it comes first when the request is simple.
         let simple = known != Intent::Unknown && intent::words(text).len() <= 6;
+        self.stop_link();
         self.brain.stop();
         if simple || !self.brain.is_connected() {
             if known == Intent::Unknown && !self.brain.services.on {
@@ -317,6 +351,7 @@ impl App {
 
     /// Straight to the AI, for questions that can't be about anything else.
     pub fn ask_ai(&mut self, text: &str, ctx: &Context) {
+        self.stop_link();
         self.brain.stop();
         self.brain.question = text.trim().chars().take(4000).collect();
         self.brain.said.person(&self.brain.question);
@@ -340,10 +375,10 @@ impl App {
         self.brain.read_something = false;
         let key = self.brain.key.clone().unwrap_or_default();
         let folder = self.brain.folder.clone();
-        let (instructions, said, ctx) = (self.instructions(), self.brain.said.clone(), ctx.clone());
+        let (instructions, said, links, ctx) = (self.instructions(), self.brain.said.clone(), self.links.all.clone(), ctx.clone());
         let (send, receive) = channel();
         std::thread::spawn(move || {
-            let _ = send.send(open_door(&service, &folder, key).and_then(|key| ai::ask(&service, &key, &instructions, &said)));
+            let _ = send.send(open_door(&service, &folder, key).and_then(|key| ai::ask(&service, &key, &instructions, &said, &links)));
             ctx.request_repaint();
         });
         self.brain.thinking = Some(receive);
@@ -436,8 +471,16 @@ impl App {
         }
     }
 
-    fn do_calls(&mut self, ctx: &Context) {
+    pub fn do_calls(&mut self, ctx: &Context) {
         while let Some(call) = self.brain.calls.pop_front() {
+            if self.links.all.find(&call.name).is_some() {
+                self.brain.read_something = true;
+                if self.offer_link(call) {
+                    // Waits here until the user answers.
+                    return;
+                }
+                continue;
+            }
             let result = match ai::tools::action(&call) {
                 Some(Action::Do(companion_core::intent::Intent::SearchWeb(topic))) => {
                     self.ask_first(Dialog::SearchWeb(topic));
@@ -465,7 +508,10 @@ impl App {
                             self.fetch_page(call, part.id);
                             return;
                         }
-                        Some(_) => self.read_part(&id).unwrap_or_default(),
+                        Some(part) => {
+                            self.brain.note(part.name);
+                            self.read_part(&id).unwrap_or_default()
+                        }
                         None => "There is no such part at the moment.".into(),
                     }
                 }
@@ -494,6 +540,9 @@ impl App {
             return self.fetch_page(call, id);
         }
         let text = if yes { self.read_part(id) } else { None };
+        if let Some(part) = self.part(id).filter(|_| text.is_some()) {
+            self.brain.note(part.name);
+        }
         self.brain.said.result(&call, &text.unwrap_or_else(|| "The user said no. Answer without it.".into()));
         self.do_calls(ctx);
     }
@@ -501,6 +550,7 @@ impl App {
     /// Asks SafeSerf for the open page. The answer comes back as an event.
     fn fetch_page(&mut self, call: Call, id: &str) {
         let Some(tab) = self.web.current else { return };
+        self.brain.note(if id == crate::context::WEB_PICTURE { "a picture of a web page" } else { "the words on a web page" });
         self.brain.reading = Some((call, Instant::now(), self.web_place()));
         self.web.tell(&if id == crate::context::WEB_PICTURE { Command::TakePicture { tab } } else { Command::ReadText { tab } });
     }

@@ -2,7 +2,7 @@
 //! where on the screen the page goes.
 
 use crate::{app::App, widgets::{self, Style}};
-use companion_core::browse::{Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_TAB, Favourites, Key, Login, Logins, Question, Tab, host};
+use companion_core::browse::{PageColours, Part, PartKind, Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_TAB, Favourites, Key, Login, Logins, Question, Tab, host};
 use eframe::egui::{self, Context, Rect};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -122,6 +122,14 @@ pub struct Web {
     /// A question about the page, while the box for one is open.
     pub asking: Option<String>,
     shown: Option<Command>,
+    looks: (PageColours, u32),
+    /// The page whose parts are being followed, and what they are.
+    watched: Option<Tab>,
+    pub outline: Vec<Part>,
+    /// Only the words of the page, in the user's own letters and colours.
+    pub words: bool,
+    /// How many pictures have been drawn, and how many rows of them.
+    pub drawn: (u64, u64),
     /// This frame has shown a page.
     wanted: bool,
 }
@@ -160,6 +168,11 @@ impl Web {
             large: false,
             asking: None,
             shown: None,
+            looks: Default::default(),
+            watched: None,
+            outline: Vec::new(),
+            words: false,
+            drawn: (0, 0),
             wanted: false,
         }
     }
@@ -207,7 +220,23 @@ impl Web {
         self.running = Some(Running { canvas, child, commands, events });
         self.shown = None;
         self.tell(&Command::Cookies(self.cookies));
+        self.tell(&Command::Looks { colours: self.looks.0, smallest: self.looks.1 });
         true
+    }
+
+    /// Writing on websites is never tiny for somebody who likes it large.
+    pub fn set_looks(&mut self, colours: PageColours, text: f32) {
+        self.looks = (colours, if text > 1.01 { (12.0 * text) as u32 } else { 0 });
+        self.tell(&Command::Looks { colours, smallest: self.looks.1 });
+    }
+
+    /// Follows the parts of a page, for a screen reader or for reading aloud.
+    pub fn watch(&mut self, tab: Option<Tab>) {
+        if self.watched != tab {
+            self.watched = tab;
+            self.outline.clear();
+            self.tell(&Command::Watch(tab));
+        }
     }
 
     pub fn set_cookies(&mut self, cookies: Cookies) {
@@ -220,6 +249,17 @@ impl Web {
             let line = serde_json::to_string(command).unwrap_or_default();
             let _ = writeln!(running.commands, "{line}").and_then(|()| running.commands.flush());
         }
+    }
+
+    /// Keeps a page at work while only its words are on the screen.
+    pub fn follow(&mut self, tab: Tab) {
+        self.wanted = true;
+        if !matches!(self.shown, Some(Command::Show { tab: shown, .. }) if shown == tab) {
+            let show = Command::Show { tab, width: 1100, height: 900, zoom: 1.0 };
+            self.tell(&show);
+            self.shown = Some(show);
+        }
+        self.watch(Some(tab));
     }
 
     pub fn page(&self) -> Option<&Page> {
@@ -333,22 +373,30 @@ impl Web {
 }
 
 impl Web {
-    fn painted(&mut self, tab: Tab, half: u32, width: u32, height: u32, ctx: &Context) {
+    /// Takes the rows of the picture that have changed, and only those.
+    fn painted(&mut self, tab: Tab, rows: std::ops::Range<u32>, [width, height]: [u32; 2], whole: bool, ctx: &Context) {
         use std::io::{Read, Seek, SeekFrom};
-        let size = width as usize * height as usize * 4;
-        let mut pixels = vec![0; size];
+        let line = u64::from(width) * 4;
+        let mut pixels = vec![0; (u64::from(rows.end.saturating_sub(rows.start)) * line) as usize];
         let read = self.running.as_ref().is_some_and(|running| {
             let mut file = running.canvas.as_file();
-            file.seek(SeekFrom::Start(u64::from(half) * size as u64)).and_then(|_| file.read_exact(&mut pixels)).is_ok()
+            file.seek(SeekFrom::Start(u64::from(rows.start) * line)).and_then(|_| file.read_exact(&mut pixels)).is_ok()
         });
-        if read && size > 0 {
-            let image = egui::ColorImage::from_rgba_premultiplied([width as usize, height as usize], &pixels);
+        if read && !pixels.is_empty() {
+            self.drawn = (self.drawn.0 + 1, self.drawn.1 + rows.len() as u64);
+            let image = egui::ColorImage::from_rgba_premultiplied([width as usize, rows.len()], &pixels);
+            let near = egui::TextureOptions::NEAREST;
             match &mut self.picture {
-                Some((of, picture)) => {
+                Some((of, picture)) if !whole && picture.resolution() == [width as usize, height as usize] => {
                     *of = tab;
-                    picture.set(image, egui::TextureOptions::NEAREST);
+                    picture.set_partial([0, rows.start as usize], image, near);
                 }
-                None => self.picture = Some((tab, ctx.load_texture("web page", image, egui::TextureOptions::NEAREST))),
+                Some((of, picture)) if whole => {
+                    *of = tab;
+                    picture.set(image, near);
+                }
+                None if whole => self.picture = Some((tab, ctx.load_texture("web page", image, near))),
+                _ => {}
             }
         }
         self.tell(&Command::Taken);
@@ -360,6 +408,9 @@ impl Web {
         }
     }
 }
+
+/// Marks a link that is in the middle of some writing.
+pub const INSIDE: &str = "In the writing above";
 
 /// The name the X Window System has for a key. Letters arrive as words that were
 /// typed, unless Ctrl or Alt is held.
@@ -441,6 +492,8 @@ impl App {
         self.web.focused = false;
         self.web.picture = None;
         self.web.shown = None;
+        self.web.watched = None;
+        self.web.outline.clear();
         self.web.list = None;
         self.web.question = None;
         self.web.wants_files = None;
@@ -548,7 +601,12 @@ impl App {
                     page.cookies = question;
                 }
             }
-            Event::Frame { tab, half, width, height } => self.web.painted(tab, half, width, height, ctx),
+            Event::Frame { tab, top, bottom, width, height, whole } => self.web.painted(tab, top..bottom, [width, height], whole, ctx),
+            Event::Outline { tab, parts } => {
+                if self.web.watched == Some(tab) {
+                    self.web.outline = parts;
+                }
+            }
             Event::Cursor(cursor) => self.web.cursor = cursor,
             Event::List { items } => self.web.list = Some(items),
             Event::WantsFiles { many } => {
@@ -618,6 +676,71 @@ impl App {
         }
         self.web_mouse(&page, rect, scale);
         self.web_keys(&page, &ctx);
+        self.web_parts(ui, tab, rect);
+    }
+
+    /// Tells screen readers, and our own reading aloud, what is on the page.
+    fn web_parts(&mut self, ui: &mut egui::Ui, tab: Tab, rect: Rect) {
+        use egui::accesskit::{Action, Role, Toggled};
+        // A page is looked through only while somebody needs it.
+        let needed = ui.ctx().accesskit_node_builder(ui.unique_id(), |_| ()).is_some();
+        self.web.watch(needed.then_some(tab));
+        if !needed {
+            return;
+        }
+        let mut commands = Vec::new();
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect).id_salt(("web parts", tab)), |ui| {
+            if self.web.popup.as_ref().is_none_or(|popup| popup.tab == tab) {
+                Self::is_the_page(ui);
+            }
+            for part in &self.web.outline {
+                let id = egui::Id::unique(("web part", tab, part.id));
+                let place = |x: f32, y: f32| rect.min + egui::vec2(x, y) * rect.size();
+                let at = Rect::from_min_max(place(part.at[0], part.at[1]), place(part.at[2], part.at[3]));
+                ui.input(|i| {
+                    if i.has_accesskit_action_request(id, Action::ScrollIntoView) {
+                        commands.push(Command::Reach { tab, part: part.id });
+                    }
+                    if i.has_accesskit_action_request(id, Action::Click) || i.has_accesskit_action_request(id, Action::Focus) {
+                        commands.push(Command::Use { tab, part: part.id });
+                    }
+                });
+                let response = ui.interact(at, id, egui::Sense::empty());
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &part.text));
+                ui.ctx().accesskit_node_builder(id, |node| {
+                    node.set_role(match part.kind {
+                        PartKind::Heading(_) => Role::Heading,
+                        PartKind::Words => Role::Paragraph,
+                        PartKind::Link => Role::Link,
+                        PartKind::Button => Role::Button,
+                        PartKind::Tick => Role::CheckBox,
+                        PartKind::Box => Role::TextInput,
+                        PartKind::Secret => Role::PasswordInput,
+                        PartKind::List => Role::ComboBox,
+                        PartKind::Picture => Role::Image,
+                    });
+                    node.set_label(part.text.as_str());
+                    node.clear_value();
+                    match part.kind {
+                        PartKind::Heading(level) => node.set_level(usize::from(level.saturating_sub(1))),
+                        PartKind::Tick => node.set_toggled(if part.value == "on" { Toggled::True } else { Toggled::False }),
+                        PartKind::Box | PartKind::List => node.set_value(part.value.as_str()),
+                        _ => {}
+                    }
+                    if !matches!(part.kind, PartKind::Heading(_) | PartKind::Words | PartKind::Picture) {
+                        node.add_action(Action::Click);
+                        node.add_action(Action::Focus);
+                    }
+                    // Heard once already, as part of the writing around it.
+                    if part.inside {
+                        node.set_description(INSIDE);
+                    }
+                });
+            }
+        });
+        for command in commands {
+            self.web.tell(&command);
+        }
     }
 
     fn web_mouse(&mut self, page: &egui::Response, rect: Rect, scale: f32) {

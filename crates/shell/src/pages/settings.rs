@@ -6,9 +6,9 @@ use crate::{
     widgets::{self, Icon, Style},
 };
 use companion_core::{
-    browse::Cookies,
+    browse::{Cookies, PageColours},
     intent::Page,
-    settings::{Background, Lettering, MenuColours, Profile, Settings, Spacing, StartMode, Theme},
+    settings::{Background, Lettering, MenuColours, Pointer, Profile, Settings, Spacing, StartMode, Steady, Theme},
 };
 use companion_platform as platform;
 use companion_voice::{Speech, VOICES, download};
@@ -18,6 +18,7 @@ use eframe::egui::{Context, ProgressBar, Ui};
 pub enum Part {
     Reading,
     Looks,
+    Needs,
     Voice,
     Assistant,
     Privacy,
@@ -26,9 +27,10 @@ pub enum Part {
 }
 
 impl Part {
-    const ALL: [(Self, Icon, &str, &str); 7] = [
+    const ALL: [(Self, Icon, &str, &str); 8] = [
         (Self::Reading, Icon::Eye, "Size and reading", "Bigger writing, clearer letters, your name"),
         (Self::Looks, Icon::Palette, "Colours and pictures", "Theme, background and menu colours"),
+        (Self::Needs, Icon::Help, "Seeing, moving and reading", "Shaky hands, a bigger pointer, hearing what I point at"),
         (Self::Voice, Icon::Speaker, "Voice and talking", "Reading aloud, and who I sound like"),
         (Self::Assistant, Icon::Assistant, "AI assistant", "Which AI helps you, and what it may see"),
         (Self::Privacy, Icon::Lock, "Privacy and PIN", "Keep your records to yourself"),
@@ -57,6 +59,10 @@ pub enum Group {
     Speed,
     Quiet,
     Cookies,
+    Steady,
+    Resting,
+    Pointer,
+    PageColours,
 }
 
 pub struct Choices {
@@ -105,6 +111,20 @@ const COOKIES: [(&str, &str, Cookies); 3] = [
     ("Ask me each time", "I show the question at the top of the page", Cookies::AskEachTime),
 ];
 
+const STEADY: [(&str, &str, Steady); 3] = [
+    ("Off", "Every press counts", Steady::Off),
+    ("Some", "A second press straight after the first is not counted", Steady::Some),
+    ("Most", "There must be nearly a second between presses", Steady::Most),
+];
+const RESTING: [(&str, &str, f32); 4] =
+    [("Off", "Only pressing a button presses", 0.0), ("After 1 second", "", 1.0), ("After 2 seconds", "", 2.0), ("After 3 seconds", "", 3.0)];
+const POINTERS: [(&str, &str, Pointer); 3] = [("Normal", "", Pointer::Normal), ("Large", "", Pointer::Large), ("Very large", "", Pointer::VeryLarge)];
+const PAGE_COLOURS: [(&str, &str, PageColours); 3] = [
+    ("As they were made", "Each website's own colours", PageColours::AsMade),
+    ("Stronger", "Black writing on white, with every link underlined", PageColours::Stronger),
+    ("Dark", "Light writing on dark, which is softer on the eyes", PageColours::Dark),
+];
+
 fn options<T: PartialEq>(list: &[(&str, &str, T)], now: &T) -> Vec<(String, String, bool)> {
     list.iter().map(|(name, about, value)| ((*name).to_owned(), (*about).to_owned(), value == now)).collect()
 }
@@ -142,6 +162,10 @@ impl App {
             Group::Speed => ("How fast I speak", Icon::Speaker, "", options(&SPEEDS, &settings.speech_rate), "Your own".into()),
             Group::Quiet => ("Lock when nothing is pressed for", Icon::Lock, "Private screens lock by themselves.", options(&QUIET, &settings.lock_minutes), format!("{} minutes", settings.lock_minutes)),
             Group::Cookies => ("When a website asks about cookies", Icon::Globe, "Cookies let a website remember you.", options(&COOKIES, &settings.cookies), "Not chosen yet".into()),
+            Group::Steady => ("Steady my presses", Icon::Lock, "For hands that shake. It also stops a letter being typed again and again when a key is held.", options(&STEADY, &settings.needs.steady), String::new()),
+            Group::Resting => ("Press by resting", Icon::Tick, "Hold the pointer still over something and it is pressed for you. A ring shows when.", options(&RESTING, &settings.needs.rest_to_press), format!("After {} seconds", settings.needs.rest_to_press)),
+            Group::Pointer => ("Size of the pointer", Icon::Eye, "", options(&POINTERS, &settings.needs.pointer), String::new()),
+            Group::PageColours => ("Colours of websites", Icon::Globe, "Banks and other websites in SafeSerf.", options(&PAGE_COLOURS, &settings.needs.page_colours), String::new()),
         };
         Choices { title, icon, about, options, by_hand }
     }
@@ -161,6 +185,10 @@ impl App {
             Group::Speed => settings.speech_rate = SPEEDS[index].2,
             Group::Quiet => settings.lock_minutes = QUIET[index].2,
             Group::Cookies => settings.cookies = COOKIES[index].2,
+            Group::Steady => settings.needs.steady = STEADY[index].2,
+            Group::Resting => settings.needs.rest_to_press = RESTING[index].2,
+            Group::Pointer => settings.needs.pointer = POINTERS[index].2,
+            Group::PageColours => settings.needs.page_colours = PAGE_COLOURS[index].2,
         }
     }
 
@@ -249,6 +277,7 @@ impl App {
         match part {
             Part::Reading => self.reading_section(ui),
             Part::Looks => self.groups(ui, &[Group::Theme, Group::Background, Group::Menu]),
+            Part::Needs => self.needs_section(ui),
             Part::Voice => self.voice_section(ui),
             Part::Assistant => self.ai_page(ui),
             Part::Privacy => self.pin_section(ui),
@@ -267,6 +296,9 @@ impl App {
             install_fonts(ctx, self.settings.lettering);
         }
         self.settings_changed(ctx);
+        if self.settings.needs.page_colours != before.needs.page_colours || self.settings.text_scale != before.text_scale {
+            self.web.set_looks(self.settings.needs.page_colours, self.settings.text_scale);
+        }
         if self.settings.cookies != before.cookies {
             self.web.set_cookies(self.settings.cookies);
         }
@@ -297,6 +329,22 @@ impl App {
             Some(_) => self.open_sheet(Sheet::Name),
             None => {}
         }
+    }
+
+    fn needs_section(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        widgets::words(ui, &look, "These work on every screen, and on websites too.");
+        let needs = self.settings.needs;
+        let tiles = [
+            Tile { icon: Some(Icon::Speaker), title: "Read out what I point at", about: "Rest the pointer on something, or move to it with the Tab key, and I say what it is", kind: Kind::Switch(needs.point_to_hear) },
+            Tile { icon: Some(Icon::Document), title: "Reading band", about: "Makes everything darker except the lines around the pointer", kind: Kind::Switch(needs.band) },
+        ];
+        match layout::tiles(ui, &look, 270.0, 2, &tiles) {
+            Some(0) => self.settings.needs.point_to_hear = !needs.point_to_hear,
+            Some(_) => self.settings.needs.band = !needs.band,
+            None => {}
+        }
+        self.groups(ui, &[Group::Steady, Group::Resting, Group::Pointer, Group::PageColours]);
     }
 
     fn voice_section(&mut self, ui: &mut Ui) {

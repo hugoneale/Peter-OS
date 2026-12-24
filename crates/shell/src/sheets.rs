@@ -21,6 +21,11 @@ pub enum Sheet {
     EditAi,
     AiModel,
     AiSees,
+    AiKnows,
+    Links,
+    AddLink,
+    /// One of the connected services, by its place in the list.
+    Link(usize),
     AddAi,
     /// Whatever is being written down in My Money.
     Money,
@@ -63,6 +68,10 @@ impl App {
             Sheet::EditAi => (self.brain.name(), 820.0),
             Sheet::AiModel => (format!("Which {} model?", self.brain.name()), 900.0),
             Sheet::AiSees => ("What the AI may see".into(), 860.0),
+            Sheet::AiKnows => ("What the AI knows".into(), 860.0),
+            Sheet::Links => ("Services the AI may use".into(), 860.0),
+            Sheet::AddLink => ("Connect a service".into(), 700.0),
+            Sheet::Link(index) => (self.links.all.list.get(index).map_or_else(String::new, |link| link.name.clone()), 860.0),
             Sheet::AddAi => ("Add another AI".into(), 700.0),
             Sheet::Money => (self.money_form_title(), 960.0),
             Sheet::AddBank => ("A bank that is not here".into(), 700.0),
@@ -85,6 +94,7 @@ impl App {
         let mut close = false;
         let frame = Frame::new().fill(look.background).stroke(Stroke::new(3.0, look.accent_words)).corner_radius(18).inner_margin(Margin::same(pad as i8));
         let modal = egui::Modal::new(egui::Id::unique(("sheet", sheet))).frame(frame).backdrop_color(Color32::from_black_alpha(185)).show(ctx, |ui| {
+            Self::is_the_page(ui);
             ui.set_width(width);
             // Without this it would stay as small as whatever was in it first.
             ui.set_max_height(tallest);
@@ -124,6 +134,10 @@ impl App {
             Sheet::EditAi => self.edit_ai(ui),
             Sheet::AiModel => self.choose_model(ui),
             Sheet::AiSees => self.ai_may_see(ui),
+            Sheet::AiKnows => self.ai_knows(ui),
+            Sheet::Links => self.links_sheet(ui),
+            Sheet::AddLink => self.add_link(ui),
+            Sheet::Link(index) => self.link_sheet(ui, index),
             Sheet::AddAi => self.add_ai(ui),
             Sheet::Money => self.money_form(ui),
             Sheet::AddBank => self.add_bank(ui),

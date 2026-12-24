@@ -105,9 +105,11 @@ impl App {
         let ctx = ui.ctx().clone();
         ui.horizontal_wrapped(|ui| {
             ui.set_row_height(44.0);
-            widgets::words(ui, &look, "An AI can chat with you and answer questions. You don't need one.");
-            if widgets::small(ui, &look, "What the AI may see", look.navigation, look.on_dark).clicked() {
-                self.open_sheet(Sheet::AiSees);
+            widgets::words(ui, &look, "You don't need an AI.");
+            for (name, sheet) in [("What the AI may see", Sheet::AiSees), ("What it knows now", Sheet::AiKnows), ("Services it may use", Sheet::Links)] {
+                if widgets::small(ui, &look, name, look.navigation, look.on_dark).clicked() {
+                    self.open_sheet(sheet);
+                }
             }
         });
         let services = self.brain.services.list.clone();
@@ -399,6 +401,47 @@ impl App {
             Some(0) => self.settings.ai_reads_web = !self.settings.ai_reads_web,
             Some(_) => self.settings.ai_sees_web = !self.settings.ai_sees_web,
             None => {}
+        }
+    }
+
+    /// The two halves of what an AI works from: what it is told each time, and what
+    /// it has asked to look at. Made from the very same words that are sent.
+    pub fn ai_knows(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        let now = self.around();
+        let wide = ui.available_width() > 640.0 * look.scale;
+        ui.columns(if wide { 2 } else { 1 }, |columns| {
+            columns[0].vertical(|ui| widgets::panel(ui, &look, |ui| {
+                widgets::ink(ui, &look, "Told with every question", 22.0, true);
+                for line in &now.facts {
+                    widgets::ink(ui, &look, &format!("• {line}"), 18.0, false);
+                }
+                widgets::ink(ui, &look, "It may also ask to see:", 18.0, true);
+                for part in &now.parts {
+                    let asks = if part.private { ". I ask you first" } else { "" };
+                    widgets::ink(ui, &look, &format!("• {}{asks}", part.name), 18.0, false);
+                }
+            }));
+            columns[usize::from(wide)].vertical(|ui| widgets::panel(ui, &look, |ui| {
+                widgets::ink(ui, &look, "Looked at since we began talking", 22.0, true);
+                if self.brain.looked.is_empty() {
+                    widgets::ink(ui, &look, "Nothing.", 18.0, false);
+                }
+                for line in &self.brain.looked {
+                    widgets::ink(ui, &look, &format!("• {line}"), 18.0, false);
+                }
+                widgets::ink(ui, &look, "What was in them is dropped as soon as I have answered you.", 18.0, false);
+                let words = match self.brain.questions() {
+                    0 => "I remember none of your questions.".to_owned(),
+                    1 => "I remember your last question, so that you can carry on from it.".to_owned(),
+                    count => format!("I remember your last {count} questions, so that you can carry on from them."),
+                };
+                widgets::ink(ui, &look, &words, 18.0, false);
+            }));
+        });
+        if widgets::button(ui, &look, None, "Forget our conversation", Style::Main).clicked() {
+            self.brain.forget();
+            self.say("I have forgotten everything we said.");
         }
     }
 

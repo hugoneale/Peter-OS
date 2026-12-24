@@ -6,8 +6,8 @@ use crate::{
     web::View,
     widgets::{self, Icon, Style},
 };
-use companion_core::{browse::{Command, CookieQuestion, Cookies, Tab, host}, intent::Page, web};
-use eframe::egui::{Align, Color32, Key, Layout, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
+use companion_core::{browse::{Command, PartKind, CookieQuestion, Cookies, Tab, host}, intent::Page, web};
+use eframe::egui::{Align, Color32, Key, Layout, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 
 /// Something the user did in the row of tabs or buttons.
 enum Press {
@@ -21,6 +21,7 @@ enum Press {
     Large,
     Size(bool),
     Ask,
+    Words,
 }
 
 impl App {
@@ -57,9 +58,71 @@ impl App {
         }
         self.ask_row(ui, &ctx);
         self.banners(ui, &ctx);
+        if self.web.words {
+            return self.words_only(ui, page.tab);
+        }
         let space = ui.available_rect_before_wrap();
         self.web_view(ui, page.tab, space);
         ui.allocate_rect(space, Sense::hover());
+    }
+
+    /// The page as plain writing, in the letters, size and colours the user has
+    /// chosen, with its links as buttons.
+    fn words_only(&mut self, ui: &mut Ui, tab: Tab) {
+        let look = self.look;
+        self.web.follow(tab);
+        let mut wanted = None;
+        in_scroll(ui, |ui| {
+            if self.web.outline.is_empty() {
+                widgets::words(ui, &look, "One moment. I am getting the words of this page.");
+            }
+            widgets::panel(ui, &look, |ui| {
+                ui.spacing_mut().item_spacing.y = 10.0 * look.gap;
+                let mut parts = self.web.outline.iter().peekable();
+                while let Some(part) = parts.next() {
+                    match part.kind {
+                        PartKind::Heading(level) => {
+                            let size = if level == 1 { 30.0 } else { 25.0 };
+                            let heading = ui.label(RichText::new(&part.text).font(look.bold(size)).color(look.ink));
+                            ui.ctx().accesskit_node_builder(heading.id, |node| node.set_role(eframe::egui::accesskit::Role::Heading));
+                        }
+                        PartKind::Words => widgets::ink(ui, &look, &part.text, 21.0, false),
+                        PartKind::Picture => widgets::ink(ui, &look, &format!("Picture: {}", part.text), 19.0, false),
+                        _ => {
+                            // Links that come one after another share the width.
+                            ui.horizontal_wrapped(|ui| {
+                                let mut part = part;
+                                loop {
+                                    let sign = match (part.kind, part.value.as_str()) {
+                                        (PartKind::Tick, "on") => "Ticked: ",
+                                        (PartKind::Tick, _) => "Not ticked: ",
+                                        (PartKind::Box | PartKind::Secret, _) => "Type in: ",
+                                        (PartKind::List, _) => "Choose: ",
+                                        _ => "",
+                                    };
+                                    let name: String = format!("{sign}{}", part.text).chars().take(70).collect();
+                                    if widgets::small(ui, &look, &name, look.navigation, look.on_dark).clicked() {
+                                        wanted = Some((part.id, part.kind));
+                                    }
+                                    match parts.next_if(|next| !matches!(next.kind, PartKind::Heading(_) | PartKind::Words | PartKind::Picture)) {
+                                        Some(next) => part = next,
+                                        None => break,
+                                    }
+                                }
+                            });
+                        }
+                    }
+                }
+            });
+        });
+        if let Some((part, kind)) = wanted {
+            // Typing and choosing from a list need the page itself.
+            if matches!(kind, PartKind::Box | PartKind::Secret | PartKind::List) {
+                self.web.words = false;
+                self.web.ready_to_use = true;
+            }
+            self.web.tell(&Command::Use { tab, part });
+        }
     }
 
     fn browser_bars(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context) {
@@ -109,6 +172,12 @@ impl App {
                     if ask.clicked() {
                         press = Some(Press::Ask);
                     }
+                }
+                let (fill, ink) = if self.web.words { (look.accent, look.ink) } else { (look.navigation, look.on_dark) };
+                let words = widgets::small(ui, &look, "Words", fill, ink);
+                words.widget_info(|| WidgetInfo::selected(Role::Button, true, self.web.words, "Show only the words of this page"));
+                if words.clicked() {
+                    press = Some(Press::Words);
                 }
                 if widgets::small(ui, &look, "Print", look.navigation, look.on_dark).clicked() {
                     press = Some(Press::Print);
@@ -163,6 +232,10 @@ impl App {
             Some(Press::Go) => {
                 let typed = self.web.typed.clone();
                 self.search_or_open(&typed, ctx);
+            }
+            Some(Press::Words) => {
+                self.web.words = !self.web.words;
+                self.say(if self.web.words { "Here are only the words. Press Words again to see the page as it was made." } else { "Here is the page as it was made." });
             }
             Some(Press::Ask) => self.web.asking = if self.web.asking.is_some() { None } else { Some(String::new()) },
             Some(Press::Print) => self.print_web(tab),

@@ -43,6 +43,9 @@ pub enum Dialog {
     AddMoney { what: String, pence: i64, money_in: bool },
     /// May this private part be sent to the AI service?
     Share { part: &'static str, name: &'static str },
+    /// May the AI ask this service, which is not the AI itself? Holds what it is
+    /// for and exactly what would be sent.
+    UseLink { service: String, what: String, sending: String },
     RemovePin,
     ForgetWeb,
     AddToAlbum { album: PathBuf, name: String, count: usize },
@@ -122,6 +125,7 @@ pub struct App {
     pub settings_part: Option<Part>,
     /// The pop-ups that are open. Only the last is on the screen.
     pub sheets: Vec<Sheet>,
+    pub aloud: crate::aloud::Aloud,
     pub pin: PinForm,
     pub vault: Vault,
     pub vault_used: Instant,
@@ -130,6 +134,7 @@ pub struct App {
     pub email: Email,
     ledger_open: bool,
     pub brain: Brain,
+    pub links: crate::links::Connections,
     /// SafeSerf has handed over what the AI asked for.
     pub carry_on: bool,
     /// Room for what the assistant last said.
@@ -207,6 +212,7 @@ impl App {
             setup_step: 0,
             settings_part: None,
             sheets: Vec::new(),
+            aloud: Default::default(),
             pin: PinForm::default(),
             vault: Vault::open(data),
             vault_used: Instant::now(),
@@ -216,6 +222,7 @@ impl App {
             carry_on: false,
             bar_height: 100.0,
             brain: Brain::new(services, data.to_owned(), ctx),
+            links: crate::links::Connections::new(store.load("links").0),
             store,
             caption: String::new(),
             voice: Voice::new(),
@@ -234,6 +241,8 @@ impl App {
             settings,
         };
         app.load_background(ctx);
+        ctx.add_plugin(crate::needs::Helper::default());
+        app.web.set_looks(app.settings.needs.page_colours, app.settings.text_scale);
         if app.settings.speak {
             app.speech.warm();
         }
@@ -250,7 +259,6 @@ impl App {
 
     // ---- Speaking and listening -------------------------------------------
 
-    #[cfg(test)]
     pub fn caption(&self) -> &str {
         &self.caption
     }
@@ -290,7 +298,7 @@ impl App {
     pub fn mood(&self) -> Mood {
         if self.is_speaking() {
             Mood::Speaking
-        } else if self.brain.is_thinking() || self.scan.is_some() || self.talk.as_ref().is_some_and(|talk| !talk.ready) {
+        } else if self.brain.is_thinking() || self.links.is_asking() || self.scan.is_some() || self.talk.as_ref().is_some_and(|talk| !talk.ready) {
             Mood::Working
         } else if self.is_talking() {
             Mood::Listening
@@ -365,6 +373,9 @@ impl App {
     }
 
     pub fn go(&mut self, page: Page, ctx: &egui::Context) {
+        if self.aloud.is_reading() {
+            self.stop_reading();
+        }
         self.save_letter();
         self.close_reader();
         if page == Page::Documents || page == Page::Files {
@@ -663,7 +674,7 @@ impl App {
     fn leave(&mut self, ctx: &egui::Context) {
         self.save_letter();
         self.save_draft();
-        self.stop_speaking();
+        self.stop_reading();
         self.leaving = true;
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
@@ -672,6 +683,7 @@ impl App {
 
     fn background_work(&mut self, ctx: &egui::Context) {
         self.assistant_work(ctx);
+        self.link_work(ctx);
         self.web_work(ctx);
         self.device_work(ctx);
         self.print_work(ctx);
@@ -800,6 +812,7 @@ impl App {
     pub fn draw(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.fit_screen(&ctx);
+        self.needs_work(&ctx);
         self.background_work(&ctx);
         let look = self.look;
         self.paint_background(ui);
@@ -836,12 +849,16 @@ impl App {
         }
         if web {
             let margin = Margin { left: 14, right: 12, top: 10, bottom: 6 };
-            egui::CentralPanel::default().frame(Frame::new().inner_margin(margin)).show(ui, |ui| self.internet_page(ui));
+            egui::CentralPanel::default().frame(Frame::new().inner_margin(margin)).show(ui, |ui| {
+                Self::is_the_page(ui);
+                self.internet_page(ui);
+            });
         }
         egui::CentralPanel::default().frame(Frame::new().inner_margin(Margin { left: 36, right: 12, top: 24, bottom: 8 })).show(ui, |ui| {
             if web {
                 return;
             }
+            Self::is_the_page(ui);
             if self.reader.is_some() {
                 return self.reader_page(ui);
             }
@@ -889,6 +906,7 @@ impl App {
             self.web_boxes(&ctx);
         }
         self.web_rest();
+        self.draw_needs(&ctx);
     }
 
     fn assistant_panel(&mut self, ui: &mut Ui) {
@@ -968,10 +986,10 @@ impl App {
                 widgets::button(ui, &look, None, label, style).clicked()
             }
         };
-        let (button, clock) = if tight { (145.0 * look.scale, 0.0) } else { (188.0 * look.scale, 104.0 * look.scale) };
+        let (button, clock) = if tight { (145.0 * look.scale, 0.0) } else { (258.0 * look.scale, 104.0 * look.scale) };
         let talk = if !self.can_talk() { 0.0 } else if tight { 92.0 * look.scale } else { 128.0 * look.scale };
         let height = ui.available_height();
-        let text = ui.available_width() - button - talk - clock - 3.0 * ui.spacing().item_spacing.x;
+        let text = ui.available_width() - button - talk - clock - 3.0 * ui.spacing().item_spacing.x - 14.0;
         let column = Layout::top_down(Align::Min);
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(vec2(text, height), column, |ui| {
@@ -989,15 +1007,9 @@ impl App {
                 // Screen readers announce each new message by themselves.
                 ui.ctx().accesskit_node_builder(words.id, |node| node.set_live(egui::accesskit::Live::Polite));
             });
-            ui.allocate_ui_with_layout(vec2(button, height), Layout::top_down(Align::Max), |ui| {
+            ui.allocate_ui_with_layout(vec2(button, height), Layout::right_to_left(Align::Min), |ui| {
                 ui.set_min_size(vec2(button, height));
-                if self.is_speaking() {
-                    if press(ui, "Stop speaking", Style::Outline) {
-                        self.stop_speaking();
-                    }
-                } else if press(ui, "Say it again", Style::Outline) {
-                    self.read_aloud(&self.caption);
-                }
+                self.voice_buttons(ui, tight);
             });
             ui.allocate_ui_with_layout(vec2(talk, height), Layout::top_down(Align::Max), |ui| {
                 ui.set_min_size(vec2(talk, height));
@@ -1043,6 +1055,7 @@ impl App {
         let service = self.brain.name();
         let share_title = match dialog {
             Dialog::Share { name, .. } => format!("May I send {name} to {service}?"),
+            Dialog::UseLink { service, .. } => format!("May I ask {service}?"),
             _ => String::new(),
         };
         let tone = match dialog {
@@ -1060,6 +1073,11 @@ impl App {
                 &share_title,
                 format!("I need it to answer your question. {service} is on the internet, so this would leave your computer. I will ask again next time."),
                 vec![("Yes, this once", Style::Main), ("No, keep it private", Style::Plain)],
+            ),
+            Dialog::UseLink { service, what, sending } => (
+                &share_title,
+                format!("For: {what}.\n{}\n\n{service} is a service you connected. I will ask again next time.", if sending.is_empty() { "Nothing of yours would be sent.".to_owned() } else { format!("This is what I would send:\n{sending}") }),
+                vec![("Yes, this once", Style::Main), ("No", Style::Plain)],
             ),
             Dialog::ForgetWeb => (
                 "Forget where you have been?",
@@ -1191,6 +1209,9 @@ impl App {
         if let Dialog::Share { part, .. } = dialog {
             return self.shared(part, picked == 0, ctx);
         }
+        if let Dialog::UseLink { .. } = dialog {
+            return self.link_answered(picked == 0, ctx);
+        }
         if picked == last {
             return;
         }
@@ -1227,7 +1248,7 @@ impl App {
                     self.say(format!("I have written down {} for “{what}”.", pounds(pence)));
                 }
             }
-            Dialog::Share { .. } => {}
+            Dialog::Share { .. } | Dialog::UseLink { .. } => {}
             Dialog::SendEmail(_) => self.send_email(),
             Dialog::EraseEmail => self.erase_email(),
             Dialog::ThrowEmailAway => self.throw_draft_away(),

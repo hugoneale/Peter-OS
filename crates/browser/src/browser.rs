@@ -1,7 +1,7 @@
 use crate::hands::{self, Held};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use companion_core::{
-    browse::{Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_PAGE_TAB, Login, Question, Tab, host},
+    browse::{Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_PAGE_TAB, Key, Login, PageColours, Part, Question, Tab, host},
     files::Kind,
     safety,
 };
@@ -38,7 +38,11 @@ struct Browser {
     changed: Cell<bool>,
     /// The last picture has not been taken yet.
     waiting: Cell<bool>,
-    half: Cell<u32>,
+    /// What the shared file holds now, and its size.
+    drawn: RefCell<(Vec<u8>, (u32, u32))>,
+    /// The page whose parts are wanted.
+    watched: Cell<Option<Tab>>,
+    looks: Cell<(PageColours, u32)>,
     list: RefCell<Option<OptionMenu>>,
     files: RefCell<Option<FileChooserRequest>>,
     question: RefCell<Option<ScriptDialog>>,
@@ -124,7 +128,9 @@ impl Browser {
             canvas,
             changed: Cell::new(false),
             waiting: Cell::new(false),
-            half: Cell::new(0),
+            drawn: RefCell::default(),
+            watched: Cell::new(None),
+            looks: Cell::default(),
             list: RefCell::default(),
             files: RefCell::default(),
             question: RefCell::default(),
@@ -217,6 +223,8 @@ impl Browser {
                 view.set_zoom_level(zoom);
                 self.stack.set_visible_child(&view);
                 self.size.set((width.max(1), height.max(1)));
+                // The first picture of another page is always sent.
+                self.drawn.borrow_mut().1 = (0, 0);
                 self.window.set_default_size(width as i32, height as i32);
                 self.window.resize(width as i32, height as i32);
                 self.stack.set_size_request(width as i32, height as i32);
@@ -286,6 +294,20 @@ impl Browser {
                 Some(view) => read(&view, move |text| tell(&Event::Text { tab, text })),
                 None => tell(&Event::Text { tab, text: String::new() }),
             },
+            Command::Watch(tab) => {
+                self.watched.set(tab);
+                for (tab, view) in self.pages.borrow().iter() {
+                    self.watch(*tab, view);
+                }
+            }
+            Command::Reach { tab, part } => drop(self.view(tab).map(|view| self.ask(&view, &format!("companionReach({part})")))),
+            Command::Use { tab, part } => drop(self.view(tab).map(|view| self.use_part(&view, part))),
+            Command::Looks { colours, smallest } => {
+                self.looks.set((colours, smallest));
+                for view in self.pages.borrow().values() {
+                    self.colour(view);
+                }
+            }
             Command::TakePicture { tab } => match self.view(tab) {
                 Some(view) => view.snapshot(SnapshotRegion::Visible, SnapshotOptions::NONE, gio::Cancellable::NONE, move |picture| {
                     let jpeg = picture.ok().and_then(jpeg).map(|jpeg| STANDARD.encode(jpeg));
@@ -345,18 +367,79 @@ impl Browser {
         });
         let row = picture.stride() as usize;
         let Ok(data) = picture.data() else { return };
-        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
-        for line in data.chunks(row) {
-            pixels.extend(line[..width as usize * 4].as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], 255]));
+        if painted.is_err() {
+            return;
         }
-        // Two halves, so that one is never changed while it is being read.
-        let half = 1 - self.half.get().min(1);
+        // Only the rows that are different are sent. Most changes are small, such as
+        // one letter being typed.
+        let line = width as usize * 4;
+        let mut drawn = self.drawn.borrow_mut();
+        let whole = drawn.1 != (width, height);
+        if whole {
+            *drawn = (vec![0; line * height as usize], (width, height));
+        }
+        let old = &mut drawn.0;
+        let differs = |y: &usize| data[y * row..y * row + line] != old[y * line..(y + 1) * line];
+        let (top, bottom) = if whole {
+            (0, height as usize)
+        } else {
+            let Some(top) = (0..height as usize).find(differs) else { return };
+            (top, (top..height as usize).rfind(differs).unwrap_or(top) + 1)
+        };
+        let mut pixels = vec![0; (bottom - top) * line];
+        for (y, out) in (top..bottom).zip(pixels.chunks_exact_mut(line)) {
+            let new = &data[y * row..y * row + line];
+            old[y * line..(y + 1) * line].copy_from_slice(new);
+            for (out, p) in out.as_chunks_mut::<4>().0.iter_mut().zip(new.as_chunks::<4>().0) {
+                *out = [p[2], p[1], p[0], 255];
+            }
+        }
+        // Nothing is written while the last one is still being read.
         use std::os::unix::fs::FileExt;
-        if painted.is_ok() && self.canvas.write_all_at(&pixels, u64::from(half) * pixels.len() as u64).is_ok() {
-            self.half.set(half);
+        if self.canvas.write_all_at(&pixels, (top * line) as u64).is_ok() {
             self.waiting.set(true);
-            tell(&Event::Frame { tab: self.shown.get(), half, width, height });
+            tell(&Event::Frame { tab: self.shown.get(), top: top as u32, bottom: bottom as u32, width, height, whole });
+        } else {
+            drawn.1 = (0, 0);
         }
+    }
+
+    fn ask(&self, view: &WebView, script: &str) {
+        view.evaluate_javascript(script, Some(APART), None, gio::Cancellable::NONE, |_| {});
+    }
+
+    fn watch(&self, tab: Tab, view: &WebView) {
+        self.ask(view, &format!("window.companionWatch?.({})", self.watched.get() == Some(tab)));
+    }
+
+    /// Presses a part the way a person at a keyboard would, so that the page
+    /// treats it as a real press.
+    fn use_part(self: &Rc<Self>, view: &WebView, part: u32) {
+        hands::focus(&self.window, view, true);
+        let pressed = view.clone();
+        view.evaluate_javascript(&format!("companionUse({part})"), Some(APART), None, gio::Cancellable::NONE, move |answer| {
+            let name = match answer.map(|value| value.to_string()).unwrap_or_default().as_str() {
+                "press" => "Return",
+                "tick" => "space",
+                _ => return,
+            };
+            for down in [true, false] {
+                hands::key(&pressed, &Key { name: name.into(), down, ctrl: false, shift: false, alt: false });
+            }
+        });
+    }
+
+    fn colour(&self, view: &WebView) {
+        let (colours, smallest) = self.looks.get();
+        if let Some(settings) = WebViewExt::settings(view) {
+            settings.set_minimum_font_size(smallest);
+        }
+        let name = match colours {
+            PageColours::AsMade => "",
+            PageColours::Stronger => "stronger",
+            PageColours::Dark => "dark",
+        };
+        self.ask(view, &format!("window.companionColours?.('{name}')"));
     }
 
     fn save_pdf(&self, tab: Tab, path: PathBuf) {
@@ -483,6 +566,10 @@ impl Browser {
                 }
                 let name = format!("window.companionTab = {tab}; window.companionLook?.()");
                 view.evaluate_javascript(&name, Some(APART), None, gio::Cancellable::NONE, |_| {});
+                if let Some(browser) = browser.upgrade() {
+                    browser.watch(tab, view);
+                    browser.colour(view);
+                }
             }
             if event == LoadEvent::Finished {
                 read(view, move |text| {
@@ -675,6 +762,12 @@ impl Browser {
         let Some(view) = self.pages.borrow().get(&tab).cloned() else { return };
         if let Some(there) = message["box"].as_bool() {
             return tell(&Event::PasswordBox { tab, there });
+        }
+        if message["parts"].is_array() {
+            if let Ok(parts) = serde_json::from_value::<Vec<Part>>(message["parts"].clone()) {
+                tell(&Event::Outline { tab, parts });
+            }
+            return;
         }
         if let Some(state) = message["cookies"].as_str() {
             let question = match state {

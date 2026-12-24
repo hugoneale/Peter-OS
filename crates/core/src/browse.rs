@@ -11,6 +11,48 @@ pub type Tab = u32;
 pub const FIRST_TAB: Tab = 1;
 pub const FIRST_PAGE_TAB: Tab = 2;
 
+/// One thing on a web page that can be read out or used.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Part {
+    /// Its name in `Command::Reach` and `Command::Use`.
+    pub id: u32,
+    pub kind: PartKind,
+    pub text: String,
+    /// What is typed in it, or whether it is ticked. Never a password.
+    #[serde(default)]
+    pub value: String,
+    /// Its words are also part of the writing just before it.
+    #[serde(default)]
+    pub inside: bool,
+    /// Left, top, right and bottom, where 1 is the size of the page's window.
+    pub at: [f32; 4],
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PartKind {
+    /// 1 is the title of the page.
+    Heading(u8),
+    Words,
+    Link,
+    Button,
+    Tick,
+    Box,
+    /// A box for a password. What is in it is never told.
+    Secret,
+    List,
+    Picture,
+}
+
+/// How the colours of web pages are changed for somebody who needs it.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum PageColours {
+    #[default]
+    AsMade,
+    Stronger,
+    /// Light writing on dark. Pictures stay as they are.
+    Dark,
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub enum Command {
     /// `accepted` means the user has seen the warning about this address.
@@ -41,6 +83,14 @@ pub enum Command {
     Reload { tab: Tab },
     Fill { tab: Tab, host: String, user: String, password: String },
     ReadText { tab: Tab },
+    /// Which page's parts are wanted, for a screen reader or for reading aloud.
+    Watch(Option<Tab>),
+    /// Moves the page so that this part of it can be seen.
+    Reach { tab: Tab, part: u32 },
+    /// Presses this part, or puts the keyboard in it.
+    Use { tab: Tab, part: u32 },
+    /// The colours of pages, and the smallest writing allowed on them.
+    Looks { colours: PageColours, smallest: u32 },
     TakePicture { tab: Tab },
     /// How to answer the cookie questions that websites ask, from now on.
     Cookies(Cookies),
@@ -68,8 +118,11 @@ pub enum Event {
     Picture { tab: Tab, jpeg: Option<String> },
     Saved { name: String },
     NotSaved { name: String },
-    /// A new picture of the page is in this half of the shared file.
-    Frame { tab: Tab, half: u32, width: u32, height: u32 },
+    /// These rows of the picture of the page have changed in the shared file.
+    /// `whole` means that the picture before is no use any more.
+    Frame { tab: Tab, top: u32, bottom: u32, width: u32, height: u32, whole: bool },
+    /// What is on the page, in the order it is read. Only while it is watched.
+    Outline { tab: Tab, parts: Vec<Part> },
     Cursor(Cursor),
     /// A list to choose from, below this place on the page.
     List { items: Vec<Choice> },

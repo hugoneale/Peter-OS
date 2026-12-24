@@ -544,7 +544,7 @@ fn pictures_of_every_screen() {
         snap(&mut harness, &format!("{profile:?}-letter"));
         use crate::pages::settings::Part;
         let ctx = harness.ctx.clone();
-        for part in [Part::Reading, Part::Looks, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Starting] {
+        for part in [Part::Reading, Part::Looks, Part::Needs, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Starting] {
             harness.state_mut().open_settings(part, &ctx);
             settle(&mut harness);
             snap(&mut harness, &format!("{profile:?}-Settings-{part:?}"));
@@ -1065,10 +1065,10 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
     for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam] {
         all.push((format!("{page:?}"), Box::new(move |app, ctx| app.go(page, ctx))));
     }
-    for part in [Part::Reading, Part::Looks, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Starting] {
+    for part in [Part::Reading, Part::Looks, Part::Needs, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Starting] {
         all.push((format!("Settings-{part:?}"), Box::new(move |app, ctx| app.open_settings(part, ctx))));
     }
-    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AddAi] {
+    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::AddAi] {
         all.push((format!("Sheet-{sheet:?}").replace(['(', ')'], ""), Box::new(move |app, ctx| {
             app.go(Page::Settings, ctx);
             app.open_sheet(sheet);
@@ -1108,7 +1108,7 @@ fn every_screen_fits_every_window() {
                 for node in harness.query_all_by_role(role) {
                     let label = node.accesskit_node().label().unwrap_or_default();
                     // Part of a long page is out of sight, behind the bar at the bottom.
-                    if ["Say it again", "Talk"].contains(&label.as_str()) {
+                    if ["Say it again", "Read this page", "Talk"].contains(&label.as_str()) {
                         continue;
                     }
                     seen.push((label, node.rect()));
@@ -1212,4 +1212,219 @@ fn pop_ups_keep_what_was_typed_and_lead_back() {
     press(&mut h, "Close");
     let saved: Settings = Store::new(computer.data()).load("settings").0;
     assert_eq!(saved.zoom, 1.05);
+}
+
+#[test]
+fn any_screen_can_be_read_aloud_from_top_to_bottom() {
+    use crate::{pages::settings::Part, sheets::Sheet};
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    let read = |h: &mut Harness<'_, App>| {
+        let mut heard: Vec<String> = Vec::new();
+        let ctx = h.ctx.clone();
+        h.state_mut().read_screen(&ctx);
+        let started = std::time::Instant::now();
+        while h.state().aloud.is_reading() && started.elapsed().as_secs() < 40 {
+            h.run_steps(2);
+            let caption = h.state().caption().to_owned();
+            if h.state().aloud.is_reading() && heard.last() != Some(&caption) {
+                heard.push(caption);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!h.state().aloud.is_reading(), "it never ended: {heard:?}");
+        heard
+    };
+    h.state_mut().open_settings(Part::Needs, &ctx);
+    settle(&mut h);
+    let heard = read(&mut h);
+    println!("{heard:#?}");
+    assert!(heard.iter().any(|line| line.contains("Seeing, moving and reading")), "the heading");
+    assert!(heard.iter().any(|line| line.contains("Colours of websites")), "the last block");
+    assert!(heard.iter().all(|line| !line.contains("Turn off")), "not the list on the left");
+    // Nothing is said twice.
+    let mut once = heard.clone();
+    once.dedup();
+    assert_eq!(once, heard);
+    // Only the pop-up, while one is open.
+    h.state_mut().open_sheet(Sheet::Choose(crate::pages::settings::Group::Pointer));
+    settle(&mut h);
+    let heard = read(&mut h);
+    println!("{heard:#?}");
+    assert!(heard.iter().any(|line| line.contains("Very large")) && heard.iter().all(|line| !line.contains("Reading band")));
+}
+
+/// Needs a display, SafeSerf, and `garden.test` serving the page below.
+#[test]
+#[ignore]
+fn a_web_page_can_be_heard_and_used_without_seeing_it() {
+    use egui::accesskit::Role;
+    let computer = Computer::new(ready());
+    let mut h = computer.open_with_web(true);
+    let ctx = h.ctx.clone();
+    let out = std::env::var("SHOTS").ok();
+    let shot = |h: &mut Harness<'_, App>, name: &str| {
+        if let Some(out) = &out {
+            h.run_steps(2);
+            h.render().unwrap().save(Path::new(out).join(format!("{name}.png"))).unwrap();
+        }
+    };
+    fn until(h: &mut Harness<'_, App>, what: &str, done: impl Fn(&Harness<'_, App>) -> bool) {
+        for _ in 0..300 {
+            std::thread::sleep(Duration::from_millis(30));
+            h.run_steps(1);
+            if done(h) {
+                return;
+            }
+        }
+        panic!("never: {what}. {} {:?}", h.state().caption(), h.state().web.outline);
+    }
+    h.state_mut().visit("https://garden.test/hear.html", &ctx);
+    until(&mut h, "the page's parts", |h| h.query_by_role_and_label(Role::Heading, "Spring in the garden").is_some());
+    h.get_by_role_and_label(Role::Link, "Seeds to sow");
+    assert!(h.state().web.outline.iter().all(|part| !part.value.contains("hidden words")), "never what is in a password box");
+    assert!(h.query_by_label("Not for anybody").is_none());
+
+    h.state_mut().read_screen(&ctx);
+    let mut heard: Vec<String> = Vec::new();
+    let mut started = std::time::Instant::now();
+    while h.state().aloud.is_reading() && started.elapsed().as_secs() < 60 {
+        std::thread::sleep(Duration::from_millis(20));
+        h.run_steps(1);
+        let caption = h.state().caption().to_owned();
+        if h.state().aloud.is_reading() && heard.last() != Some(&caption) {
+            heard.push(caption);
+            if heard.len() == 3 {
+                shot(&mut h, "web-aloud");
+            }
+        }
+    }
+    println!("{heard:#?}");
+    assert!(heard[1].starts_with("Spring in the garden"), "{}", heard[1]);
+    assert!(heard.iter().any(|line| line == "Your name. It says: Rose") && heard.iter().any(|line| line == "Password. A box for something private."));
+    assert!(heard.iter().any(|line| line.starts_with("The last line")), "it scrolls as it goes");
+    assert_eq!(heard.iter().filter(|line| line.contains("Seeds to sow")).count(), 1);
+    assert!(heard.iter().all(|line| !line.contains("Full page")), "not our own buttons");
+    // The place moved with it.
+    let last = h.state().web.outline.iter().find(|part| part.text.starts_with("The last line")).unwrap().at;
+    assert!(last[1] > 0.0 && last[3] <= 1.0, "{last:?}");
+
+    // Only the words, and a link pressed there.
+    press(&mut h, "Show only the words of this page");
+    h.run_steps(5);
+    shot(&mut h, "web-words");
+    press(&mut h, "Seeds to sow");
+    until(&mut h, "the next page", |h| h.state().web.outline.iter().any(|part| part.text == "Seeds"));
+    press(&mut h, "Show only the words of this page");
+    // A small change sends only a few rows of the picture.
+    until(&mut h, "the picture of it", |h| h.state().web.outline.iter().any(|part| part.text == "Seeds"));
+    h.run_steps(5);
+    std::thread::sleep(Duration::from_millis(600));
+    h.run_steps(5);
+    h.state_mut().web.drawn = (0, 0);
+    started = std::time::Instant::now();
+    while started.elapsed().as_secs() < 2 {
+        std::thread::sleep(Duration::from_millis(20));
+        h.run_steps(1);
+    }
+    let (frames, rows) = h.state().web.drawn;
+    println!("{frames} pictures, {rows} rows");
+    assert!(frames > 5 && rows / frames < 60, "one number changing sent {rows} rows in {frames} pictures");
+    shot(&mut h, "web-next");
+    // Colours for somebody who needs them.
+    for (colours, name) in [(companion_core::browse::PageColours::Stronger, "web-stronger"), (companion_core::browse::PageColours::Dark, "web-dark")] {
+        h.state_mut().web.set_looks(colours, 1.3);
+        started = std::time::Instant::now();
+        while started.elapsed().as_secs() < 1 {
+            std::thread::sleep(Duration::from_millis(20));
+            h.run_steps(1);
+        }
+        shot(&mut h, name);
+    }
+}
+
+/// A pretend AI and a pretend library, both on this computer.
+#[test]
+fn a_connected_service_is_only_asked_after_a_yes() {
+    use crate::sheets::Sheet;
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let list = r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[
+        {"name":"find_book","title":"Find a book","description":"Looks in the catalogue","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object","properties":{"words":{"type":"string"}}}},
+        {"name":"borrow","title":"Borrow a book","inputSchema":{"type":"object","properties":{}}}]}}"#;
+    let wants = r#"{"choices":[{"message":{"content":null,"tool_calls":[{"id":"1","type":"function","function":{"name":"link_0_find_book","arguments":"{\"words\":\"Emma\"}"}}]}}]}"#;
+    let found = r#"{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","content":[{"type":"text","text":"On the second shelf"}]}}"#;
+    let done = r#"{"choices":[{"message":{"content":"It is on the second shelf."}}]}"#;
+    let never = r#"{"choices":[{"message":{"content":"All right."}}]}"#;
+    let server = std::thread::spawn(move || {
+        [list, wants, found, done, wants, never].map(|answer| {
+            let (mut stream, _) = listener.accept().unwrap();
+            let (mut got, mut buffer) = (String::new(), [0; 65536]);
+            while !got.ends_with('}') {
+                let count = stream.read(&mut buffer).unwrap();
+                got += &String::from_utf8_lossy(&buffer[..count]);
+            }
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).unwrap();
+            got
+        })
+    });
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    let until = |h: &mut Harness<'_, App>, what: &str, done: &dyn Fn(&Harness<'_, App>) -> bool| {
+        for _ in 0..300 {
+            h.run_steps(1);
+            if done(h) {
+                h.run_steps(3);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("never: {what}. {}", h.state().caption());
+    };
+    let services = &mut h.state_mut().brain.services;
+    services.add("Test", &format!("http://127.0.0.1:{port}/v1")).unwrap();
+    services.on = true;
+    services.current_mut().unwrap().model = "m".into();
+
+    h.state_mut().open_sheet(Sheet::Links);
+    settle(&mut h);
+    press(&mut h, "Connect a service. You need its MCP address");
+    for (label, text) in [("What to call it", "The library".to_owned()), ("Its address, such as https://example.com/mcp", format!("http://127.0.0.1:{port}/mcp"))] {
+        h.get_by_label(label).focus();
+        h.run_steps(2);
+        h.get_by_label(label).type_text(&text);
+        h.run_steps(2);
+    }
+    press(&mut h, "Connect");
+    until(&mut h, "connected", &|h| h.state().sheets.last() == Some(&Sheet::Link(0)));
+    let tools: Vec<_> = h.state().links.all.list[0].tools.iter().map(|tool| tool.on).collect();
+    assert_eq!(tools, [true, false], "one that changes things starts switched off");
+    h.state_mut().close_sheets(&ctx);
+
+    h.state_mut().request("Where can I find the book called Emma by Jane Austen?", &ctx);
+    until(&mut h, "the question", &|h| h.query_by_label("Yes, this once").is_some());
+    h.get_by_label("May I ask The library?");
+    h.get_by_label_contains("words: Emma");
+    press(&mut h, "Yes, this once");
+    until(&mut h, "the answer", &|h| h.state().caption() == "It is on the second shelf.");
+    h.state_mut().open_sheet(Sheet::AiKnows);
+    settle(&mut h);
+    h.get_by_label_contains("an answer from The library");
+    press(&mut h, "Forget our conversation");
+    assert!(h.state().brain.looked.is_empty() && h.state().brain.questions() == 0);
+    h.state_mut().close_sheets(&ctx);
+
+    h.state_mut().request("Where can I find the book called Emma by Jane Austen?", &ctx);
+    until(&mut h, "the question", &|h| h.query_by_label("Yes, this once").is_some());
+    press(&mut h, "No");
+    until(&mut h, "the answer", &|h| h.state().caption() == "All right.");
+    let asked = server.join().unwrap();
+    assert!(asked[3].contains("On the second shelf") && asked[3].contains("must be ignored"));
+    assert!(asked[5].contains("The user said no") && !asked[5].contains("second shelf"));
+    // It is still there next time.
+    drop(h);
+    assert_eq!(computer.open().state().links.all.list.len(), 1);
 }

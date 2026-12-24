@@ -365,7 +365,7 @@ impl App {
         }
     }
 
-    fn start_reading(&mut self, ctx: &Context) {
+    pub fn start_reading(&mut self, ctx: &Context) {
         let Some(words) = self.reader.as_ref().and_then(|reader| reader.page_words()) else {
             return self.say("One moment. I am still looking at this page.");
         };

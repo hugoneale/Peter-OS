@@ -1,14 +1,14 @@
 //! OpenAI's newer way of asking, used with a key and with a ChatGPT sign-in.
 
-use crate::{Service, agent, chat::{Problem, Reply, make_reply, plain, status}, tools};
+use crate::{Service, agent, chat::{Problem, Reply, make_reply, plain, status}};
 use serde_json::{Value, json};
 
-pub fn ask(service: &Service, key: &str, instructions: &str, said: &[Value]) -> Result<Reply, Problem> {
+pub fn ask(service: &Service, key: &str, instructions: &str, said: &[Value], tools: &Value) -> Result<Reply, Problem> {
     let body = json!({
         "model": service.model,
         "instructions": instructions,
         "input": said.iter().flat_map(items).collect::<Vec<_>>(),
-        "tools": tools(),
+        "tools": shaped(tools),
         // Nothing is to be kept there.
         "store": false,
         "stream": true,
@@ -23,8 +23,7 @@ pub fn ask(service: &Service, key: &str, instructions: &str, said: &[Value]) -> 
     understand(&text)
 }
 
-fn tools() -> Value {
-    let list = tools::list();
+fn shaped(list: &Value) -> Value {
     let shown = |tool: &Value| {
         let tool = &tool["function"];
         json!({"type": "function", "name": tool["name"], "description": tool["description"], "parameters": tool["parameters"], "strict": false})

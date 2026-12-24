@@ -1,4 +1,4 @@
-use crate::{Service, agent, claude, openai, tools};
+use crate::{Service, agent, claude, links::Links, openai, tools};
 use serde_json::{Value, json};
 
 /// Something went wrong, in words the user can act on.
@@ -82,6 +82,11 @@ impl Conversation {
         ]}));
     }
 
+    /// How many things the person has said that are still remembered.
+    pub fn questions(&self) -> usize {
+        self.0.iter().filter(|m| m["role"] == "user" && !m["content"].is_array()).count()
+    }
+
     pub fn has_picture(&self) -> bool {
         self.0.iter().any(|m| m["content"].is_array())
     }
@@ -130,18 +135,22 @@ pub(crate) fn read(answer: Result<ureq::http::Response<ureq::Body>, ureq::Error>
 }
 
 /// Sends the conversation and waits for the answer. Call this on another thread.
-pub fn ask(service: &Service, key: &str, instructions: &str, said: &Conversation) -> Result<Reply, Problem> {
+pub fn ask(service: &Service, key: &str, instructions: &str, said: &Conversation, links: &Links) -> Result<Reply, Problem> {
     if !service.is_safe() {
         return Err(Problem::Trouble);
     }
+    let mut tools = tools::list();
+    if let Some(list) = tools.as_array_mut() {
+        list.extend(links.offered());
+    }
     match service.id.as_str() {
-        "claude" => return claude::ask(service, key, instructions, &said.0),
-        "openai" | "chatgpt" => return openai::ask(service, key, instructions, &said.0),
+        "claude" => return claude::ask(service, key, instructions, &said.0, &tools),
+        "openai" | "chatgpt" => return openai::ask(service, key, instructions, &said.0, &tools),
         _ => {}
     }
     let mut messages = vec![json!({"role": "system", "content": instructions})];
     messages.extend(said.0.iter().cloned());
-    let mut body = json!({"model": service.model, "messages": messages, "tools": tools::list()});
+    let mut body = json!({"model": service.model, "messages": messages, "tools": tools});
     if service.id == "gemini" {
         body["reasoning_effort"] = "low".into();
     } else {
@@ -319,11 +328,11 @@ pub(crate) mod tests {
         ]);
         let mut said = Conversation::default();
         said.person("Show my photos");
-        let reply = ask(&service, "secret", "Be kind", &said).unwrap();
+        let reply = ask(&service, "secret", "Be kind", &said, &Default::default()).unwrap();
         assert_eq!((reply.calls[0].name.as_str(), &reply.calls[0].arguments["page"]), ("open_page", &json!("photos")));
         said.assistant(&reply);
         said.result(&reply.calls[0], "private words");
-        assert_eq!(ask(&service, "secret", "Be kind", &said).unwrap().text, "Hello there");
+        assert_eq!(ask(&service, "secret", "Be kind", &said, &Default::default()).unwrap().text, "Hello there");
         said.picture("abc");
         assert!(said.has_picture());
         said.forget_private();
@@ -337,16 +346,16 @@ pub(crate) mod tests {
     fn problems_are_told_apart() {
         for (code, problem) in [(401, Problem::BadKey), (429, Problem::Limit), (404, Problem::NoModel), (500, Problem::Trouble)] {
             let (service, _thread) = service(vec![(code, json!({}))]);
-            assert_eq!(ask(&service, "", "", &Conversation::default()), Err(problem));
+            assert_eq!(ask(&service, "", "", &Conversation::default(), &Default::default()), Err(problem));
         }
         let nobody = Service { id: "x".into(), name: "x".into(), address: "http://127.0.0.1:9/v1".into(), model: "m".into() };
-        assert_eq!(ask(&nobody, "", "", &Conversation::default()), Err(Problem::Offline));
+        assert_eq!(ask(&nobody, "", "", &Conversation::default(), &Default::default()), Err(Problem::Offline));
     }
 
     #[test]
     fn a_model_without_actions_still_answers() {
         let (service, thread) = service(vec![(400, json!({})), (200, json!({"choices": [{"message": {"content": "Hi"}}]}))]);
-        assert_eq!(ask(&service, "", "", &Conversation::default()).unwrap().text, "Hi");
+        assert_eq!(ask(&service, "", "", &Conversation::default(), &Default::default()).unwrap().text, "Hi");
         assert!(!thread.join().unwrap()[1].contains("\"tools\""));
     }
 
