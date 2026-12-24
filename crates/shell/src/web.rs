@@ -290,10 +290,13 @@ impl Web {
 
 impl Web {
     fn painted(&mut self, tab: Tab, half: u32, width: u32, height: u32, ctx: &Context) {
-        use std::os::unix::fs::FileExt;
+        use std::io::{Read, Seek, SeekFrom};
         let size = width as usize * height as usize * 4;
         let mut pixels = vec![0; size];
-        let read = self.running.as_ref().is_some_and(|running| running.canvas.as_file().read_exact_at(&mut pixels, u64::from(half) * size as u64).is_ok());
+        let read = self.running.as_ref().is_some_and(|running| {
+            let mut file = running.canvas.as_file();
+            file.seek(SeekFrom::Start(u64::from(half) * size as u64)).and_then(|_| file.read_exact(&mut pixels)).is_ok()
+        });
         if read && size > 0 {
             let image = egui::ColorImage::from_rgba_premultiplied([width as usize, height as usize], &pixels);
             match &mut self.picture {
