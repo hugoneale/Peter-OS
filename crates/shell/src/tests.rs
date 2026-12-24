@@ -3075,3 +3075,18 @@ fn something_done_today_is_ticked_off_on_home_and_can_be_put_back() {
     press(&mut h, &format!("Not done: {title}"));
     assert_eq!(done(&h), 0);
 }
+
+/// Somebody who types quickly loses nothing while the large box is opening.
+#[test]
+fn quick_typing_is_not_lost() {
+    let computer = Computer::new(Settings { typing: Typing::default(), ..ready() });
+    let mut harness = computer.open();
+    harness.get_by_label("Search your files and the internet, or tell me what to do").click();
+    harness.run_steps(1);
+    for letter in "letter to the council".chars() {
+        harness.event(egui::Event::Text(letter.to_string()));
+        harness.run_steps(1);
+    }
+    settle(&mut harness);
+    assert_eq!(harness.state().ask, "letter to the council");
+}

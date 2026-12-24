@@ -246,6 +246,17 @@ pub fn line(ui: &mut Ui, look: &Look, line: &Line, text: &mut String) -> Respons
     .inner
 }
 
+/// What has been typed since the last picture.
+pub fn letters(ctx: &Context) -> String {
+    ctx.input(|input| input.events.iter().filter_map(|event| if let egui::Event::Text(letters) = event { Some(letters.as_str()) } else { None }).collect())
+}
+
+/// Puts what has just been typed at the end of a box that is about to have the keyboard.
+pub fn begin_with(ctx: &Context, id: Id, text: &mut String) {
+    text.push_str(&letters(ctx));
+    select(ctx, id, text, text.len()..text.len());
+}
+
 fn pressed(ctx: &Context, key: Key) -> bool {
     ctx.input_mut(|input| input.consume_key(Modifiers::NONE, key))
 }
@@ -305,8 +316,12 @@ fn large(ctx: &Context, look: &Look, line: &Line, id: Id, text: &mut String) -> 
     let mut changed = false;
     let frame = Frame::new().fill(look.background).stroke(Stroke::new(4.0, look.warning)).corner_radius(18).inner_margin(Margin::same(pad as i8));
     let area = egui::Modal::default_area(Id::unique("large typing box")).anchor(Align2::CENTER_TOP, vec2(0.0, 16.0));
+    // For a moment after it opens the box may not have the keyboard yet.
+    let mut lost = ctx.memory(|memory| memory.focused().is_none());
+    let before = text.clone();
     let modal = egui::Modal::new(Id::unique("large typing box")).area(area).frame(frame).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
         crate::app::App::is_the_page(ui);
+        lost |= !ui.is_enabled();
         ui.set_width(width);
         ui.set_max_height(tallest);
         ui.spacing_mut().item_spacing = vec2(10.0, 12.0);
@@ -374,6 +389,17 @@ fn large(ctx: &Context, look: &Look, line: &Line, id: Id, text: &mut String) -> 
         close = true;
     }
 
+    // What was typed in that moment is put in here.
+    if lost && *text == before {
+        let letters = letters(ctx);
+        let at = at.min(text.len());
+        if !letters.is_empty() && text.is_char_boundary(at) {
+            text.insert_str(at, &letters);
+            let end = at + letters.len();
+            select(ctx, id, text, end..end);
+            changed = true;
+        }
+    }
     if let Some(index) = word {
         let end = at.min(text.len());
         let start = words::beginning(&text[..end]);

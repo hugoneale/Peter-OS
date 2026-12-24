@@ -876,14 +876,23 @@ impl App {
         };
         if let Some(list) = self.web.list.clone() {
             let mut picked = None;
+            let new = just_opened(ctx, "page list");
+            let begin = list.iter().position(|item| item.on && item.chosen).or_else(|| list.iter().position(|item| item.on));
             let left = show(egui::Id::unique("page list"), &mut |ui| {
                 widgets::ink(ui, &look, "Choose one", 26.0, true);
                 egui::ScrollArea::vertical().max_height(430.0).show(ui, |ui| {
                     for (index, item) in list.iter().enumerate() {
                         if !item.on {
                             widgets::ink(ui, &look, &item.name, 18.0, true);
-                        } else if widgets::choice(ui, &look, &item.name, "", item.chosen, true).clicked() {
-                            picked = Some(Some(index as u32));
+                        } else {
+                            let shown = widgets::choice(ui, &look, &item.name, "", item.chosen, true);
+                            // So that the arrow keys and Enter work at once.
+                            if new && begin == Some(index) {
+                                shown.request_focus();
+                            }
+                            if shown.clicked() {
+                                picked = Some(Some(index as u32));
+                            }
                         }
                     }
                 });
@@ -898,6 +907,7 @@ impl App {
         }
         if let Some((kind, text, mut typed)) = self.web.question.clone() {
             let mut answer = None;
+            let new = just_opened(ctx, "page question");
             let left = show(egui::Id::unique("page question"), &mut |ui| {
                 let title = if kind == Question::Leave { "Leave this page?" } else { "The website says" };
                 widgets::ink(ui, &look, title, 26.0, true);
@@ -912,10 +922,16 @@ impl App {
                     Question::Type => ("Send", Some("Cancel")),
                     Question::Leave => ("Leave the page", Some("Stay on it")),
                 };
-                if widgets::button(ui, &look, None, yes, Style::Main).clicked() {
+                let agree = widgets::button(ui, &look, None, yes, Style::Main);
+                let refuse = no.map(|no| widgets::button(ui, &look, None, no, Style::Outline));
+                // The keyboard begins on the answer that changes nothing.
+                if new && kind != Question::Type {
+                    refuse.as_ref().unwrap_or(&agree).request_focus();
+                }
+                if agree.clicked() {
                     answer = Some(true);
                 }
-                if no.is_some_and(|no| widgets::button(ui, &look, None, no, Style::Outline).clicked()) {
+                if refuse.is_some_and(|refuse| refuse.clicked()) {
                     answer = Some(false);
                 }
             });
@@ -1022,4 +1038,15 @@ impl App {
             None => self.say("I don't have a password for this website yet. Sign in once, and I will offer to remember it."),
         }
     }
+}
+
+/// Whether a box opened a moment ago. It takes a few passes before what is in a
+/// new box can be given the keyboard.
+fn just_opened(ctx: &Context, name: &str) -> bool {
+    let (id, now) = (egui::Id::unique(("opened", name)), ctx.cumulative_pass_nr());
+    ctx.data_mut(|data| {
+        let (opened, last) = data.get_temp::<(u64, u64)>(id).filter(|(_, last)| last + 2 >= now).unwrap_or((now, now));
+        data.insert_temp(id, (opened, last.max(now)));
+        now < opened + 4
+    })
 }

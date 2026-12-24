@@ -1114,6 +1114,10 @@ fn line_and_button(ui: &mut Ui, look: &Look, line: &Line, text: &mut String, rea
         let width = ui.available_width() - end - ui.spacing().item_spacing.x;
         let typed = typing::line(ui, look, &Line { width, ..*line }, text);
         if ready {
+            // Somebody quick may have begun before the box was there.
+            if !typed.has_focus() {
+                typing::begin_with(ui.ctx(), typed.id, text);
+            }
             typed.request_focus();
         }
         let entered = typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));

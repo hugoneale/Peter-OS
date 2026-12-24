@@ -229,7 +229,8 @@ impl App {
                         page.address.clear();
                         page.loading = false;
                     }
-                    self.web.looking_for.clear();
+                    // Somebody quick has begun already.
+                    self.web.looking_for = crate::typing::letters(ctx);
                     self.web.ready_to_type = 3;
                 }
             }
