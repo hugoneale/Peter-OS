@@ -45,6 +45,10 @@ impl Computer {
     }
 
     fn open(&self) -> Harness<'static, App> {
+        self.open_with_web(false)
+    }
+
+    fn open_with_web(&self, web: bool) -> Harness<'static, App> {
         let root = self.dir.path().to_owned();
         let folder = |name: &str| Some(root.join(name));
         let folders = Folders { documents: folder("Documents"), pictures: folder("Pictures"), downloads: None, desktop: None };
@@ -52,7 +56,7 @@ impl Computer {
         let mut harness = Harness::builder()
             .with_size([1280.0, 760.0])
             .with_max_steps(8)
-            .build_eframe(move |cc| App::new(&cc.egui_ctx, &data, folders, false));
+            .build_eframe(move |cc| App::new(&cc.egui_ctx, &data, folders, web));
         settle(&mut harness);
         harness
     }
@@ -157,9 +161,9 @@ fn a_letter_saves_itself_and_comes_back() {
     let mut harness = computer.open();
     press(&mut harness, "Documents");
     press(&mut harness, "Write a letter");
-    harness.get_by_label("Your letter").focus();
+    harness.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Your letter").focus();
     harness.run_steps(2);
-    harness.get_by_label("Your letter").type_text("My bins were missed.");
+    harness.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Your letter").type_text("My bins were missed.");
     harness.run_steps(2);
     // Leaving the screen saves straight away.
     press(&mut harness, "Home");
@@ -871,4 +875,172 @@ fn printing_reaches_a_real_print_queue() {
         h.run_steps(2);
     }
     shot(&mut h, "print-pdf");
+}
+
+/// Real pages, from a website running on this computer.
+#[test]
+#[ignore]
+fn the_budget_and_a_bank_work_side_by_side() {
+    use companion_core::money::{Bill, Every};
+    let computer = Computer::new(ready());
+    let mut h = computer.open_with_web(true);
+    h.set_size(egui::vec2(1536.0, 864.0));
+    let out = std::env::var("SHOTS").ok();
+    let shot = |h: &mut Harness<'_, App>, name: &str| {
+        h.run_steps(3);
+        if let Some(out) = &out {
+            h.render().unwrap().save(Path::new(out).join(format!("{name}.png"))).unwrap();
+        }
+    };
+    fn write(h: &mut Harness<'_, App>, label: &str, text: &str) {
+        h.get_by_label(label).scroll_to_me();
+        h.run_steps(3);
+        h.get_by_label(label).focus();
+        h.run_steps(2);
+        h.get_by_label(label).type_text(text);
+        h.run_steps(3);
+    }
+    fn part(h: &mut Harness<'_, App>, name: &str) {
+        h.get_by_role_and_label(egui::accesskit::Role::Tab, name).click();
+        settle(h);
+    }
+    let today = companion_core::intent::today();
+    press(&mut h, "My Money");
+    let ledger = &mut h.state_mut().ledger;
+    for back in 0..6u32 {
+        let day = today - chrono::Months::new(back);
+        for (what, pence, direction) in [("State pension", 92_000 + 500 * i64::from(back), Direction::In), ("Tesco", 5_215 + 700 * i64::from(back), Direction::Out), ("Electricity", 8_640, Direction::Out), ("Bus to town", 460, Direction::Out), ("Lunch with Joan", 1_850, Direction::Out)] {
+            ledger.add(day, what, pence, direction);
+        }
+    }
+    ledger.set_budget(Some(60_000));
+    ledger.set_limit("Food", Some(20_000));
+    ledger.set_limit("Going out and hobbies", Some(1_500));
+    use chrono::Datelike;
+    ledger.keep_bill(Bill { id: 0, what: "Window cleaner".into(), pence: 1_200, direction: Direction::Out, kind: "Home".into(), every: Every::FourWeeks, next: today, day: today.day(), by_itself: false });
+    assert!(h.state_mut().money_changed());
+
+    part(&mut h, "Regular payments");
+    press(&mut h, "Add a regular bill");
+    write(&mut h, "What was it for?", "Council tax");
+    write(&mut h, "How much, in pounds?", "142");
+    write(&mut h, "When is it next due? Such as 28, or 3 January", "tomorrow");
+    shot(&mut h, "bill-form");
+    press(&mut h, "Save");
+    assert_eq!(h.state().ledger.bills.len(), 2, "{}", h.state().caption());
+    assert_eq!(h.state().ledger.bills[1].kind, "Home");
+    shot(&mut h, "bills");
+    press(&mut h, "It has been paid: Window cleaner");
+    assert_eq!(h.state().ledger.bills[1].next, today + chrono::Days::new(28));
+
+    part(&mut h, "Savings");
+    press(&mut h, "Start saving for something");
+    write(&mut h, "Its name, such as Holiday", "Holiday in Wales");
+    write(&mut h, "How much will you need? You can leave this empty.", "400");
+    press(&mut h, "Save");
+    press(&mut h, "Add to it: Holiday in Wales");
+    write(&mut h, "How much, in pounds?", "150");
+    press(&mut h, "Save");
+    assert_eq!(h.state().ledger.pots[0].saved, 15_000);
+    shot(&mut h, "savings");
+    part(&mut h, "Budget");
+    press(&mut h, "Set an amount for Travel");
+    write(&mut h, "How much, in pounds?", "30");
+    press(&mut h, "Save");
+    shot(&mut h, "budget");
+    part(&mut h, "Looking back");
+    shot(&mut h, "looking-back");
+    part(&mut h, "This month");
+    shot(&mut h, "month");
+
+    // An entry can be put right.
+    let lunch = |h: &Harness<'_, App>| h.query_all_by_label_contains("Lunch with Joan").map(|node| node.accesskit_node().role()).collect::<Vec<_>>();
+    assert!(lunch(&h).contains(&egui::accesskit::Role::Button), "{:?}", lunch(&h));
+    let find = |h: &mut Harness<'_, App>, click: bool| {
+        let node = h.query_all_by_label_contains("Lunch with Joan").find(|node| node.accesskit_node().role() == egui::accesskit::Role::Button).unwrap();
+        if click { node.click() } else { node.scroll_to_me() }
+    };
+    find(&mut h, false);
+    h.run_steps(4);
+    find(&mut h, true);
+    settle(&mut h);
+    write(&mut h, "What was it for?", " and Pat");
+    press(&mut h, "Save");
+    assert!(h.state().ledger.entries.iter().any(|entry| entry.what.contains("and Pat")), "{}", h.state().caption());
+
+    // The user's own bank, typed in.
+    press(&mut h, "Choose my banks");
+    shot(&mut h, "banks");
+    write(&mut h, "The bank's name", "Bad bank");
+    write(&mut h, "Its web address, such as www.example.co.uk", "hsbc.secure-login.com");
+    press(&mut h, "Add this bank");
+    assert_eq!(h.state().ledger.banks, None, "{}", h.state().caption());
+    h.state_mut().ledger.banks = Some(vec![companion_core::money::Bank { name: "Garden Bank".into(), address: "https://garden.test/login.html".into() }]);
+    press(&mut h, "I have finished");
+    press(&mut h, "Open Garden Bank's own website");
+    for _ in 0..200 {
+        std::thread::sleep(Duration::from_millis(50));
+        h.run_steps(1);
+        if h.state().web.page().is_some_and(|page| page.title == "Sign in") {
+            break;
+        }
+    }
+    assert!(h.state().web.page().is_some(), "{} {}", h.state().caption(), h.state().web.is_possible());
+    assert_eq!(h.state().web.page().unwrap().title, "Sign in");
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(50));
+        h.run_steps(1);
+    }
+    shot(&mut h, "side-by-side");
+    // The budget still works while the bank is open.
+    press(&mut h, "Add money spent");
+    write(&mut h, "What was it for?", "Wool");
+    write(&mut h, "How much, in pounds?", "6");
+    press(&mut h, "Save");
+    assert!(h.state().ledger.entries.iter().any(|entry| entry.what == "Wool"));
+    assert_eq!(h.state().web_page_is_private(), Some(true));
+    press(&mut h, "Only the bank");
+    assert!(h.query_by_label("Add money spent").is_none());
+    shot(&mut h, "only-bank");
+    press(&mut h, "Side by side");
+    // Leaving My Money closes the bank, and SafeSerf does not show it.
+    press(&mut h, "Home");
+    assert!(h.state().web.bank.is_none() && h.state().web.pages.is_empty());
+}
+
+#[test]
+fn a_scam_is_noticed_and_nothing_is_called_safe() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    h.state_mut().request("is this a scam", &ctx);
+    settle(&mut h);
+    let label = "Type what it says, or copy it and press Paste";
+    let write = |h: &mut Harness<'_, App>, text: &str| {
+        h.get_by_label(label).focus();
+        h.run_steps(2);
+        h.get_by_label(label).type_text(text);
+        h.run_steps(2);
+        press(h, "Check it");
+    };
+    let shot = |h: &mut Harness<'_, App>, name: &str| {
+        if let Ok(out) = std::env::var("SHOTS") {
+            h.render().unwrap().save(Path::new(&out).join(format!("{name}.png"))).unwrap();
+        }
+    };
+    shot(&mut h, "scam-ask");
+    write(&mut h, "Royal Mail: your parcel is held. Pay the 1.45 fee within 24 hours at royalmail-redelivery.top");
+    assert!(h.query_by_label("Be careful. This could be a scam").is_some());
+    shot(&mut h, "scam-found");
+    press(&mut h, "Check something else");
+    write(&mut h, "See you on Sunday");
+    assert!(h.query_by_label("I did not notice a common trick").is_some() && h.state().caption().contains("can't promise"));
+    press(&mut h, "I have paid them");
+    assert!(h.query_all_by_label_contains("159").next().is_some());
+    shot(&mut h, "scam-paid");
+    // Nothing that was typed is left behind.
+    press(&mut h, "Home");
+    h.state_mut().go(companion_core::intent::Page::Scam, &ctx);
+    settle(&mut h);
+    assert!(h.query_by_label("Check it").is_some() && h.query_all_by_value("See you on Sunday").next().is_none());
 }

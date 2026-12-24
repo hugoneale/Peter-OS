@@ -8,5 +8,6 @@ pub mod letter;
 pub mod money;
 pub mod photos;
 pub mod privacy;
+pub mod scam;
 pub mod settings;
 pub mod setup;

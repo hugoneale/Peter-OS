@@ -19,6 +19,7 @@ pub enum Page {
     Files,
     Help,
     Settings,
+    Scam,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -96,6 +97,9 @@ pub fn understand(text: &str, today: NaiveDate) -> Intent {
     }
     if says(&["what time", "the time", "what day", "what's the date", "the date", "today's date"]) {
         return Intent::WhatTime;
+    }
+    if has(&["scam", "scams", "scammer", "fraud", "fraudster", "suspicious", "conned"]) || says(&["is this real", "is it real", "is this genuine", "is this a con"]) {
+        return Intent::Go(Page::Scam);
     }
     if has(&["spent", "spend", "spending"]) {
         return Intent::SpentThisMonth;
@@ -265,6 +269,7 @@ mod tests {
     fn everyday_requests() {
         assert_eq!(ask("open my photos"), Intent::Go(Page::Photos));
         assert_eq!(ask("help"), Intent::Go(Page::Help));
+        assert_eq!(ask("Is this email a scam?"), Intent::Go(Page::Scam));
         assert_eq!(ask("open my files"), Intent::Go(Page::Files));
         assert_eq!(ask("make the text bigger"), Intent::TextSize { bigger: true });
         assert_eq!(ask("switch off the computer"), Intent::TurnOff);

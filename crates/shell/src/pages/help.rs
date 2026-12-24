@@ -67,6 +67,9 @@ impl App {
             self.what_was_i_doing(&ctx);
             return;
         }
+        if widgets::button(ui, &look, None, "Is this a scam?", Style::Plain).clicked() {
+            return self.check_for_scam(Default::default(), None, &ctx);
+        }
         widgets::subheading(ui, &look, "Show me how");
         let width = (ui.available_width() - 14.0) / 2.0;
         for (row, lessons) in LESSONS.chunks(2).enumerate() {
@@ -81,7 +84,7 @@ impl App {
         }
         widgets::subheading(ui, &look, "Things you can ask me");
         widgets::panel(ui, &look, |ui| {
-            for example in ["Show my pictures", "Find the letter I wrote last Tuesday", "How much have I spent this month?", "Make the writing bigger", "Go back to the normal desktop"] {
+            for example in ["Show my pictures", "Is this a scam?", "Find the letter I wrote last Tuesday", "How much have I spent this month?", "Make the writing bigger", "Go back to the normal desktop"] {
                 widgets::ink(ui, &look, &format!("“{example}”"), 20.0, false);
             }
         });
@@ -130,6 +133,7 @@ impl App {
             Page::Photos => ("These are your photographs.", "Press a photograph to see it larger."),
             Page::Email => ("You can read and write your email here.", "Press an email to read it, or press Write an email."),
             Page::Files => ("This is everything you have saved.", "Type a word from its name, then press Open."),
+            Page::Scam => ("Here you can check anything that worries you.", "Say how it came, type what it says, and press Check it."),
             Page::Help => ("This is where you get help.", "Press What was I doing, or choose something to learn."),
             Page::Settings => ("You can change how things look and sound.", "Press a choice to try it. You can always change it back."),
         };

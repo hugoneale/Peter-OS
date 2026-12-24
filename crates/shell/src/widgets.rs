@@ -436,13 +436,21 @@ fn any_field(ui: &mut Ui, look: &Look, label: &str, text: &mut String, width: f3
 
 pub fn heading(ui: &mut Ui, look: &Look, text: &str) {
     let response = ui.label(RichText::new(text).font(look.bold(34.0)).color(look.on_dark));
-    response.ctx.accesskit_node_builder(response.id, |node| node.set_role(egui::accesskit::Role::Heading));
+    response.ctx.accesskit_node_builder(response.id, |node| {
+        // Its words count as a name only for a label, so a heading needs them again.
+        node.set_role(egui::accesskit::Role::Heading);
+        node.set_label(text);
+    });
 }
 
 pub fn subheading(ui: &mut Ui, look: &Look, text: &str) {
     ui.add_space(6.0);
     let response = ui.label(RichText::new(text).font(look.bold(24.0)).color(look.on_dark));
-    response.ctx.accesskit_node_builder(response.id, |node| node.set_role(egui::accesskit::Role::Heading));
+    response.ctx.accesskit_node_builder(response.id, |node| {
+        // Its words count as a name only for a label, so a heading needs them again.
+        node.set_role(egui::accesskit::Role::Heading);
+        node.set_label(text);
+    });
 }
 
 pub fn words(ui: &mut Ui, look: &Look, text: &str) {

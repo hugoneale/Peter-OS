@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.5.0-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.6.0-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -70,6 +70,23 @@ address, checks that both reading and sending work, and only then keeps it.
 
 To let people sign in on Google's and Microsoft's own pages, see
 `docs/email-sign-in.md`.
+
+## My Money
+
+- **This month**: what came in, what went out, and what is free to spend after the
+  bills still to come.
+- **Regular payments**: Companion asks when each is due, or writes it down by itself.
+- **Budget** for the month and for each kind of thing. **Savings** with a goal.
+- **Looking back** over six months, with a printed copy of any month.
+- **My bank** opens the bank's own website beside the budget. Nothing passes between
+  the two. Companion never signs in, never keeps the bank password and never moves
+  money. Leaving My Money closes the bank.
+
+## Is this a scam?
+
+In Help, in every email, on warnings in SafeSerf, or by asking for it. It looks for
+common tricks on this computer, without AI, and says what to do next. It never says
+that something is safe. Nothing typed there is kept.
 
 ## Locking
 

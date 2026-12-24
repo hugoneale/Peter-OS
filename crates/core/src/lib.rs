@@ -11,6 +11,7 @@ pub mod intent;
 pub mod letters;
 pub mod money;
 pub mod safety;
+pub mod scam;
 pub mod settings;
 pub mod storage;
 pub mod supervise;

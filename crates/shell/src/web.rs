@@ -69,6 +69,16 @@ pub struct Popup {
     pub copied: Option<String>,
 }
 
+/// A bank's own website, open beside the budget. Its pages are kept apart from
+/// the ones in SafeSerf, and closed when the user leaves My Money.
+pub struct OpenBank {
+    pub name: String,
+    pub share: crate::pages::money::Share,
+    /// The pages that were open in SafeSerf, and the one being looked at.
+    before: Vec<Tab>,
+    current: Option<Tab>,
+}
+
 pub struct Web {
     folder: PathBuf,
     downloads: PathBuf,
@@ -95,6 +105,7 @@ pub struct Web {
     pub ready_to_use: bool,
     pub editing: bool,
     pub popup: Option<Popup>,
+    pub bank: Option<OpenBank>,
     /// The keyboard is being used in the page.
     focused: bool,
     /// The newest picture of a page.
@@ -138,6 +149,7 @@ impl Web {
             ready_to_use: false,
             editing: false,
             popup: None,
+            bank: None,
             focused: false,
             picture: None,
             cursor: Cursor::Arrow,
@@ -158,9 +170,9 @@ impl Web {
         [beside, "/usr/libexec/companion-desktop/companion-safeserf".into()].into_iter().find(|path| path.is_file())
     }
 
-    /// The tests must not open real windows.
+    /// Most tests turn it off, so that they do not open real windows.
     pub fn is_possible(&self) -> bool {
-        cfg!(all(target_os = "linux", not(test))) && self.possible && (self.running.is_some() || Self::program().is_some())
+        cfg!(target_os = "linux") && self.possible && (self.running.is_some() || Self::program().is_some())
     }
 
     fn start(&mut self, ctx: &Context) -> bool {
@@ -274,6 +286,28 @@ impl Web {
         if self.current == Some(tab) {
             self.current = self.pages.get(at.min(self.pages.len().saturating_sub(1))).map(|page| page.tab);
         }
+    }
+
+    pub fn open_bank(&mut self, name: &str, address: &str, ctx: &Context) -> bool {
+        self.close_bank();
+        let (before, current) = (self.pages.iter().map(|page| page.tab).collect(), self.current);
+        if !self.open(address, true, false, ctx) {
+            return false;
+        }
+        self.bank = Some(OpenBank { name: name.into(), share: Default::default(), before, current });
+        self.ready_to_use = true;
+        true
+    }
+
+    /// Closes everything the bank opened, and goes back to how SafeSerf was.
+    pub fn close_bank(&mut self) {
+        let Some(bank) = self.bank.take() else { return };
+        let opened: Vec<Tab> = self.pages.iter().map(|page| page.tab).filter(|tab| !bank.before.contains(tab)).collect();
+        for tab in opened {
+            self.close_tab(tab);
+        }
+        self.current = bank.current;
+        self.offer = None;
     }
 
     pub fn open_popup(&mut self, address: &str, title: &str, help: &str, wants_key: bool, ctx: &Context) -> bool {
@@ -411,6 +445,7 @@ impl App {
         self.web.question = None;
         self.web.wants_files = None;
         self.web.popup = None;
+        self.web.bank = None;
         self.page_read(None);
         self.web.faults.retain(|at| at.elapsed() < Duration::from_secs(300));
         self.web.faults.push(Instant::now());
@@ -467,11 +502,11 @@ impl App {
             Event::SignedIn { tab, login } => {
                 let popup = self.web.popup.as_ref().is_some_and(|popup| popup.tab == tab);
                 let known = self.web.logins.as_ref().is_some_and(|logins| logins.0.contains(&login));
-                if !popup && !self.settings.signed_in.contains(&login.host) {
+                if !popup && self.web.bank.is_none() && !self.settings.signed_in.contains(&login.host) {
                     self.settings.signed_in.push(login.host.clone());
                     self.settings_changed(ctx);
                 }
-                if !popup && !known && !self.settings.never_save.contains(&login.host) {
+                if !popup && !known && self.web.bank.is_none() && !self.settings.never_save.contains(&login.host) {
                     self.web.offer = Some(login);
                 }
             }

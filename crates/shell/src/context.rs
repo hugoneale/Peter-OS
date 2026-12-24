@@ -78,10 +78,10 @@ impl App {
 
     /// `None` when no web page is on the screen. Banks, email, and any page that
     /// has asked for a password are private.
-    fn web_page_is_private(&self) -> Option<bool> {
-        let page = self.web.page().filter(|page| self.page == Page::Internet && self.web.popup.is_none() && page.stopped.is_none())?;
+    pub fn web_page_is_private(&self) -> Option<bool> {
+        let page = self.web.page().filter(|page| (self.page == Page::Internet || self.web.bank.is_some()) && self.web.popup.is_none() && page.stopped.is_none())?;
         let site = host(&page.address)?;
-        Some(page.private || is_private_site(site) || self.settings.signed_in.iter().any(|known| known == site))
+        Some(self.web.bank.is_some() || page.private || is_private_site(site) || self.settings.signed_in.iter().any(|known| known == site))
     }
 
     /// The website being shown and whether it is private. If either changes while

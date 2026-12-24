@@ -113,6 +113,7 @@ pub struct App {
     pub scratch: PathBuf,
     /// The lesson being shown and the step it has reached.
     pub lesson: Option<(usize, usize)>,
+    pub scam: crate::pages::scam::ScamCheck,
     pub setup_step: usize,
     pub settings_part: Option<Part>,
     pub pin: PinForm,
@@ -195,6 +196,7 @@ impl App {
             devices: Devices::new(ctx, store.load("backup").0),
             letter: None,
             lesson: None,
+            scam: Default::default(),
             setup_step: 0,
             settings_part: None,
             pin: PinForm::default(),
@@ -301,7 +303,7 @@ impl App {
         match intent {
             Intent::Go(page) => {
                 self.go(page, ctx);
-                self.say(format!("Here is {}.", page_name(page)));
+                self.say(if page == Page::Scam { "Tell me what happened. There is no hurry.".to_owned() } else { format!("Here is {}.", page_name(page)) });
             }
             Intent::Find(search) => {
                 self.go(Page::Files, ctx);
@@ -323,8 +325,8 @@ impl App {
                 self.say(format!("I am searching the internet for {topic}."));
             }
             Intent::Bank => {
-                self.go(Page::Internet, ctx);
-                self.say("To see your bank, type the web address printed on your bank card or statement. Never use a link from an email or a text message.");
+                self.go(Page::Money, ctx);
+                self.say(if self.ledger_open { "Press your bank's name at the top. It opens the bank's own website." } else { "Please type your PIN first. Then press your bank's name at the top." });
             }
             Intent::SpentThisMonth => {
                 self.go(Page::Money, ctx);
@@ -368,6 +370,7 @@ impl App {
         self.devices.sending = None;
         self.devices.missing = None;
         self.lesson = None;
+        self.scam = Default::default();
         self.money.clear();
         self.list = FileList::default();
         self.settings_part = None;
@@ -377,6 +380,8 @@ impl App {
         self.web.logins = None;
         self.web.ready_to_type = if page == Page::Internet { 3 } else { 0 };
         if page == Page::Money { self.open_money() } else { self.close_money() }
+        self.money.section = Default::default();
+        self.money.clear();
         if page == Page::Email {
             self.vault_used = Instant::now();
             self.open_email(ctx);
@@ -524,6 +529,10 @@ impl App {
             Loaded::Damaged => self.say("I could not read your money records. I have kept the damaged file. Please ask someone you trust to help."),
             Loaded::Normal | Loaded::New => {}
         }
+        let done = self.ledger.catch_up(intent::today());
+        if !done.is_empty() && self.money_changed() {
+            self.say(format!("I have written down what was due: {}.", done.join(", ")));
+        }
     }
 
     /// The files behind the vault have changed.
@@ -545,13 +554,14 @@ impl App {
     }
 
     fn close_money(&mut self) {
+        self.web.close_bank();
         self.ledger = Ledger::default();
         self.ledger_open = false;
     }
 
     /// Whether something on the screen needs the PIN.
     fn shows_private(&self) -> bool {
-        matches!(self.page, Page::Money | Page::Email | Page::Settings) || self.web.view != View::Pages
+        matches!(self.page, Page::Money | Page::Email | Page::Settings) || self.web.view != View::Pages || self.page == Page::Scam && self.scam.private
     }
 
     /// With a PIN, private records lock when they are left, and after a few
@@ -568,7 +578,7 @@ impl App {
             return;
         }
         let quiet = self.vault_used.elapsed();
-        let allowed = Duration::from_secs(u64::from(self.settings.lock_minutes.clamp(1, 60)) * 60);
+        let allowed = Duration::from_secs(u64::from(self.settings.lock_minutes.clamp(1, 60)).max(if self.web.bank.is_some() { 5 } else { 0 }) * 60);
         let left = self.settings.lock_on_leaving && !self.shows_private();
         if left || quiet > allowed {
             self.lock_now();
@@ -583,6 +593,9 @@ impl App {
 
     pub fn lock_now(&mut self) {
         self.close_email();
+        if self.scam.private {
+            self.scam = Default::default();
+        }
         self.close_reader();
         self.vault.lock();
         self.close_money();
@@ -820,8 +833,11 @@ impl App {
             if self.reader.is_some() {
                 return self.reader_page(ui);
             }
+            if self.page == Page::Money && self.money_is_open() && self.web.bank.is_some() {
+                return self.money_beside_bank(ui);
+            }
             // Each page keeps its own scroll position, starting at the top.
-            ScrollArea::vertical().id_salt((self.page as u8, self.setup_step, self.settings_part, self.devices.screen as u8, self.photos.album.clone(), self.email_place())).auto_shrink(false).show(ui, |ui| {
+            ScrollArea::vertical().id_salt((self.page as u8, self.setup_step, self.settings_part, self.devices.screen as u8, self.photos.album.clone(), self.email_place(), self.money.section, self.scam.place())).auto_shrink(false).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 24.0);
                 if !self.settings.setup_done {
                     return self.setup_page(ui);
@@ -840,6 +856,7 @@ impl App {
                     Page::Email => self.email_page(ui),
                     Page::Files => self.files_page(ui),
                     Page::Help => self.help_page(ui),
+                    Page::Scam => self.scam_page(ui),
                     Page::Settings => self.settings_page(ui),
                 }
                 ui.add_space(16.0);
@@ -1141,6 +1158,7 @@ impl App {
             }
             Dialog::RemoveEntry { id, what } => {
                 self.ledger.remove(id);
+                self.money.clear();
                 if self.money_changed() {
                     self.say(format!("I have taken out “{what}”. Press Undo to put it back."));
                 }
@@ -1206,6 +1224,7 @@ pub fn page_name(page: Page) -> &'static str {
         Page::Files => "My Files",
         Page::Help => "Help",
         Page::Settings => "Settings",
+        Page::Scam => "Is this a scam?",
     }
 }
 

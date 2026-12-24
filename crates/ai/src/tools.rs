@@ -16,7 +16,7 @@ pub enum Action {
     LookCloser(String),
 }
 
-const PAGES: [(&str, Page); 11] = [
+const PAGES: [(&str, Page); 12] = [
     ("home", Page::Home),
     ("internet", Page::Internet),
     ("money", Page::Money),
@@ -27,6 +27,7 @@ const PAGES: [(&str, Page); 11] = [
     ("email", Page::Email),
     ("files", Page::Files),
     ("help", Page::Help),
+    ("scam", Page::Scam),
     ("settings", Page::Settings),
 ];
 

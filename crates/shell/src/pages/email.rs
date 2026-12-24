@@ -437,6 +437,7 @@ impl App {
             New,
             Read,
             Print,
+            Scam,
             Link(String),
             Open(usize),
             Save(usize),
@@ -456,6 +457,9 @@ impl App {
             }
             if widgets::button(ui, &look, None, "Print", Style::Plain).clicked() {
                 act = Some(Do::Print);
+            }
+            if widgets::button(ui, &look, None, "Is this a scam?", Style::Plain).clicked() {
+                act = Some(Do::Scam);
             }
         });
         if !reading.signs.is_empty() {
@@ -578,6 +582,12 @@ impl App {
                 let subject = if message.subject.trim().is_empty() { "Email".to_owned() } else { message.subject.clone() };
                 let text = format!("From: {} ({})\n\nDate: {}\n\n{}", message.from.shown(), message.from.address, when(message.date), as_words(message, earlier));
                 self.print_words(Icon::Mail, "Email", &subject, true, &text, &ctx);
+            }
+            Some(Do::Scam) => {
+                let Some(reading) = &self.email.reading else { return };
+                let Some(message) = &reading.message else { return };
+                let (text, known) = (format!("{}\n{}", message.subject, message.text()), reading.signs.clone());
+                self.check_for_scam(companion_core::scam::How::Email, Some((text, known)), &ctx);
             }
             Some(Do::Open(index)) => {
                 if let Some(file) = file(self, index) {

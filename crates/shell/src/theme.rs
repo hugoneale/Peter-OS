@@ -92,7 +92,7 @@ impl Look {
             Page::Photos => 4,
             Page::Email => 5,
             Page::Files => 6,
-            Page::Help => 7,
+            Page::Help | Page::Scam => 7,
             Page::Settings => 8,
         };
         const PASTEL: [[u8; 3]; 9] = [

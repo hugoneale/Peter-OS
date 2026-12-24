@@ -267,12 +267,16 @@ impl App {
     }
 
     /// Questions about this page, one line each, above it.
-    fn banners(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context) {
+    pub fn banners(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context) {
         let look = self.look;
         let Some(page) = self.web.page().cloned() else { return };
         if let Some(why) = &page.warning {
-            widgets::banner(ui, &look, look.danger, Color32::WHITE, why, &["Close this page", "Ignore"], |choice| match choice {
+            widgets::banner(ui, &look, look.danger, Color32::WHITE, why, &["Close this page", "Is this a scam?", "Ignore"], |choice| match choice {
                 0 => self.web.close_tab(page.tab),
+                1 => {
+                    let words = format!("{} {}", host(&page.address).unwrap_or_default(), page.title);
+                    self.check_for_scam(companion_core::scam::How::Website, Some((words, vec![why.clone()])), ctx);
+                }
                 _ => {
                     if let Some(page) = self.web.pages.iter_mut().find(|p| p.tab == page.tab) {
                         page.warning = None;
@@ -294,7 +298,7 @@ impl App {
                     self.settings_changed(ctx);
                 }
             });
-        } else if page.password_box {
+        } else if page.password_box && self.web.bank.is_none() {
             widgets::banner(ui, &look, look.navigation, look.on_dark, "This page asks for a password.", &["Fill in my password"], |_| self.fill_password());
         }
         if let Some(notice) = self.web.notice.clone() {
@@ -307,7 +311,7 @@ impl App {
         }
     }
 
-    fn stopped_page(&mut self, ui: &mut Ui, stopped: crate::web::Stopped, ctx: &eframe::egui::Context) {
+    pub fn stopped_page(&mut self, ui: &mut Ui, stopped: crate::web::Stopped, ctx: &eframe::egui::Context) {
         let look = self.look;
         ui.add_space(10.0);
         ui.spacing_mut().item_spacing = vec2(14.0, 12.0);
