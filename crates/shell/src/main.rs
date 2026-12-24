@@ -8,6 +8,7 @@
 mod aloud;
 mod app;
 mod assistant;
+mod calendar;
 mod context;
 mod devices;
 mod email;
@@ -20,6 +21,7 @@ mod reader;
 mod sheets;
 mod suggest;
 mod theme;
+mod touch;
 mod typing;
 mod weather;
 mod web;

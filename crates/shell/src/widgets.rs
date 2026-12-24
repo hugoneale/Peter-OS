@@ -48,6 +48,9 @@ pub enum Icon {
     Tick,
     Weather,
     News,
+    Calendar,
+    Cake,
+    Medicine,
 }
 
 impl Icon {
@@ -256,6 +259,29 @@ impl Icon {
                 line(&[(0.2, 0.58), (0.46, 0.58)]);
                 line(&[(0.2, 0.7), (0.46, 0.7)]);
                 frame(0.58, 0.46, 0.22, 0.24);
+            }
+            Self::Calendar => {
+                frame(0.1, 0.18, 0.8, 0.7);
+                line(&[(0.1, 0.4), (0.9, 0.4)]);
+                line(&[(0.3, 0.08), (0.3, 0.26)]);
+                line(&[(0.7, 0.08), (0.7, 0.26)]);
+                dot(0.34, 0.56, 0.06);
+                dot(0.6, 0.56, 0.06);
+                dot(0.34, 0.74, 0.06);
+            }
+            Self::Cake => {
+                frame(0.12, 0.5, 0.76, 0.4);
+                line(&[(0.12, 0.66), (0.31, 0.74), (0.5, 0.66), (0.69, 0.74), (0.88, 0.66)]);
+                for x in [0.3, 0.5, 0.7] {
+                    line(&[(x, 0.3), (x, 0.5)]);
+                    dot(x, 0.2, 0.05);
+                }
+            }
+            Self::Medicine => {
+                frame(0.2, 0.08, 0.6, 0.18);
+                frame(0.26, 0.26, 0.48, 0.66);
+                line(&[(0.5, 0.44), (0.5, 0.74)]);
+                line(&[(0.35, 0.59), (0.65, 0.59)]);
             }
             Self::Palette => {
                 circle(0.5, 0.5, 0.42);
@@ -628,17 +654,28 @@ pub fn row(ui: &mut Ui, look: &Look, icon: Icon, title: &str, about: &str, actio
 
 /// A box as wide as the screen allows, with Search at its end. Returns whether to search.
 pub fn search(ui: &mut Ui, look: &Look, label: &str, text: &mut String, ready: bool, finder: &dyn Fn(&str) -> Vec<Hint>) -> bool {
-    let end = button_width(ui, look, "Search");
+    let line = Line { words: true, finder: Some(finder), at_once: true, done: "Search", ..Line::new(label, 0.0) };
+    line_and_button(ui, look, &line, text, ready)
+}
+
+/// The same, with another word on the button. Returns whether it was pressed
+/// with something typed.
+pub fn ask_line(ui: &mut Ui, look: &Look, label: &str, done: &str, text: &mut String) -> bool {
+    line_and_button(ui, look, &Line { words: true, at_once: true, done, ..Line::new(label, 0.0) }, text, false) && !text.trim().is_empty()
+}
+
+fn line_and_button(ui: &mut Ui, look: &Look, line: &Line, text: &mut String, ready: bool) -> bool {
+    let end = button_width(ui, look, line.done);
     ui.horizontal(|ui| {
         let width = ui.available_width() - end - ui.spacing().item_spacing.x;
-        let typed = typing::line(ui, look, &Line { words: true, finder: Some(finder), at_once: true, done: "Search", ..Line::new(label, width) }, text);
+        let typed = typing::line(ui, look, &Line { width, ..*line }, text);
         if ready {
             typed.request_focus();
         }
         let entered = typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let pressed = ui.vertical(|ui| {
             ui.add_space(24.0 * look.scale + 6.0);
-            button(ui, look, None, "Search", Style::Main)
+            button(ui, look, None, line.done, Style::Main)
         });
         entered || pressed.inner.clicked()
     })

@@ -15,7 +15,7 @@ Small releases, each usable on its own.
 | 0.6.3 (done) | One shared layer under every screen for layout, reading aloud, screen readers and other needs, including web pages. AI connections by MCP, always behind the same question. Context managers: passive for what is on the screen, active for what the AI looks up |
 | 0.6.4 (done) | Typing help that works everywhere, from the address bar to letters. Pressing any text box opens it in full, in very large type, on top of everything, with big Enter and Close buttons. Suggested words, a list of suggestions under every search, and Tab to accept one. One dictionary for the whole app |
 | 0.7 (done) | Weather from the Met Office and a weather journal that can be printed. News from four outlets. Both shown on Home |
-| 0.7.1 | Calendar and reminders, with what is coming up shown on Home. Simple photo editor |
+| 0.7.1 (done) | Calendar and reminders, typed in ordinary words, with what is coming up shown on Home. Simple photo editor |
 | 0.8 | Letters, spreadsheets and slides, on LibreOffice's engine behind our own simple screens |
 | 0.9 | Trusted helper, video calls, and simple controls for Wi-Fi and volume |
 | 0.10 | Add-on store with the first four guides |

@@ -6,6 +6,7 @@ pub mod albums;
 pub mod backup;
 pub mod browse;
 pub mod copying;
+pub mod calendar;
 pub mod files;
 pub mod intent;
 pub mod letters;

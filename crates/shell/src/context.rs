@@ -30,6 +30,7 @@ const FILES: Part = Part { id: "files", name: "the names of your newest files", 
 const RECENT: Part = Part { id: "recent", name: "what you were last doing", about: "The last thing the user was working on", private: true };
 
 const WEATHER: Part = Part { id: "weather", name: "the weather forecast for where you live", about: "Today and the next few days", private: true };
+const CALENDAR: Part = Part { id: "calendar", name: "the next two weeks of your calendar", about: "Appointments, birthdays and medicine in the next two weeks", private: true };
 const NEWS: Part = Part { id: "news", name: "the news headlines", about: "The headlines on the News screen", private: false };
 
 const INSTRUCTIONS: &str = "You are Companion, a calm and friendly assistant on a simple desktop for older people. \
@@ -82,6 +83,9 @@ impl App {
         }
         if self.weather.kept.forecast.is_some() {
             parts.push(WEATHER);
+        }
+        if !self.days.all.events.is_empty() {
+            parts.push(CALENDAR);
         }
         if !self.news.kept.stories.is_empty() {
             parts.push(NEWS);
@@ -164,7 +168,7 @@ impl App {
         let text = match id {
             "screens" => "Home: ask for help. SafeSerf: look on the internet. My Money: write down spending and set a budget. \
                 Documents: write letters, and open documents, spreadsheets and slides. Pictures: see photographs. Email: open email. \
-                My Files: find anything saved. Weather: the forecast and a weather journal. News: headlines. Help: short lessons. Settings: writing size, colours, voice, AI, PIN and starting up. \
+                My Files: find anything saved. Weather: the forecast and a weather journal. News: headlines. Calendar: appointments, birthdays and reminders. Help: short lessons. Settings: writing size, colours, voice, AI, PIN and starting up. \
                 Turn off: turns the computer off, after asking. Normal Desktop: leaves this program, after asking."
                 .to_owned(),
             "letter" => self.letter.as_ref()?.text().to_owned(),
@@ -180,6 +184,7 @@ impl App {
                 let forecast = self.weather.kept.forecast.as_ref()?;
                 forecast.days.iter().filter(|day| day.date >= today()).filter_map(|day| forecast.said(day.date)).collect::<Vec<_>>().join("\n")
             }
+            "calendar" => self.days.all.coming(crate::calendar::now(), 14, 40).iter().map(|(date, event)| format!("{}: {}", date.format("%A %-d %B"), event.line())).collect::<Vec<_>>().join("\n"),
             "news" => self.news.kept.stories.iter().take(20).map(|story| format!("{}: {}", story.outlet.name(), story.headline)).collect::<Vec<_>>().join("\n"),
             "recent" => self.recent.last()?.doing.clone(),
             _ => return None,

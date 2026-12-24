@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod calendar;
 pub mod dates;
 pub mod devices;
 pub mod email;
@@ -14,4 +15,5 @@ pub mod privacy;
 pub mod scam;
 pub mod settings;
 pub mod setup;
+pub mod touch;
 pub mod weather;

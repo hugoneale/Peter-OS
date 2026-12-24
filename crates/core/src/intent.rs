@@ -22,6 +22,7 @@ pub enum Page {
     Scam,
     Weather,
     News,
+    Calendar,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -41,6 +42,8 @@ pub enum Intent {
     Go(Page),
     Find(Search),
     NewLetter,
+    /// Something for the calendar, as it was understood.
+    Remember(Box<crate::calendar::Event>),
     SearchWeb(String),
     Bank,
     SpentThisMonth,
@@ -83,6 +86,9 @@ pub fn understand(text: &str, today: NaiveDate) -> Intent {
     }
     if says(&["normal windows", "normal desktop", "usual desktop", "back to windows", "return to windows", "windows desktop", "close companion", "exit companion"]) {
         return Intent::ReturnToWindows;
+    }
+    if says(&["remind me"]) {
+        return crate::calendar::read(text, today).map_or(Intent::Go(Page::Calendar), |event| Intent::Remember(Box::new(event)));
     }
     let machine = has(&["computer", "pc", "laptop", "machine"]);
     if says(&["shut down", "turn off", "switch off", "shutdown"]) && (machine || words.len() <= 3)
@@ -165,6 +171,7 @@ fn page_named(words: &[String]) -> Option<Page> {
             "help" | "stuck" | "confused" => Page::Help,
             "settings" | "setting" => Page::Settings,
             "weather" | "forecast" | "rain" | "raining" | "sunny" => Page::Weather,
+            "calendar" | "diary" | "appointment" | "appointments" | "reminder" | "reminders" | "birthday" | "birthdays" => Page::Calendar,
             "news" | "headlines" => Page::News,
             _ => return None,
         })

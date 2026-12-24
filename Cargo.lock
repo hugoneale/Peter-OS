@@ -3,6 +3,22 @@
 version = 4
 
 [[package]]
+name = "ab_glyph"
+version = "0.2.33"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b197ad61b81eb8cd7e6feaab2e6c3bbca6c3a6f0ab37555c193658a7ff2bffe9"
+dependencies = [
+ "ab_glyph_rasterizer",
+ "owned_ttf_parser",
+]
+
+[[package]]
+name = "ab_glyph_rasterizer"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
+
+[[package]]
 name = "accesskit"
 version = "0.25.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -979,7 +995,7 @@ checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
 
 [[package]]
 name = "companion_ai"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -994,7 +1010,7 @@ dependencies = [
 
 [[package]]
 name = "companion_browser"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "base64 0.22.1",
  "companion_core",
@@ -1007,7 +1023,7 @@ dependencies = [
 
 [[package]]
 name = "companion_core"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -1022,7 +1038,7 @@ dependencies = [
 
 [[package]]
 name = "companion_feeds"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "chrono",
  "companion_core",
@@ -1034,7 +1050,7 @@ dependencies = [
 
 [[package]]
 name = "companion_mail"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1058,7 +1074,7 @@ dependencies = [
 
 [[package]]
 name = "companion_paper"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "image",
  "krilla",
@@ -1069,7 +1085,7 @@ dependencies = [
 
 [[package]]
 name = "companion_platform"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "rustix 1.1.7",
  "serde",
@@ -1079,8 +1095,9 @@ dependencies = [
 
 [[package]]
 name = "companion_shell"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
+ "ab_glyph",
  "chrono",
  "companion_ai",
  "companion_core",
@@ -1100,7 +1117,7 @@ dependencies = [
 
 [[package]]
 name = "companion_voice"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bzip2 0.6.1",
  "cpal",
@@ -4058,6 +4075,15 @@ dependencies = [
  "proc-macro2-diagnostics",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "owned_ttf_parser"
+version = "0.25.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9940e65afd456f5d960fb31337ddc19f3ab0d29683527145bde9b68d6a1cf17f"
+dependencies = [
+ "ttf-parser",
 ]
 
 [[package]]

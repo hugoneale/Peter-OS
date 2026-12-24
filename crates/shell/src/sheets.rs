@@ -42,6 +42,10 @@ pub enum Sheet {
     JournalDates,
     Outlets,
     Story,
+    /// Something in the calendar, being added or changed.
+    Event,
+    /// The id of what it is about, and the day.
+    Reminder(u64, chrono::NaiveDate),
 }
 
 impl Sheet {
@@ -93,6 +97,8 @@ impl App {
             Sheet::JournalDay => (self.journal_day_title(), 960.0),
             Sheet::JournalDates => ("Which days?".into(), 960.0),
             Sheet::Outlets => ("Who the news is from".into(), 760.0),
+            Sheet::Event => (self.event_title().into(), 1000.0),
+            Sheet::Reminder(..) => ("A reminder for you".into(), 760.0),
             Sheet::Story => ("News".into(), 860.0),
             Sheet::EmailFolders => ("All your folders".into(), 900.0),
         }
@@ -134,6 +140,9 @@ impl App {
             if self.sheets.is_empty() {
                 self.sheets_closed(ctx);
             }
+            if let Sheet::Reminder(id, date) = sheet {
+                self.reminder_seen(id, date, None, false);
+            }
         }
     }
 
@@ -169,6 +178,8 @@ impl App {
             Sheet::JournalDates => self.journal_dates_sheet(ui),
             Sheet::Outlets => self.outlets_sheet(ui),
             Sheet::Story => self.story_sheet(ui),
+            Sheet::Event => self.event_sheet(ui),
+            Sheet::Reminder(id, date) => self.reminder_sheet(ui, id, date),
         }
     }
 

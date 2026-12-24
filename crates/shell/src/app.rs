@@ -1,4 +1,5 @@
 use crate::{
+    calendar::Days,
     suggest::Words,
     email::Email,
     assistant::{Brain, Talk},
@@ -108,12 +109,15 @@ pub struct App {
     pub web: Web,
     pub weather: Weather,
     pub news: News,
+    pub days: Days,
     pub words: Words,
     pub money: MoneyForm,
     pub list: FileList,
     /// Which page of a long list is showing.
     pub list_page: usize,
     pub photos: Photos,
+    /// A picture that is being changed.
+    pub touch: Option<crate::pages::touch::Touch>,
     pub devices: Devices,
     pub letter: Option<Letter>,
     /// A document that is open to be read, on top of the page it came from.
@@ -204,10 +208,12 @@ impl App {
             web: Web::new(data.join("safeserf"), downloads, web, favourites, settings.cookies),
             weather: Weather::new(&store),
             news: News::new(&store),
+            days: Days::new(&store),
             money: MoneyForm::default(),
             list: FileList::default(),
             list_page: 0,
             photos: Photos::new(ctx),
+            touch: None,
             reader: None,
             wait_to_read: false,
             printing: None,
@@ -339,6 +345,10 @@ impl App {
                     1 => "I found one. Press Open to look at it.".to_owned(),
                     n => format!("I found {n}. The newest is at the top."),
                 });
+            }
+            Intent::Remember(event) => {
+                self.add_event(*event, ctx);
+                self.say("Please check that I have this right, then press Save.");
             }
             Intent::NewLetter => self.new_letter(ctx),
             Intent::SearchWeb(topic) => {
@@ -696,6 +706,7 @@ impl App {
         self.device_work(ctx);
         self.print_work(ctx);
         self.weather_work(ctx);
+        self.calendar_work(ctx);
         self.reader_work(ctx);
         self.email_work(ctx);
         self.lock_when_idle(ctx);
@@ -741,6 +752,8 @@ impl App {
         let size = egui::vec2(190.0 + 40.0 * (look.scale - 1.0), 68.0 * look.scale.min(1.3));
         let screen = ctx.input(|i| i.viewport().monitor_size).unwrap_or(egui::vec2(1280.0, 760.0));
         let pressed = self.home_pressed.clone();
+        // It also shows that a reminder is waiting.
+        let (icon, label, fill) = if self.days.ringing.is_empty() { (Icon::Home, "Home", look.accent) } else { (Icon::Calendar, "Reminder", YELLOW) };
         let builder = egui::ViewportBuilder::default()
             .with_title("Companion Home button")
             .with_decorations(false)
@@ -754,12 +767,12 @@ impl App {
             .with_inner_size(size)
             .with_position(egui::pos2(16.0, screen.y - size.y - 72.0));
         ctx.show_viewport_deferred(egui::ViewportId::from_hash_of("home button"), builder, move |ui, _| {
-            egui::CentralPanel::default().frame(Frame::new().fill(look.accent)).show(ui, |ui| {
+            egui::CentralPanel::default().frame(Frame::new().fill(fill)).show(ui, |ui| {
                 let height = ui.available_height();
                 let mut look = look;
-                look.navigation = look.accent;
+                look.navigation = fill;
                 look.on_dark = look.ink;
-                if widgets::navigation(ui, &look, Icon::Home, "Home", Some(look.accent), false, height).clicked() {
+                if widgets::navigation(ui, &look, icon, label, Some(fill), false, height).clicked() {
                     pressed.store(true, Ordering::Relaxed);
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
@@ -901,6 +914,7 @@ impl App {
                     Page::Settings => self.settings_page(ui),
                     Page::Weather => self.weather_page(ui),
                     Page::News => self.news_page(ui),
+                    Page::Calendar => self.calendar_page(ui),
                 }
                 ui.add_space(16.0);
             });
@@ -1310,7 +1324,7 @@ pub const PLACES: [(Icon, Page); 9] = [
 ];
 
 /// Reached from Home, so that the list on the left stays short.
-pub const MORE: [(Icon, Page); 2] = [(Icon::Weather, Page::Weather), (Icon::News, Page::News)];
+pub const MORE: [(Icon, Page); 3] = [(Icon::Weather, Page::Weather), (Icon::News, Page::News), (Icon::Calendar, Page::Calendar)];
 
 /// Strong enough for a warning, and dark words on it stay above 12 to 1.
 const YELLOW: Color32 = Color32::from_rgb(255, 214, 72);
@@ -1331,6 +1345,7 @@ pub fn page_name(page: Page) -> &'static str {
         Page::Scam => "Is this a scam?",
         Page::Weather => "Weather",
         Page::News => "News",
+        Page::Calendar => "Calendar",
     }
 }
 

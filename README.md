@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.7.0-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.7.1-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -114,6 +114,27 @@ Print gives a proper table. In very large print it becomes a list.
 **News** shows headlines and short summaries from BBC News, The Guardian,
 Sky News and The Independent, whichever you choose. The full story opens on
 their own website in SafeSerf. Their terms allow this for personal use only.
+
+## Calendar and reminders
+
+Open it from Home. Type what is on in your own words, such as "dentist on Tuesday
+at 2:30" or "bins every Monday", and check what was understood before saving. The
+same works in the box on Home: "Remind me to ring Susan tomorrow at 3".
+
+A reminder is spoken, and stays on the screen until you answer it. Medicine and
+things to do can be ticked off, or put off for ten minutes. If another program is
+open, the floating Home button turns yellow and says Reminder. Reminders need
+Companion to be running: one that was missed is given when it starts again, for
+up to twelve hours. **Do not rely on it alone for medicine that matters.**
+
+The calendar stays on this computer and is not locked by the PIN, so that
+reminders work. It does not read Google or Outlook calendars.
+
+## Changing a picture
+
+Open a picture and press Change this picture. You can turn, straighten, cut,
+brighten and colour it, put words on it, and mend red eyes. Everything can be
+undone. Your own picture is never changed: the new one is saved beside it.
 
 ## Locking
 

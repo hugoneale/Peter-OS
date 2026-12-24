@@ -1113,6 +1113,16 @@ fn some_weather_and_news(app: &mut App) {
         let outlet = Outlet::ALL[index % 3];
         Story { outlet, headline: (*headline).into(), summary: (*summary).into(), address: format!("https://{}/{index}", outlet.site()), at: Some(Utc::now() - Duration::minutes(25 + 70 * index as i64)) }
     }).collect();
+    use companion_core::calendar::{Event, Repeat, Sort, Warn};
+    let at = |hour, minute| chrono::NaiveTime::from_hms_opt(hour, minute, 0);
+    for event in [
+        Event { title: "Dentist, Dr Patel".into(), time: at(14, 30), note: "12 High Street. Bring the form".into(), warn: Warn::TwoHours, ..Event::new(today() + Duration::days(1)) },
+        Event { title: "Blood pressure tablet".into(), sort: Sort::Medicine, time: at(8, 0), repeat: Repeat::Daily, note: "With food".into(), ..Event::new(today() - Duration::days(30)) },
+        Event { title: "Susan's birthday".into(), sort: Sort::Birthday, repeat: Repeat::Yearly, ..Event::new(today() + Duration::days(3)) },
+        Event { title: "Put the bins out".into(), sort: Sort::ToDo, time: at(19, 0), repeat: Repeat::Weekly, ..Event::new(today() - Duration::days(14)) },
+    ] {
+        app.days.all.keep(event);
+    }
     app.news.kept.fetched = Some(Utc::now());
     app.news.open = app.news.kept.stories.first().cloned();
 }
@@ -1121,8 +1131,16 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
     use crate::{pages::settings::{Group, Part}, sheets::Sheet};
     use companion_core::intent::Page;
     let mut all: Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> = Vec::new();
-    for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News] {
+    for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News, Page::Calendar] {
         all.push((format!("{page:?}"), Box::new(move |app, ctx| app.go(page, ctx))));
+    }
+    for tool in [crate::pages::touch::Tool::Light, crate::pages::touch::Tool::Cut, crate::pages::touch::Tool::Words] {
+        all.push((format!("Change-{tool:?}"), Box::new(move |app, ctx| {
+            app.go(Page::Photos, ctx);
+            let path = app.folders.pictures.clone().unwrap().join("Garden.png");
+            app.touch_up(path, ctx);
+            app.touch.as_mut().unwrap().tool = tool;
+        })));
     }
     all.push(("Journal".into(), Box::new(|app, ctx| {
         app.go(Page::Weather, ctx);
@@ -1137,7 +1155,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         app.ask = "Write a let".into();
         crate::typing::open(ctx, "Search your files and the internet, or tell me what to do");
     })));
-    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story] {
+    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today())] {
         all.push((format!("Sheet-{sheet:?}").replace(['(', ')'], ""), Box::new(move |app, ctx| {
             app.go(Page::Settings, ctx);
             app.open_sheet(sheet);
@@ -1222,6 +1240,12 @@ fn pictures_at_every_size() {
         for (name, go) in everywhere().into_iter().filter(|(name, _)| name.contains(&only)) {
             go(harness.state_mut(), &ctx);
             harness.run_steps(6);
+            if name.starts_with("Change-") {
+                std::thread::sleep(Duration::from_millis(700));
+                harness.run_steps(4);
+                std::thread::sleep(Duration::from_millis(400));
+                harness.run_steps(4);
+            }
             harness.render().unwrap().save(Path::new(&out).join(format!("{index}-{name}.png"))).unwrap();
         }
     }
@@ -1733,7 +1757,7 @@ fn a_headline_opens_and_other_outlets_can_be_chosen() {
     let mut h = computer.open();
     some_weather_and_news(h.state_mut());
     h.run_steps(2);
-    press(&mut h, "News. Volunteers plant ten thousand trees beside the river");
+    press(&mut h, "News. Volunteers plant ten…");
     let name = h.get_by_label_contains("Village shop saved by its customers").accesskit_node().label().unwrap();
     assert!(name.starts_with("The Guardian, 1 hour ago Village shop"), "{name}");
     press(&mut h, &name);
@@ -1744,4 +1768,95 @@ fn a_headline_opens_and_other_outlets_can_be_chosen() {
     h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "The Guardian").click();
     h.run_steps(3);
     assert_eq!(h.state().news.kept.choice.outlets, [Outlet::Bbc, Outlet::Sky]);
+}
+
+#[test]
+fn an_appointment_is_added_in_words_and_a_reminder_is_given() {
+    use crate::sheets::Sheet;
+    use companion_core::{calendar::{Calendar, Repeat, Sort}, intent::today};
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    h.state_mut().search_everything("Remind me to take my tablets every day at 8 am", &ctx);
+    h.run_steps(3);
+    assert_eq!((h.state().page, h.state().sheets.as_slice()), (Page::Calendar, &[Sheet::Event][..]));
+    assert_eq!(h.get_by_label("What is it?").value().as_deref(), Some("Take my tablets"));
+    assert_eq!(h.get_by_label("What time? Leave it empty for all day").value().as_deref(), Some("8:00 AM"));
+    // A time that makes no sense is not guessed at.
+    h.state_mut().days.form.time = "soonish".into();
+    press(&mut h, "Save");
+    assert_eq!(h.state().sheets, [Sheet::Event]);
+    h.state_mut().days.form.time = "7:45 am".into();
+    press(&mut h, "Save");
+    assert!(h.state().sheets.is_empty(), "{}", h.state().caption());
+    let event = h.state().days.all.events[0].clone();
+    assert_eq!((event.repeat, event.sort, event.date), (Repeat::Daily, Sort::Medicine, today()));
+    // At the time, a pop-up comes on top of whatever is open, and stays when moving on.
+    let at = today().and_hms_opt(7, 45, 10).unwrap();
+    h.state_mut().days.all.reminded = Some(at - chrono::Duration::minutes(1));
+    h.state_mut().give_reminders(at, &ctx);
+    h.run_steps(3);
+    assert_eq!(h.state().sheets, [Sheet::Reminder(event.id, today())]);
+    h.state_mut().go(Page::Files, &ctx);
+    h.state_mut().give_reminders(at + chrono::Duration::seconds(5), &ctx);
+    h.run_steps(3);
+    press(&mut h, "Remind me in 10 minutes");
+    assert!(h.state().sheets.is_empty() && h.state().days.all.later.len() == 1);
+    h.state_mut().days.all.later[0].2 = at + chrono::Duration::minutes(10);
+    h.state_mut().give_reminders(at + chrono::Duration::minutes(10), &ctx);
+    h.run_steps(3);
+    press(&mut h, "I have taken it");
+    let kept: Calendar = h.state().store.load("calendar").0;
+    assert!(kept.events[0].done.contains(&today()) && kept.later.is_empty() && h.state().sheets.is_empty());
+    h.state_mut().go(Page::Calendar, &ctx);
+    h.run_steps(3);
+    assert!(h.query_all_by_label_contains("7:45 AM, done").next().is_some());
+    press(&mut h, "Print");
+    assert!(h.state().printing.is_some());
+}
+
+#[test]
+fn a_picture_is_changed_and_saved_beside_the_first() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let folder = computer.dir.path().join("Pictures");
+    let before = fs::read(folder.join("Garden.png")).unwrap();
+    let wait = |h: &mut Harness<'_, App>, done: &dyn Fn(&App) -> bool| {
+        for _ in 0..400 {
+            h.run_steps(1);
+            if done(h.state()) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("{}", h.state().caption());
+    };
+    press(&mut h, "Pictures");
+    let ctx = h.ctx.clone();
+    h.state_mut().touch_up(folder.join("Garden.png"), &ctx);
+    h.run_steps(3);
+    press(&mut h, "Save the new picture");
+    assert_eq!(h.state().caption(), "Nothing has been changed yet.");
+    press(&mut h, "Brighter");
+    press(&mut h, "Darker");
+    press(&mut h, "Make it better for me");
+    press(&mut h, "Undo");
+    assert!(!h.state().touch.as_ref().unwrap().changes.better);
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "Turn").click();
+    h.run_steps(3);
+    press(&mut h, "Turn right");
+    // Going somewhere else and coming back loses nothing.
+    press(&mut h, "Home");
+    press(&mut h, "Pictures");
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "Cut").click();
+    h.run_steps(3);
+    for _ in 0..4 {
+        press(&mut h, "Less at the top");
+    }
+    press(&mut h, "Cut it here");
+    press(&mut h, "Save the new picture");
+    wait(&mut h, &|app| app.touch.is_none());
+    let new = image::open(folder.join("Garden (changed).png")).unwrap();
+    assert_eq!((new.width(), new.height()), (400, 480));
+    assert_eq!(fs::read(folder.join("Garden.png")).unwrap(), before);
 }

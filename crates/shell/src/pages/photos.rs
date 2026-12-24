@@ -12,7 +12,7 @@ use eframe::egui::{
     self, ColorImage, Context, Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2,
     WidgetInfo, vec2,
 };
-use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
+use image::{DynamicImage, ImageDecoder, ImageReader, Limits, RgbaImage};
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
@@ -142,6 +142,13 @@ impl Photos {
 }
 
 pub fn read(path: &Path, size: u32) -> Option<ColorImage> {
+    let image = read_whole(path, size)?;
+    let shape = [image.width() as usize, image.height() as usize];
+    Some(ColorImage::from_rgba_unmultiplied(shape, &image))
+}
+
+/// The right way up, and no larger than this.
+pub fn read_whole(path: &Path, size: u32) -> Option<RgbaImage> {
     let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
     let mut limits = Limits::default();
     limits.max_alloc = Some(1024 * 1024 * 1024);
@@ -153,15 +160,17 @@ pub fn read(path: &Path, size: u32) -> Option<ColorImage> {
         image = image.thumbnail(size, size);
     }
     image.apply_orientation(turned);
-    let image = image.into_rgba8();
-    let shape = [image.width() as usize, image.height() as usize];
-    Some(ColorImage::from_rgba_unmultiplied(shape, &image))
+    Some(image.into_rgba8())
 }
 
 impl App {
     pub fn photos_page(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
+        // A picture that was being changed is still there when coming back.
+        if self.touch_page(ui) {
+            return;
+        }
         self.photos.receive(&ctx);
         let every: Vec<Item> = self.files.iter().filter(|item| item.kind == Kind::Photo).cloned().collect();
         let photos: Vec<Item> = match &self.photos.album {
@@ -520,6 +529,7 @@ impl App {
         let look = self.look;
         let item = &photos[at];
         let mut go_to = None;
+        let mut change = false;
         ui.horizontal_wrapped(|ui| {
             if widgets::button(ui, &look, None, if self.photos.album.is_some() { "Back to the album" } else { "Back to all photographs" }, Style::Plain).clicked() {
                 self.photos.showing = None;
@@ -535,6 +545,9 @@ impl App {
                     go_to = Some(at + 1);
                 }
             });
+            if widgets::button(ui, &look, Some(Icon::Palette), "Change this picture", Style::Plain).clicked() {
+                change = true;
+            }
             if widgets::button(ui, &look, None, "Closer", Style::Outline).clicked() {
                 self.photos.zoom = (self.photos.zoom * 1.5).min(5.0);
             }
@@ -572,6 +585,10 @@ impl App {
         }
         if open {
             self.open(&item.path, &ui.ctx().clone());
+        }
+        if change {
+            let path = photos[at].path.clone();
+            self.touch_up(path, &ui.ctx().clone());
         }
         if let Some(next) = go_to {
             self.photos.showing = Some(photos[next].path.clone());

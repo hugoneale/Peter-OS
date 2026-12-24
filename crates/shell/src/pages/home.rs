@@ -1,4 +1,4 @@
-use super::{devices::kind_icon, files::day};
+use super::{calendar::sort_icon, devices::kind_icon, files::day};
 use crate::{
     suggest,
     app::{App, greeting},
@@ -10,10 +10,18 @@ use chrono::Local;
 use companion_core::words::Where;
 use companion_core::{
     files::{Item, Search},
+    calendar::{clock, day_said},
     intent::{self, Intent, Page},
     weather::sky,
 };
 use eframe::egui::{Align, Layout, RichText, Ui};
+
+/// Where a notice leads.
+#[derive(Clone, Copy)]
+enum To {
+    Part(Part),
+    Day(chrono::NaiveDate),
+}
 
 impl App {
     pub fn home_page(&mut self, ui: &mut Ui) {
@@ -103,12 +111,24 @@ impl App {
             _ => "Today's forecast, and your own journal".into(),
         };
         let story = self.news.kept.stories.first().map_or("The latest headlines", |story| story.headline.as_str());
-        let headline: String = if story.chars().count() > 60 { story.chars().take(57).chain("…".chars()).collect() } else { story.to_owned() };
+        // Whole words, and only what fits on one line.
+        let mut headline = String::new();
+        for word in story.split(' ') {
+            if headline.chars().count() + word.chars().count() > 24 {
+                headline += "…";
+                break;
+            }
+            headline += if headline.is_empty() { "" } else { " " };
+            headline += word;
+        }
+        let coming = self.days.all.coming(crate::calendar::now(), 60, 1).first().map(|(date, event)| format!("{}, {}", event.title, day_said(*date, intent::today())));
+        let next = coming.unwrap_or_else(|| "Appointments, birthdays and reminders".into());
         let tiles = [
             Tile { icon: Some(Icon::Weather), title: "Weather", about: &weather, kind: Kind::Open },
             Tile { icon: Some(Icon::News), title: "News", about: &headline, kind: Kind::Open },
+            Tile { icon: Some(Icon::Calendar), title: "Calendar", about: &next, kind: Kind::Open },
         ];
-        if let Some(index) = layout::tiles(ui, &look, 230.0, 2, &tiles) {
+        if let Some(index) = layout::tiles(ui, &look, 215.0, 3, &tiles) {
             let page = crate::app::MORE[index].1;
             self.go(page, ctx);
             self.say(format!("This is {}.", crate::app::page_name(page)));
@@ -141,26 +161,31 @@ impl App {
         }
     }
 
-    /// Things that need the user. Email and calendar will add theirs here.
+    /// Things that need the user, with today and tomorrow first.
     fn notices(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context, rows: usize) {
         let look = self.look;
-        let mut notices: Vec<(Icon, &str, String, Option<Part>)> = Vec::new();
+        let mut notices: Vec<(Icon, String, String, Option<To>)> = Vec::new();
+        for (date, event) in self.days.all.coming(crate::calendar::now(), 2, 3) {
+            let day = if date == intent::today() { "Today" } else { "Tomorrow" };
+            let about = event.time.map_or_else(|| day.to_owned(), |time| format!("{day} at {}", clock(time)));
+            notices.push((sort_icon(event.sort), event.title.clone(), about, Some(To::Day(date))));
+        }
         if let Some(percent) = self.low_battery() {
-            notices.push((Icon::Power, "Plug in the computer", format!("The battery is at {percent}%"), None));
+            notices.push((Icon::Power, "Plug in the computer".into(), format!("The battery is at {percent}%"), None));
         }
         let plan = &self.devices.plan;
         if plan.is_late(intent::today()) {
             let about = format!("Plug in “{}” for a new backup", plan.drive_name);
-            notices.push((Icon::Backup, "Your backup is getting old", about, Some(Part::Backups)));
+            notices.push((Icon::Backup, "Your backup is getting old".into(), about, Some(To::Part(Part::Backups))));
         }
         if self.brain.services.on && !self.brain.is_connected() && !self.brain.is_checking() {
-            notices.push((Icon::Assistant, "Finish connecting the AI", format!("{} still needs something", self.brain.name()), Some(Part::Assistant)));
+            notices.push((Icon::Assistant, "Finish connecting the AI".into(), format!("{} still needs something", self.brain.name()), Some(To::Part(Part::Assistant))));
         }
         if companion_voice::Speech::POSSIBLE && !self.speech.is_ready() && self.download.is_none() {
-            notices.push((Icon::Speaker, "Get the realistic voice", "So that we can talk".into(), Some(Part::Voice)));
+            notices.push((Icon::Speaker, "Get the realistic voice".into(), "So that we can talk".into(), Some(To::Part(Part::Voice))));
         }
         if !self.vault.has_pin() {
-            notices.push((Icon::Lock, "Choose a PIN", "Keeps money and passwords private".into(), Some(Part::Privacy)));
+            notices.push((Icon::Lock, "Choose a PIN".into(), "Keeps money and passwords private".into(), Some(To::Part(Part::Privacy))));
         }
         let mut go = None;
         widgets::panel(ui, &look, |ui| {
@@ -178,7 +203,13 @@ impl App {
             }
         });
         if let Some(part) = go {
-            self.open_settings(part, ctx);
+            match part {
+                To::Part(part) => self.open_settings(part, ctx),
+                To::Day(date) => {
+                    self.go(Page::Calendar, ctx);
+                    (self.days.day, self.days.shown) = (date, date);
+                }
+            }
         }
     }
 }
