@@ -25,7 +25,7 @@ Small releases, each usable on its own.
 | 0.14 (done) | Games: sudoku, crosswords, word searches and more, made in a moment at the difficulty wanted, played on the screen or printed in large type |
 | 0.15 (done) | A new layout on every screen, starting on a light look. Companion has a face, a page of its own, and a panel beside every screen. |
 | 0.15.1 (done) | My Money, Email and My Files laid out again to match. The AI companies' logos taken out, because they need each company's permission |
-| Last | A full regression test of the whole app |
+| 0.15.2 (done) | A full regression test of the whole app with a real mouse and keyboard, and the faults it found put right. What it covered, and what still needs a real computer, is in `docs/regression-test.md` |
 
 ## Last of all: the full regression test
 

@@ -445,6 +445,9 @@ fn save(document: &Document, path: &Path) -> bool {
     let (Some(folder), Some(ending)) = (path.parent(), path.extension().and_then(|ending| ending.to_str())) else { return false };
     let ending = ending.to_ascii_lowercase();
     let part = folder.join(format!(".companion-saving-{}.{ending}", std::process::id()));
+    // A lock left behind by a full disk would stop every later try.
+    let lock = folder.join(format!(".~lock..companion-saving-{}.{ending}#", std::process::id()));
+    let _ = std::fs::remove_file(&lock);
     let ok = document.save(&part, &ending) && part.metadata().is_ok_and(|about| about.len() > 0);
     if ok && let Ok(before) = path.metadata() {
         let _ = std::fs::set_permissions(&part, before.permissions());
@@ -453,5 +456,6 @@ fn save(document: &Document, path: &Path) -> bool {
         return true;
     }
     let _ = std::fs::remove_file(part);
+    let _ = std::fs::remove_file(lock);
     false
 }

@@ -231,7 +231,7 @@ impl App {
             }
             ui.label(egui::RichText::new(state).font(look.text(17.0)).color(look.on_dark_soft));
         });
-        if finish {
+        if finish && !self.stays_for_work(&ctx) {
             self.close_work();
             self.look_for_files(&ctx);
             self.say(format!("“{title}” is saved. You can find it in Documents."));

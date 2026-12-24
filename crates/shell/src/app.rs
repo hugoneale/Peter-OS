@@ -1,3 +1,4 @@
+use crate::office::Work;
 use crate::{
     calendar::Days,
     suggest::Words,
@@ -139,6 +140,9 @@ pub struct App {
     pub letter: Option<Letter>,
     /// The user knows that their letter could not be saved.
     pub told_unsaved: bool,
+    /// The moment on which leaving was refused, so that whatever asked for it
+    /// does not then say that it has happened.
+    stayed_at: Option<u64>,
     /// Letters, spreadsheets and slides, by LibreOffice's engine.
     pub desk: crate::office::Desk,
     pub player: crate::player::Player,
@@ -255,6 +259,7 @@ impl App {
             devices: Devices::new(ctx, store.load("backup").0),
             letter: None,
             told_unsaved: false,
+            stayed_at: None,
             desk: crate::office::Desk::new(data.join("office"), web),
             games: crate::games::Games::new(&store),
             player: crate::player::Player::new(&store, data.join("stills"), web),
@@ -323,6 +328,9 @@ impl App {
     /// Everything the assistant says is always written down, and also spoken
     /// when the user has asked for that or is talking with it.
     pub fn say(&mut self, text: impl Into<String>) {
+        if self.stayed_at.is_some() {
+            return;
+        }
         self.caption = text.into();
         // A question in the middle of the screen speaks for itself.
         if self.page == Page::Home && self.chat.is_open() && self.dialog.is_none() {
@@ -447,9 +455,10 @@ impl App {
         }
     }
 
-    pub fn go(&mut self, page: Page, ctx: &egui::Context) {
-        if self.stays_for_work() {
-            return;
+    /// False if something here is not saved yet, so that it has stayed.
+    pub fn go(&mut self, page: Page, ctx: &egui::Context) -> bool {
+        if self.stays_for_work(ctx) {
+            return false;
         }
         if self.aloud.is_reading() {
             self.stop_reading();
@@ -508,6 +517,7 @@ impl App {
         if shows_files && stale {
             self.look_for_files(ctx);
         }
+        true
     }
 
     pub fn battery_percent(&self) -> Option<u8> {
@@ -575,12 +585,14 @@ impl App {
 
     /// The same for a document, spreadsheet or slides. The engine keeps trying to
     /// save it for as long as it is open.
-    fn stays_for_work(&mut self) -> bool {
-        if self.told_unsaved || !self.desk.work.as_ref().is_some_and(|work| work.trouble) {
-            return false;
+    pub fn stays_for_work(&mut self, ctx: &egui::Context) -> bool {
+        let unsaved = self.desk.work.as_ref().is_some_and(Work::may_be_lost);
+        if self.told_unsaved || !unsaved {
+            return self.stayed_at.is_some();
         }
         self.told_unsaved = true;
         self.say("The newest changes here are not saved, because the disk may be full, so I have stayed. Print it, or press the same button again to go without them.");
+        self.stayed_at = Some(ctx.cumulative_pass_nr());
         true
     }
 
@@ -614,7 +626,9 @@ impl App {
         if self.holds_letter(ctx) {
             return;
         }
-        self.go(Page::Documents, ctx);
+        if !self.go(Page::Documents, ctx) {
+            return;
+        }
         self.letter = Some(Letter::new(letters::template(&self.settings.name, intent::today())));
         self.say("I have started a letter for you. Replace the words in brackets with your own. It saves by itself.");
     }
@@ -628,11 +642,15 @@ impl App {
             self.say("I could not find your Documents folder, so your letter is not saved yet.");
             return;
         };
+        let had_trouble = letter.trouble;
         match letter.save(&folder) {
             Ok(path) => {
                 self.told_unsaved = false;
                 let title = letter.title().to_owned();
                 self.note(Task::Letter(path), format!("writing a letter called “{title}”"));
+                if had_trouble {
+                    self.say("There is room again, and your letter is saved now.");
+                }
             }
             Err(_) => {
                 letter.failed();
@@ -651,7 +669,9 @@ impl App {
             Task::Letter(_) if self.holds_letter(ctx) => return,
             Task::Letter(path) => match letters::load(&path) {
                 Ok(words) => {
-                    self.go(Page::Documents, ctx);
+                    if !self.go(Page::Documents, ctx) {
+                        return;
+                    }
                     self.letter = Some(Letter::opened(path, words));
                     text += " I have opened it again for you.";
                 }
@@ -830,6 +850,7 @@ impl App {
     // ---- Each frame -------------------------------------------------------
 
     fn background_work(&mut self, ctx: &egui::Context) {
+        self.stayed_at = self.stayed_at.filter(|at| *at == ctx.cumulative_pass_nr());
         self.assistant_work(ctx);
         self.link_work(ctx);
         self.web_work(ctx);
@@ -1551,7 +1572,7 @@ impl App {
             return;
         }
         match dialog {
-            Dialog::ReturnToWindows | Dialog::TurnOff if self.stays_for_work() || self.stays_for_letter(ctx) => {}
+            Dialog::ReturnToWindows | Dialog::TurnOff if self.stays_for_work(ctx) || self.stays_for_letter(ctx) => {}
             Dialog::ReturnToWindows => {
                 if picked == 1 && !self.set_start(false, StartMode::OverWindows, ctx) {
                     return;

@@ -241,7 +241,8 @@ impl App {
                 });
                 layout::page_turner(ui, &look, &mut at, pages);
                 if open {
-                    return self.go(page, ctx);
+                    self.go(page, ctx);
+                    return;
                 }
             }
             Shown::Pin => {

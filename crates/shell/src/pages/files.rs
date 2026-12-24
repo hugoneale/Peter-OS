@@ -336,7 +336,9 @@ impl App {
                 return;
             }
             if let Ok(text) = letters::load(&item.path) {
-                self.go(companion_core::intent::Page::Documents, ctx);
+                if !self.go(companion_core::intent::Page::Documents, ctx) {
+                    return;
+                }
                 self.letter = Some(super::letter::Letter::opened(item.path.clone(), text));
                 self.say(format!("Here is “{}”. Changes save by themselves.", item.name));
                 return;

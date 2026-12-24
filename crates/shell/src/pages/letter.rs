@@ -17,7 +17,7 @@ pub struct Letter {
     pub text: String,
     path: Option<PathBuf>,
     changed: Option<Instant>,
-    trouble: bool,
+    pub trouble: bool,
 }
 
 impl Letter {

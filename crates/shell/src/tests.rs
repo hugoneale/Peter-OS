@@ -1464,7 +1464,9 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         app.open_settings(Part::Around, ctx);
     })));
     for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News, Page::Calendar, Page::People, Page::Player, Page::Games, Page::Hobbies] {
-        all.push((format!("{page:?}"), Box::new(move |app, ctx| app.go(page, ctx))));
+        all.push((format!("{page:?}"), Box::new(move |app, ctx| {
+            app.go(page, ctx);
+        })));
     }
     for (name, section) in [("Month", Section::Month), ("Bills", Section::Bills), ("Budget", Section::Budget), ("Savings", Section::Savings), ("Before", Section::Before)] {
         all.push((format!("Money-{name}"), Box::new(move |app, ctx| {

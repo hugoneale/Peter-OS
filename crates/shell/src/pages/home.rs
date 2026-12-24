@@ -320,7 +320,8 @@ impl App {
             None => {}
         }
         if week {
-            return self.go(Page::Calendar, ctx);
+            self.go(Page::Calendar, ctx);
+            return;
         }
         if let Some(part) = go {
             match part {

@@ -106,6 +106,13 @@ pub struct Desk {
 }
 
 impl Work {
+    /// Could not be saved, or is about to be on a disk with no room for it.
+    pub fn may_be_lost(&self) -> bool {
+        const ROOM: u64 = 2 * 1024 * 1024;
+        let full = || self.path.ancestors().find(|place| place.is_dir()).and_then(companion_platform::free_space).is_some_and(|free| free < ROOM);
+        self.trouble || (self.changed.is_some() || self.saving) && full()
+    }
+
     fn new(path: PathBuf, sort: Sort, fresh: bool) -> Self {
         Self {
             title: path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
@@ -312,7 +319,9 @@ impl App {
         let Some(sort) = Sort::of(path).filter(|_| self.desk.is_possible()) else { return false };
         // Through a link to the real file, which is the one to be saved.
         let Ok(path) = path.canonicalize() else { return false };
-        self.go(page_of(sort), ctx);
+        if !self.go(page_of(sort), ctx) {
+            return true;
+        }
         if !self.desk.start(ctx) {
             return false;
         }
@@ -326,7 +335,9 @@ impl App {
     }
 
     pub fn ask_for_name(&mut self, sort: Sort, ctx: &Context) {
-        self.go(page_of(sort), ctx);
+        if !self.go(page_of(sort), ctx) {
+            return;
+        }
         if self.desk.is_possible() {
             self.desk.name.clear();
             self.desk.asking = true;
@@ -406,7 +417,7 @@ impl App {
     pub fn put_work_back(&mut self, ctx: &Context) {
         let Some(work) = &mut self.desk.work else { return };
         let (Some(before), path) = (work.before.clone(), work.path.clone()) else { return };
-        work.changed = None;
+        (work.changed, work.trouble) = (None, false);
         // Whatever is being saved must be finished first, so this is opened from
         // the copy when the engine has stopped.
         self.desk.stop();
@@ -559,10 +570,13 @@ impl App {
             Event::NoPicture => self.say("I could not put that picture in."),
             Event::Saved { ok, .. } => {
                 work.saving = false;
-                work.trouble = !ok;
+                let had_trouble = std::mem::replace(&mut work.trouble, !ok);
                 if ok {
                     work.fresh = false;
                     self.told_unsaved = false;
+                    if had_trouble {
+                        self.say("There is room again, and this is saved now.");
+                    }
                 } else {
                     work.changed = Some(Instant::now() + Duration::from_secs(20));
                     self.say("I could not save this. The disk may be full. Please leave it open, and I will keep trying.");
