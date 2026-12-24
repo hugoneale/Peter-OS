@@ -10,7 +10,7 @@ Small releases, each usable on its own.
 | 0.4.1 (done) | Typing and pressing Enter in a new SafeSerf tab |
 | 0.5 | Email inside Companion for BT, Gmail, Outlook, Yahoo and others, with several accounts to switch between |
 | 0.6 | The print window, our own PDF viewer, "Is this a scam?" |
-| 0.7 | Weather and a weather journal. Calendar and reminders, with what is coming up shown on Home. Simple photo editor |
+| 0.7 | Weather and a weather journal. News. Calendar and reminders, with what is coming up shown on Home. Simple photo editor |
 | 0.8 | Letters, spreadsheets and slides, on LibreOffice's engine behind our own simple screens |
 | 0.9 | Trusted helper, video calls, and simple controls for Wi-Fi and volume |
 | 0.10 | Add-on store with the first four guides |
@@ -114,15 +114,25 @@ backup has happened for a month. Restoring shows what will come back first.
   colour is never the only sign. It can be read aloud.
 - **My weather journal.** The user writes down their own readings for any day:
   temperature, rainfall, daylight hours, humidity and wind speed, with a note if
-  they like. Daylight hours can be filled in from the date and the place.
+  they like.
+- **Two daylight columns.** Recorded daylight hours are what the user saw. Real
+  daylight hours are from sunrise to sunset, worked out from the date and place.
 - **A table by date.** Pick a month or any two dates to see the readings in a
   table, with the highest, lowest, average and total rain.
 - **Printing** the table goes to Companion's own print window, in large print too.
 - **Without the internet** the journal still works. The forecast shows when it was
   last brought up to date.
-- **Before it is sold.** The Met Office gives each user or program a key. A person
-  can use a free one of their own for testing. For everybody else Companion needs
-  one key held on a small service of ours, so that nobody has to deal with keys.
+- **A free key of their own.** Each person uses their own free Met Office key, which
+  allows 360 requests a day, far more than one person needs. Companion opens the
+  page, shows each step, and has a Paste button, as it does for the AI.
+
+## 0.7 News
+
+- Headlines from BBC News and other outlets, chosen by the user, with a short
+  summary, the time and the name of the outlet. The full story opens in SafeSerf.
+- Larger writing, read aloud, and no adverts or pop-ups in the list.
+- Each outlet's rules for using its headlines are checked before it is included,
+  and again before Companion is sold.
 
 ## 0.6 The print window
 
