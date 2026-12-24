@@ -106,7 +106,7 @@ Choose a drive once. After that, letters, pictures and the encrypted records are
 copied whenever it is connected. Older copies are kept. Home shows a notice if no
 backup has happened for a month. Restoring shows what will come back first.
 
-## 0.5 The print window
+## 0.6 The print window
 
 One window for every print, whatever it came from.
 
@@ -140,7 +140,7 @@ One window for every print, whatever it came from.
 - From other apps the pages arrive already laid out. Contrast, colour and overall
   size can change, but not the size of the words alone.
 
-## 0.6 and 0.7 Notifications and upcoming
+## 0.5 and 0.7 Notifications and upcoming
 
 The panel is on Home from 0.3 and shows things about the computer. Email adds new
 messages from people the user knows. The calendar adds appointments, birthdays and
