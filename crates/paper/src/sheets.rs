@@ -1,6 +1,6 @@
 //! What will come out of the printer.
 
-use crate::{Fonts, Ink, Paragraph, Pdf, Style, Trouble, adjust, pictures, words};
+use crate::{Fonts, Ink, Mark, Paragraph, Pdf, Style, Trouble, adjust, drawings, pictures, words};
 use image::{ImageReader, RgbImage, imageops};
 use std::path::{Path, PathBuf};
 
@@ -9,6 +9,8 @@ pub enum Source {
     Words(Vec<Paragraph>),
     Pdf(PathBuf),
     Picture(PathBuf),
+    /// Lines, boxes and words, such as a puzzle. One list for each page.
+    Drawing(Vec<Vec<Mark>>),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -48,6 +50,7 @@ impl Sheets {
         let made = match (source, changes.size) {
             (Source::Words(text), Size::LargePrint(size)) => words(title, text, &style(size)),
             (Source::Words(text), _) => words(title, text, &style(13.0)),
+            (Source::Drawing(pages), _) => drawings(title, pages, fonts),
             (Source::Pdf(path), Size::LargePrint(size)) => {
                 let pdf = Pdf::open(path)?;
                 let text: Vec<Paragraph> = (0..pdf.pages).flat_map(|page| pdf.words(page)).collect();

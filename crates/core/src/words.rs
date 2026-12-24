@@ -36,6 +36,11 @@ fn all() -> &'static [Entry] {
     })
 }
 
+/// A word that Companion never writes by itself.
+pub fn is_rude(word: &str) -> bool {
+    find(&word.to_lowercase()).is_some_and(|entry| !entry.offered)
+}
+
 /// Reads the words ahead of time, so that the first letter typed is not slow.
 pub fn warm() {
     all();

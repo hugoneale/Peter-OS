@@ -465,7 +465,7 @@ impl Printing {
         if let Some(trouble) = self.trouble {
             widgets::words(ui, look, trouble.words());
         }
-        let picture = matches!(self.source, Source::Picture(_));
+        let picture = matches!(self.source, Source::Picture(_) | Source::Drawing(_));
         if !picture {
             widgets::subheading(ui, look, "How big");
             let words = matches!(self.source, Source::Words(_));

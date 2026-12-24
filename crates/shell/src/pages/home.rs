@@ -149,6 +149,7 @@ impl App {
             Tile { icon: Some(Icon::Calendar), title: "Calendar", about: &next, kind: Kind::Open },
             Tile { icon: Some(Icon::People), title: "My people", about: &people, kind: Kind::Open },
             Tile { icon: Some(Icon::Music), title: "Music", about: &playing, kind: Kind::Open },
+            Tile { icon: Some(Icon::Dice), title: "Games", about: self.games_said(), kind: Kind::Open },
             Tile { icon: Some(Icon::Leaf), title: "Hobbies", about: &hobby, kind: Kind::Open },
         ];
         if let Some(index) = layout::one_row(ui, &look, &tiles) {

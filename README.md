@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.13.0-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.14.0-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -406,6 +406,28 @@ Shop-bought film discs can't be played, because they are locked. Fedora leaves o
 some kinds of film. If one won't play, a helper can follow Fedora's own guide:
 https://docs.fedoraproject.org/en-US/quick-docs/installing-plugins-for-playing-movies-and-music/
 On Windows this is not ready yet, and music and films open in the usual program.
+
+## Games
+
+**Games** on Home makes a new puzzle in a moment:
+
+- **Sudoku**, 4 by 4, 6 by 6 or 9 by 9. Every one has a single answer.
+- **Crossword** and **Word search**, about the garden, the kitchen, animals,
+  Britain, music and more, or made from your own words. Write "Tom, my
+  grandson" and Tom is in the crossword.
+- **Jumbled words** and **Matching pairs**.
+
+Each can be easy, medium or hard. There is no clock and no score to lose. A
+number or letter can be filled in for you, and mistakes are shown only if you
+switch that on, with a line through them as well as a colour. Everything works
+with the mouse alone or the keys alone, and a game is kept when you leave it.
+
+**Print this** puts the puzzle on paper in large type, through the same
+printing window as everything else, with the answers on a page of their own at
+the end. Matching pairs is only for the screen.
+
+On Home you can type or say "play sudoku" or "make me a crossword". The puzzles
+and clues are made on the computer. Nothing is sent anywhere.
 
 ## Build on Fedora
 

@@ -1151,6 +1151,162 @@ fn some_weather_and_news(app: &mut App) {
     app.news.open = app.news.kept.stories.first().cloned();
 }
 
+/// The same games every time, some way through.
+fn some_games(app: &mut App, kind: companion_core::games::Kind, ctx: &egui::Context) {
+    use companion_core::games::{self, Chance, Crossword, Kind, Level, Pairs, Search, Sudoku};
+    let chance = &mut Chance::new(11);
+    let words = games::words_of(None);
+    let kept = &mut app.games.kept;
+    kept.show_wrong = true;
+    kept.sudoku = Some(Sudoku::make(9, Level::Medium, chance));
+    kept.crossword = Crossword::make(&words, Level::Medium, chance);
+    kept.search = Some(Search::make(&words, Level::Medium, chance));
+    kept.jumble = games::jumble(&words, Level::Medium, chance);
+    kept.pairs = Some(Pairs::make(Level::Medium, chance));
+    if let Some(game) = &mut kept.sudoku {
+        let empty: Vec<usize> = (0..81).filter(|at| !game.given[*at]).collect();
+        empty.iter().take(12).for_each(|at| game.put(*at, game.answer[*at]));
+        game.put(empty[13], game.answer[empty[13]] % 9 + 1);
+        game.notes[empty[20]] = 0b10_0110;
+    }
+    if let Some(game) = &mut kept.crossword {
+        for at in game.clues[1].squares(game.width).collect::<Vec<_>>() {
+            game.put[at] = game.cells[at];
+        }
+    }
+    if let Some(game) = &mut kept.search {
+        game.words.iter_mut().step_by(4).for_each(|one| one.found = true);
+    }
+    kept.jumble[0].typed = kept.jumble[0].word.to_lowercase();
+    kept.jumble[1].help = 2;
+    if let Some(game) = &mut kept.pairs {
+        let same = (1..16).find(|card| game.cards[*card] == game.cards[0]).unwrap();
+        game.turn(0);
+        game.turn(same);
+        let other = (1..16).filter(|card| *card != same).take(2).collect::<Vec<_>>();
+        game.turn(other[0]);
+        game.turn(other[1]);
+    }
+    app.go(companion_core::intent::Page::Games, ctx);
+    app.open_game(kind, ctx);
+    if kind == Kind::Sudoku {
+        app.games.at = Some(40);
+    }
+}
+
+#[test]
+fn games_are_played_with_the_mouse_or_the_keys_and_kept() {
+    use companion_core::games::Kind;
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    let ctx = harness.ctx.clone();
+    let ask = |harness: &mut Harness<'_, App>, text: &str| harness.state_mut().carry_out(companion_core::intent::understand(text, companion_core::intent::today()), &ctx);
+    ask(&mut harness, "I would like to play sudoku");
+    settle(&mut harness);
+    harness.get_by_label("Small, 4 by 4").click();
+    settle(&mut harness);
+    press(&mut harness, "Make it and play");
+    settle(&mut harness);
+    // Every other one with the keys.
+    for at in 0..16 {
+        let game = harness.state().games.kept.sudoku.clone().unwrap();
+        if game.given[at] {
+            continue;
+        }
+        press(&mut harness, &format!("Row {}, column {}, empty", at / 4 + 1, at % 4 + 1));
+        let number = game.answer[at].to_string();
+        if at % 2 == 0 { press(&mut harness, &number) } else { harness.event(egui::Event::Text(number)) }
+        settle(&mut harness);
+    }
+    assert!(harness.state().games.kept.sudoku.as_ref().unwrap().is_done());
+    assert!(harness.query_by_label("Make another").is_some());
+
+    ask(&mut harness, "a crossword please");
+    settle(&mut harness);
+    press(&mut harness, "Make it and play");
+    settle(&mut harness);
+    let game = harness.state().games.kept.crossword.clone().unwrap();
+    for clue in &game.clues {
+        let at = harness.state().games.at.unwrap();
+        assert!(clue.squares(game.width).any(|one| one == at) || harness.state().games.kept.crossword.as_ref().unwrap().is_right(clue));
+        let start = clue.squares(game.width).next().unwrap();
+        harness.state_mut().games.at = Some(start);
+        harness.state_mut().games.across = clue.across;
+        for letter in clue.word.chars() {
+            harness.event(egui::Event::Text(letter.to_lowercase().to_string()));
+            harness.run_steps(2);
+        }
+        assert!(harness.state().games.kept.crossword.as_ref().unwrap().is_right(clue), "{}", clue.word);
+        if harness.query_by_label("Next clue").is_some() {
+            press(&mut harness, "Next clue");
+        }
+    }
+    assert!(harness.state().games.kept.crossword.as_ref().unwrap().is_done());
+
+    ask(&mut harness, "make me a word search");
+    settle(&mut harness);
+    press(&mut harness, "Make it and play");
+    settle(&mut harness);
+    let game = harness.state().games.kept.search.clone().unwrap();
+    for one in &game.words {
+        for at in [one.squares[0], *one.squares.last().unwrap()] {
+            press(&mut harness, &format!("{}, row {}, column {}", game.letters[at], at / game.size + 1, at % game.size + 1));
+        }
+    }
+    assert!(harness.state().games.kept.search.as_ref().unwrap().is_done());
+
+    // Closed in the middle, and still there afterwards.
+    ask(&mut harness, "matching pairs");
+    settle(&mut harness);
+    press(&mut harness, "Make it and play");
+    settle(&mut harness);
+    press(&mut harness, "Card 1. Face down");
+    let before = harness.state().games.kept.clone();
+    drop(harness);
+    let mut harness = computer.open();
+    assert_eq!(harness.state().games.kept, before);
+    let ctx = harness.ctx.clone();
+    harness.state_mut().open_game(Kind::Pairs, &ctx);
+    settle(&mut harness);
+    assert!(harness.query_by_label("Card 2. Face down").is_some());
+}
+
+#[test]
+fn puzzles_go_to_paper_with_their_answers() {
+    use companion_core::games::Kind;
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    let ctx = harness.ctx.clone();
+    let out = std::env::var("SCREENS").ok();
+    let fonts = companion_paper::Fonts { regular: include_bytes!("../../../assets/AtkinsonHyperlegible-Regular.ttf"), bold: include_bytes!("../../../assets/AtkinsonHyperlegible-Bold.ttf"), spare: include_bytes!("../../../assets/LiberationSans-Regular.ttf") };
+    some_games(harness.state_mut(), Kind::Sudoku, &ctx);
+    for (kind, count) in [(Kind::Sudoku, 2), (Kind::Crossword, 3), (Kind::Search, 2), (Kind::Jumble, 2)] {
+        let pages = crate::games::pages(&harness.state().games.kept, kind);
+        let file = computer.data().join(format!("{kind:?}.pdf"));
+        fs::write(&file, companion_paper::drawings(kind.name(), &pages, fonts)).unwrap();
+        let pdf = companion_paper::Pdf::open(&file).unwrap();
+        assert_eq!(pdf.pages, count);
+        for page in 0..count {
+            let drawn = pdf.draw(page, 700).unwrap();
+            assert!(drawn.pixels().any(|pixel| pixel.0[0] < 60));
+            if let Some(out) = &out {
+                drawn.save(Path::new(out).join(format!("Paper-{kind:?}-{page}.png"))).unwrap();
+            }
+        }
+        let words = |page: usize| pdf.words(page).into_iter().map(|part| part.text).collect::<Vec<_>>().join(" ");
+        assert!(words(count - 1).contains("answers"), "{}", words(count - 1));
+        if kind == Kind::Crossword {
+            let game = harness.state().games.kept.crossword.clone().unwrap();
+            let (all, last) = (words(1).replace('\n', " "), &game.clues[game.clues.len() - 1]);
+            assert!(all.contains(last.clue.split(' ').next().unwrap()), "{all}");
+        }
+    }
+    settle(&mut harness);
+    press(&mut harness, "Print this");
+    settle(&mut harness);
+    assert!(harness.state().printing.is_some());
+}
+
 /// Two films and an album, with the first film left in the middle.
 fn music_and_films(dir: &Path) {
     let film = include_bytes!("../testdata/film.webm");
@@ -1268,7 +1424,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         some_people(app);
         app.open_settings(Part::Around, ctx);
     })));
-    for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News, Page::Calendar, Page::People, Page::Player, Page::Hobbies] {
+    for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News, Page::Calendar, Page::People, Page::Player, Page::Games, Page::Hobbies] {
         all.push((format!("{page:?}"), Box::new(move |app, ctx| app.go(page, ctx))));
     }
     for (name, guide, entry, sheet) in [("Plants", 0, None, None), ("Plant", 0, Some("Tomatoes"), None), ("Cooking", 1, None, None), ("Recipe", 1, Some("Cottage pie"), None), ("Step", 1, Some("Cottage pie"), Some(Sheet::Step)), ("Technology", 2, Some("QR codes"), None), ("Television", 3, Some("BBC iPlayer"), None)] {
@@ -1286,6 +1442,18 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
             }
         })));
     }
+    for kind in companion_core::games::Kind::ALL {
+        all.push((format!("Game-{kind:?}"), Box::new(move |app, ctx| some_games(app, kind, ctx))));
+        all.push((format!("Sheet-NewGame-{kind:?}"), Box::new(move |app, ctx| {
+            app.go(Page::Games, ctx);
+            app.games.kept.use_own = kind == companion_core::games::Kind::Crossword;
+            app.open_sheet(Sheet::NewGame(kind));
+        })));
+    }
+    all.push(("Sheet-Clues".into(), Box::new(|app, ctx| {
+        some_games(app, companion_core::games::Kind::Crossword, ctx);
+        app.open_sheet(Sheet::Clues);
+    })));
     for (name, film) in [("Playing-film", true), ("Playing-music", false)] {
         all.push((name.into(), Box::new(move |app, ctx| pretend_to_play(app, film, ctx))));
     }

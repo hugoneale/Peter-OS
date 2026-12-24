@@ -4,10 +4,12 @@ use crate::{A4, Paragraph};
 use image::{ExtendedColorType, RgbImage, codecs::jpeg::JpegEncoder};
 use krilla::{
     Document,
-    geom::{Point, Size, Transform},
+    color::luma,
+    geom::{PathBuilder, Point, Rect, Size, Transform},
     image::Image,
     metadata::Metadata,
     page::PageSettings,
+    paint::{Fill, LineCap, Stroke},
     text::{Font, TextDirection},
 };
 use skrifa::{FontRef, MetadataProvider, instance::{LocationRef, Size as FontSize}};
@@ -110,6 +112,87 @@ pub fn words(title: &str, paragraphs: &[Paragraph], style: &Style) -> Vec<u8> {
         if lines.peek().is_none() {
             break;
         }
+    }
+    document.finish().unwrap_or_default()
+}
+
+/// Something drawn on a page. Places are in points from the top left.
+#[derive(Clone, Debug)]
+pub enum Mark {
+    Line { from: (f32, f32), to: (f32, f32), thick: f32 },
+    /// A filled box. 0 is black and 255 is white.
+    Box { at: (f32, f32), size: (f32, f32), grey: u8 },
+    /// One line of words with its middle here.
+    Words { middle: (f32, f32), size: f32, bold: bool, text: String },
+    /// Paragraphs in a space this wide and tall, made smaller only if they have to be.
+    Column { at: (f32, f32), room: (f32, f32), size: f32, text: Vec<(String, bool)> },
+}
+
+/// Puts drawings on A4 pages.
+pub fn drawings(title: &str, pages: &[Vec<Mark>], fonts: Fonts) -> Vec<u8> {
+    let (regular, bold, spare) = (Face::new(fonts.regular), Face::new(fonts.bold), Face::new(fonts.spare));
+    let face = |text: &str, strong: bool| if !regular.has(text) { &spare } else if strong { &bold } else { &regular };
+    let grey = |grey: u8| Fill { paint: luma::Color::new(grey).into(), ..Fill::default() };
+    let mut document = Document::new();
+    document.set_metadata(Metadata::new().title(title.to_owned()));
+    for marks in pages {
+        let mut page = document.start_page_with(PageSettings::from_wh(A4.0, A4.1).expect("A4 is a size"));
+        let mut surface = page.surface();
+        for mark in marks {
+            surface.set_fill(Some(grey(0)));
+            surface.set_stroke(None);
+            match mark {
+                Mark::Line { from, to, thick } => {
+                    let mut path = PathBuilder::new();
+                    path.move_to(from.0, from.1);
+                    path.line_to(to.0, to.1);
+                    surface.set_fill(None);
+                    surface.set_stroke(Some(Stroke { paint: luma::Color::new(0).into(), width: *thick, line_cap: LineCap::Square, ..Stroke::default() }));
+                    if let Some(path) = path.finish() {
+                        surface.draw_path(&path);
+                    }
+                }
+                Mark::Box { at, size, grey: shade } => {
+                    let mut path = PathBuilder::new();
+                    if let Some(rect) = Rect::from_xywh(at.0, at.1, size.0, size.1) {
+                        path.push_rect(rect);
+                    }
+                    surface.set_fill(Some(grey(*shade)));
+                    if let Some(path) = path.finish() {
+                        surface.draw_path(&path);
+                    }
+                }
+                Mark::Words { middle, size, bold, text } => {
+                    let face = face(text, *bold);
+                    // Capital letters are about seven tenths as tall as their size.
+                    let at = Point::from_xy(middle.0 - face.width(text, *size) / 2.0, middle.1 + size * 0.35);
+                    surface.draw_text(at, face.font.clone(), *size, text, false, TextDirection::Auto);
+                }
+                Mark::Column { at, room, size, text } => {
+                    let set = |size: f32| -> Vec<(String, bool, f32)> {
+                        text.iter()
+                            .flat_map(|(text, strong)| {
+                                let lines = wrap(text, room.0, |text| face(text, *strong).width(text, size));
+                                lines.into_iter().enumerate().map(|(index, line)| (line, *strong, if index == 0 { size * if *strong { 0.7 } else { 0.35 } } else { 0.0 }))
+                            })
+                            .collect()
+                    };
+                    let mut size = *size;
+                    while size > 7.0 && set(size).iter().map(|(.., above)| above + size * 1.3).sum::<f32>() > room.1 {
+                        size -= 0.5;
+                    }
+                    let mut y = at.1;
+                    for (line, strong, above) in set(size) {
+                        y += above + size * 1.3;
+                        if !line.is_empty() {
+                            surface.draw_text(Point::from_xy(at.0, y - size * 0.3), face(&line, strong).font.clone(), size, &line, false, TextDirection::Auto);
+                        }
+                    }
+                }
+            }
+        }
+        surface.finish();
+        page.finish();
     }
     document.finish().unwrap_or_default()
 }

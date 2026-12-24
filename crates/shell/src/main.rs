@@ -14,6 +14,7 @@ mod chat;
 mod context;
 mod devices;
 mod email;
+mod games;
 mod guides;
 mod layout;
 mod links;

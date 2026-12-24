@@ -29,6 +29,7 @@ pub enum Page {
     Hobbies,
     /// Music and films.
     Player,
+    Games,
 }
 
 /// What may be asked of whatever is playing.
@@ -86,6 +87,8 @@ pub enum Intent {
     Guide(crate::guides::Guide, String),
     /// Music and films.
     Play(Playing),
+    /// A puzzle to go on with, or to make.
+    Game(crate::games::Kind),
     /// Joining the internet.
     Network,
     ReturnToWindows,
@@ -140,6 +143,28 @@ pub fn understand(text: &str, today: NaiveDate) -> Intent {
     }
     if let Some(playing) = playing(&words) {
         return Intent::Play(playing);
+    }
+    if words.len() <= 8 {
+        use crate::games::Kind;
+        let game = if has(&["sudoku", "sudokus"]) {
+            Some(Kind::Sudoku)
+        } else if has(&["crossword", "crosswords"]) {
+            Some(Kind::Crossword)
+        } else if says(&["word search", "wordsearch", "word searches"]) {
+            Some(Kind::Search)
+        } else if says(&["jumbled words", "anagrams", "anagram"]) {
+            Some(Kind::Jumble)
+        } else if says(&["matching pairs", "pairs game", "memory game"]) {
+            Some(Kind::Pairs)
+        } else {
+            None
+        };
+        if let Some(game) = game.filter(|_| !has(&["buy", "website", "online", "letter", "email"])) {
+            return Intent::Game(game);
+        }
+        if has(&["game", "games", "puzzle", "puzzles"]) && (words.len() <= 2 || has(&["play", "open", "show", "want", "like"])) && !has(&["football", "result", "results", "score", "online", "buy"]) {
+            return Intent::Go(Page::Games);
+        }
     }
     if has(&["wifi", "wi"]) && (words.contains(&"wifi".into()) || says(&["wi fi"])) || says(&["internet is not working", "internet isn't working", "no internet", "connect to the internet", "internet has stopped"]) {
         return Intent::Network;

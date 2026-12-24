@@ -8,6 +8,7 @@ pub mod browse;
 pub mod copying;
 pub mod calendar;
 pub mod files;
+pub mod games;
 pub mod guides;
 pub mod intent;
 pub mod letters;

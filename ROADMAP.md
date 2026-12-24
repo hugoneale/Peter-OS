@@ -22,7 +22,7 @@ Small releases, each usable on its own.
 | 0.11 (done) | Pictures again: numbered pages, sections, folders, drag and drop |
 | 0.12 (done) | Smart search, and Home that turns into a conversation |
 | 0.13 (done) | Our own music and video player, made for older and disabled people. Very large controls, subtitles, clearer speech, and carrying on from where it was left |
-| 0.14 | Games: sudoku, crosswords, word searches and more, made in a moment at the difficulty wanted, played on the screen or printed in large type |
+| 0.14 (done) | Games: sudoku, crosswords, word searches and more, made in a moment at the difficulty wanted, played on the screen or printed in large type |
 | Last | A full regression test of the whole app |
 
 ## Last of all: the full regression test

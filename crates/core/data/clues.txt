@@ -1,0 +1,334 @@
+# In the garden
+ROSE|A thorny flower for a valentine
+TULIP|Spring flower linked with Holland
+DAISY|Small white flower that makes a chain
+SPADE|A tool for digging
+TROWEL|A small tool for planting bulbs
+HEDGE|A living fence
+LAWN|Grass that needs mowing
+SHED|Where the mower is kept
+BULB|A daffodil grows from one
+SEED|Plant it and wait
+WORM|It is good for the soil and for the blackbird
+COMPOST|Kitchen peelings turn into this
+BLOSSOM|Pretty covering on an apple tree in spring
+PATIO|A paved place for the chairs
+ORCHARD|Where the apples are grown
+WEED|A plant in the wrong place
+HOSE|It carries water to the flower beds
+GNOME|A small bearded figure by the pond
+POND|A home for frogs and goldfish
+IVY|It climbs, and goes with holly in the carol
+LAVENDER|Purple plant loved by bees and put in drawers
+SNOWDROP|One of the first flowers of the year
+DAFFODIL|The flower of Wales
+POPPY|Red flower of remembrance
+BLUEBELL|It carpets the woods in May
+FERN|A green plant with fronds
+RAKE|A tool for gathering leaves
+BARROW|It has one wheel and carries soil
+GREENHOUSE|A glass building for tomatoes
+PRUNE|To cut back a bush, or a dried plum
+MARIGOLD|Bright orange flower, and a make of rubber gloves
+SUNFLOWER|The tallest flower in the children's plot
+PETAL|A part of a flower
+THORN|The sharp part of a rose
+LILY|A flower, or a pad for a frog
+PANSY|A flower that seems to have a face
+# In the kitchen
+KETTLE|It whistles or clicks when it boils
+TEAPOT|It has a spout and may wear a cosy
+SCONE|Have it with jam and cream
+CUSTARD|Yellow and poured over crumble
+BUTTER|Spread it on toast
+GRAVY|It is poured over the roast
+STEW|A slow meal in one pot
+OVEN|Where the cake is baked
+SPOON|Stir your tea with it
+FORK|The knife's partner
+LADLE|It serves the soup
+CRUMBLE|Rhubarb pudding with a rough top
+TRIFLE|Sherry, sponge, custard and cream
+APRON|It keeps your clothes clean
+RECIPE|What the cook follows
+PORRIDGE|A bowl of oats for breakfast
+MARMALADE|Paddington keeps it under his hat
+CHUTNEY|It goes with cheese
+PASTRY|Shortcrust, flaky or puff
+ONION|It can make you cry
+CARROT|An orange vegetable, or a snowman's nose
+POTATO|Mash it, roast it or bake it
+CHEDDAR|A cheese from Somerset
+BISCUIT|Something to dunk
+PANCAKE|Toss it on Shrove Tuesday
+TOASTER|The bread pops up from it
+SAUCEPAN|A pot with a long handle
+WHISK|A tool for beating eggs
+HONEY|Bees make it
+SUGAR|One lump or two
+SALT|Pepper's partner
+JAM|Strawberries often end up as this
+PICKLE|Something kept in vinegar
+SAUSAGE|A banger
+KIPPER|A smoked fish for breakfast
+CRUMPET|Toasted, and full of holes for the butter
+TEA|The answer to most problems
+EGG|It may be boiled, fried or poached
+PIE|Shepherds have one named after them
+# Animals and birds
+ROBIN|The bird on the Christmas card
+WREN|A tiny bird that was on the farthing
+OWL|A wise bird of the night
+BADGER|A black and white animal that lives in a sett
+HEDGEHOG|A prickly visitor to the garden
+RABBIT|It lives in a warren
+OTTER|A playful swimmer in the river
+FOX|It may be after the hens
+SHEEP|Count them to fall asleep
+LAMB|A sign of spring in the field
+HORSE|It may wear a saddle
+PONY|A small horse
+DONKEY|It gives rides on the beach
+GOAT|It gives milk, and has a beard
+DUCK|It likes the village pond
+SWAN|A graceful white bird
+HERON|A tall grey bird that fishes
+PIGEON|A bird of Trafalgar Square
+SPANIEL|A dog with long ears
+CORGI|The late Queen's favourite dog
+TERRIER|A small, lively dog
+KITTEN|A young cat
+TABBY|A cat with stripes
+MOUSE|It ran up the clock
+SQUIRREL|It hides nuts for the winter
+BEE|It is busy among the flowers
+BUTTERFLY|It was once a caterpillar
+LADYBIRD|A red insect with spots
+SPIDER|It spins a web
+FROG|It was once a tadpole
+TORTOISE|It beat the hare
+PARROT|A bird that may answer back
+CUCKOO|A bird heard in spring, and in some clocks
+MAGPIE|One for sorrow
+SKYLARK|It sings high above the field
+PUFFIN|A sea bird with a bright beak
+HEN|She lays the eggs
+COW|She gives the milk
+# Around the house
+SOFA|A seat for two or three
+CUSHION|Plump it up
+CARPET|It covers the floor
+CURTAIN|Draw it when it gets dark
+LAMP|It gives light beside the bed
+CLOCK|It has hands but no fingers
+MIRROR|See yourself in it
+PILLOW|Rest your head on it
+BLANKET|It keeps you warm in bed
+DRAWER|Where the socks are kept
+LADDER|You need it to reach the loft
+ATTIC|A room under the roof
+CELLAR|A room beneath the house
+STAIRS|They lead up to bed
+CHIMNEY|Father Christmas comes down it
+WINDOW|A pane in the wall
+DOORBELL|A visitor rings it
+KEY|It turns in the lock
+BROOM|It sweeps the floor
+BUCKET|Jack and Jill had one
+IRON|It takes the creases out
+WARDROBE|The way into Narnia
+ARMCHAIR|The most comfortable seat in the room
+SLIPPERS|Comfortable shoes for indoors
+UMBRELLA|Put it up when it rains
+BOOKCASE|It holds your novels
+THIMBLE|It protects a sewing finger
+NEEDLE|It needs thread
+BUTTON|It does up your coat
+CANDLE|It has a wick
+TOWEL|Dry yourself with it
+BATH|A good long soak
+SOAP|It helps to wash your hands
+QUILT|A patchwork cover for a bed
+VASE|Put the flowers in it
+TELEPHONE|Mr Bell's invention
+WIRELESS|An old name for the radio
+# Places in Britain
+LONDON|The capital, on the Thames
+BATH|A Roman city in Somerset
+YORK|A northern city with a famous minster
+LEEDS|A large city in West Yorkshire
+OXFORD|The city of dreaming spires
+CAMBRIDGE|Oxford's rival in the Boat Race
+CARDIFF|The capital of Wales
+EDINBURGH|The city with a castle and a summer festival
+GLASGOW|The largest city in Scotland
+BELFAST|The city where the Titanic was built
+DOVER|It has white cliffs
+BRIGHTON|A seaside town with a royal pavilion
+BLACKPOOL|A resort with a tower and lights
+WHITBY|A Yorkshire port, known for jet and Dracula
+SKYE|An island to go over the sea to
+KENT|The Garden of England
+DEVON|A county known for cream teas
+CORNWALL|The county with Land's End
+NORFOLK|A county with Broads
+ESSEX|The county north of the Thames, with Southend
+THAMES|The river in London
+SEVERN|The longest river in Britain
+SNOWDON|The highest mountain in Wales
+STONEHENGE|An ancient circle on Salisbury Plain
+DARTMOOR|A place of ponies, tors and a prison
+LINCOLN|A city with a cathedral on a hill
+CHESTER|A Roman city, often found with Man in front
+DURHAM|A cathedral city in the north east
+WINDSOR|A royal castle is here
+MARGATE|A resort in Kent
+TENBY|A seaside town in Pembrokeshire
+ISLAY|A Scottish island known for whisky
+LUNDY|An island in the Bristol Channel
+ASCOT|Hats and horses in June
+WIMBLEDON|Tennis and strawberries
+EPSOM|Where the Derby is run
+# Music and dancing
+PIANO|It has black and white keys
+VIOLIN|A stringed instrument held under the chin
+GUITAR|Six strings, usually
+DRUM|Beat it
+FLUTE|It is played held out to the side
+TRUMPET|Louis Armstrong played it
+CELLO|A large instrument, held between the knees
+HARP|An instrument for angels
+ORGAN|A church has one
+CHOIR|A group of singers
+HYMN|A song for church
+CAROL|A song for Christmas
+WALTZ|A dance in three time
+TANGO|A dance from Argentina
+FOXTROT|A ballroom dance, or F on the wireless
+JIVE|A lively dance of the fifties
+BALLET|It is danced on the points of the toes
+OPERA|A play that is sung
+RECORD|It goes round on the turntable
+CHORUS|The part that everybody joins in with
+MELODY|The tune
+RHYTHM|The beat
+BANJO|George Formby played a small one
+BAGPIPES|They are played by a man in a kilt
+ORCHESTRA|It has a conductor
+CONCERT|An evening of music
+SOLO|On your own
+DUET|Music for two
+QUARTET|Four players
+JAZZ|Music from New Orleans
+TUNE|You can carry one, or hum it
+BEATLES|The Fab Four
+ELVIS|The King of rock and roll
+LYRICS|The words of a song
+# By the sea
+BEACH|Where the sandcastles are built
+SAND|Fill the bucket with it
+SHELL|Hold it to your ear to hear the sea
+WAVE|A surfer rides on it
+TIDE|It goes in and out
+PIER|A walk above the sea
+ANCHOR|It stops a ship from drifting
+HARBOUR|A safe place for boats
+LIGHTHOUSE|It warns ships off the rocks
+SEAGULL|It steals chips
+CRAB|It walks sideways
+LOBSTER|It turns red in the pot
+SHRIMP|A tiny pink shellfish
+WHALE|The largest animal in the sea
+DOLPHIN|A clever swimmer that leaps
+SEAL|It basks on the rocks, or closes an envelope
+SAILOR|He is all at sea
+CAPTAIN|He is in charge of the ship
+FERRY|It goes over to the Isle of Wight
+YACHT|A boat with sails, for pleasure
+CANOE|A narrow boat with a paddle
+ISLAND|Land with water all around it
+CLIFF|A steep place by the sea
+PEBBLE|A smooth small stone
+DECKCHAIR|It is hard to put up on the beach
+PADDLE|To walk in the shallow water
+LIFEBOAT|It puts out to save people at sea
+TREASURE|X marks the spot
+PIRATE|He may have a parrot and a wooden leg
+MERMAID|Half woman, half fish
+SEAWEED|It is left on the beach by the tide
+COD|It goes with chips
+ROCK|A pink sweet with a name all through it
+BUOY|It floats, and marks the channel
+# Weather and seasons
+SUNSHINE|What everybody hopes for on holiday
+RAINBOW|It has seven colours
+THUNDER|It follows the lightning
+LIGHTNING|A flash in the sky
+SNOW|It falls in winter and lies on the ground
+FROST|It is on the window on a cold morning
+ICICLE|It hangs from the gutter in winter
+CLOUD|It may have a silver lining
+STORM|A lot of wind and rain, perhaps in a teacup
+BREEZE|A gentle wind
+DRIZZLE|Light rain
+PUDDLE|It is fun to jump in, with wellingtons on
+FOG|It makes it hard to see the road
+MIST|It lies over the fields in the early morning
+HAIL|Balls of ice from the sky
+SPRING|The time for lambs and daffodils
+SUMMER|The time for ice cream and long evenings
+AUTUMN|The time when the leaves fall
+WINTER|The coldest time of the year
+HARVEST|A festival when the crops are in
+APRIL|A month of showers
+AUGUST|The month with a late bank holiday
+JANUARY|The month to begin again
+BONFIRE|It is lit on the fifth of November
+SLEIGH|It is pulled by reindeer
+SNOWMAN|He has a carrot for a nose
+SUNSET|The end of the day
+DAWN|The start of the day
+MOON|It pulls the tides
+STAR|It twinkles
+WIND|It fills the sails
+ICE|Water that has frozen
+SKY|It is blue on a good day
+# Food from the shops
+APPLE|One a day keeps the doctor away
+PEAR|Conference is one
+PLUM|Victoria is one
+CHERRY|It goes on top of the cake
+BANANA|A curved yellow fruit
+ORANGE|A fruit and a colour
+LEMON|A slice goes in the gin and tonic
+GRAPE|Take a bunch to somebody in hospital
+PEACH|A soft fruit with a furry skin
+RHUBARB|A pink stalk eaten with custard
+STRAWBERRY|The fruit of Wimbledon
+RASPBERRY|A soft red fruit, or a rude noise
+BLACKBERRY|Pick it from the hedge in September
+TOMATO|A fruit that goes in a salad
+CABBAGE|A green vegetable for a white butterfly
+SPROUT|A small green ball at Christmas
+TURNIP|A root that Baldrick loved
+PARSNIP|A pale root, good when roasted
+BEETROOT|It turns your fingers purple
+CELERY|Crisp green sticks
+LETTUCE|The leaves in a salad
+RADISH|Small, red and hot in a salad
+LEEK|A vegetable for Wales
+PEAS|They come in a pod
+BEANS|They go on toast
+BREAD|A baker makes it
+CAKE|It has candles on a birthday
+CHEESE|The mouse wants it
+MILK|It used to be left on the doorstep
+YOGHURT|Milk made thick, perhaps with fruit
+HAM|It goes in a sandwich with mustard
+BACON|It is fried for breakfast
+SALMON|A pink fish that leaps
+WALNUT|A nut in a wrinkled shell
+TOFFEE|A sticky sweet
+FUDGE|A soft sweet from Devon
+SHERBET|A fizzy powder with a liquorice dip
+CHOCOLATE|A box of it is always welcome

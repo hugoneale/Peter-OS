@@ -23,7 +23,7 @@ use std::{
 };
 
 #[derive(Clone, Copy, PartialEq)]
-enum Sign {
+pub enum Sign {
     Play,
     Pause,
     Back,
@@ -75,7 +75,7 @@ impl Sign {
 }
 
 /// A large control with a sign above its word. `on` is for one that is either on or off.
-fn knob(ui: &mut Ui, look: &Look, sign: Sign, label: &str, size: Vec2, main: bool, on: Option<bool>) -> Response {
+pub fn knob(ui: &mut Ui, look: &Look, sign: Sign, label: &str, size: Vec2, main: bool, on: Option<bool>) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let enabled = ui.is_enabled();
     response.widget_info(|| match on {

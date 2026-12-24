@@ -137,6 +137,7 @@ pub struct App {
     /// Letters, spreadsheets and slides, by LibreOffice's engine.
     pub desk: crate::office::Desk,
     pub player: crate::player::Player,
+    pub games: crate::games::Games,
     /// A document that is open to be read, on top of the page it came from.
     pub reader: Option<Reader>,
     pub wait_to_read: bool,
@@ -246,6 +247,7 @@ impl App {
             devices: Devices::new(ctx, store.load("backup").0),
             letter: None,
             desk: crate::office::Desk::new(data.join("office"), web),
+            games: crate::games::Games::new(&store),
             player: crate::player::Player::new(&store, data.join("stills"), web),
             lesson: None,
             scam: Default::default(),
@@ -386,6 +388,7 @@ impl App {
             Intent::Guide(guide, sought) => self.look_in_guide(guide, &sought, ctx),
             Intent::Sound(sound) => self.change_sound(sound),
             Intent::Play(playing) => self.told_to_play(&playing, ctx),
+            Intent::Game(kind) => self.open_game(kind, ctx),
             Intent::Network => {
                 self.open_settings(crate::pages::settings::Part::Around, ctx);
                 self.look_for_networks(ctx);
@@ -438,6 +441,7 @@ impl App {
         self.close_work();
         self.close_reader();
         self.leave_player();
+        self.close_game();
         if page == Page::Player {
             self.player.open = self.player.on.as_ref().is_some_and(|on| !on.ended && on.trouble.is_none());
         }
@@ -990,6 +994,7 @@ impl App {
                     Page::People => self.people_page(ui),
                     Page::Hobbies => self.hobbies_page(ui),
                     Page::Player => self.player_page(ui),
+                    Page::Games => self.games_page(ui),
                 }
                 ui.add_space(4.0);
             });
@@ -1429,7 +1434,7 @@ pub const PLACES: [(Icon, Page); 9] = [
 ];
 
 /// Reached from Home, so that the list on the left stays short.
-pub const MORE: [(Icon, Page); 6] = [(Icon::Weather, Page::Weather), (Icon::News, Page::News), (Icon::Calendar, Page::Calendar), (Icon::People, Page::People), (Icon::Music, Page::Player), (Icon::Leaf, Page::Hobbies)];
+pub const MORE: [(Icon, Page); 7] = [(Icon::Weather, Page::Weather), (Icon::News, Page::News), (Icon::Calendar, Page::Calendar), (Icon::People, Page::People), (Icon::Music, Page::Player), (Icon::Dice, Page::Games), (Icon::Leaf, Page::Hobbies)];
 
 /// Strong enough for a warning, and dark words on it stay above 12 to 1.
 const YELLOW: Color32 = Color32::from_rgb(255, 214, 72);
@@ -1454,6 +1459,7 @@ pub fn page_name(page: Page) -> &'static str {
         Page::People => "My people",
         Page::Hobbies => "Hobbies",
         Page::Player => "Music and films",
+        Page::Games => "Games",
     }
 }
 

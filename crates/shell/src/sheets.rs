@@ -76,6 +76,10 @@ pub enum Sheet {
     NameFace,
     /// Speed, words and everything else about what is playing.
     PlayerMore,
+    /// How a new puzzle should be.
+    NewGame(companion_core::games::Kind),
+    /// Every clue of the crossword.
+    Clues,
     NewWork(companion_core::office::Sort),
     /// More that can be done to the document that is open.
     Work(crate::pages::office::Tools),
@@ -146,6 +150,8 @@ impl App {
             Sheet::NameFolder => (self.folder_title().into(), 760.0),
             Sheet::Faces => ("Who is in this picture?".into(), 960.0),
             Sheet::NameFace => ("Who is this?".into(), 860.0),
+            Sheet::NewGame(kind) => (format!("A new one: {}", kind.name()), 980.0),
+            Sheet::Clues => ("All the clues".into(), 1000.0),
             Sheet::PlayerMore => ("How it plays".into(), 960.0),
             Sheet::NewWork(_) => ("What will you call it?".into(), 700.0),
             Sheet::Work(tools) => (tools.title().into(), 860.0),
@@ -225,6 +231,8 @@ impl App {
             Sheet::WeatherDay(date) => self.weather_day_sheet(ui, date),
             Sheet::JournalDay => self.journal_day_sheet(ui),
             Sheet::JournalDates => self.journal_dates_sheet(ui),
+            Sheet::NewGame(kind) => self.new_game_sheet(ui, kind),
+            Sheet::Clues => self.clues_sheet(ui),
             Sheet::PlayerMore => self.player_sheet(ui),
             Sheet::Outlets => self.outlets_sheet(ui),
             Sheet::Story => self.story_sheet(ui),
