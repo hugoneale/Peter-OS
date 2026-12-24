@@ -10,7 +10,7 @@ Small releases, each usable on its own.
 | 0.4.1 (done) | Typing and pressing Enter in a new SafeSerf tab |
 | 0.5 | Email inside Companion for BT, Gmail, Outlook, Yahoo and others, with several accounts to switch between |
 | 0.6 | The print window, our own PDF viewer, "Is this a scam?" |
-| 0.7 | Calendar and reminders, with what is coming up shown on Home. Simple photo editor |
+| 0.7 | Weather and a weather journal. Calendar and reminders, with what is coming up shown on Home. Simple photo editor |
 | 0.8 | Letters, spreadsheets and slides, on LibreOffice's engine behind our own simple screens |
 | 0.9 | Trusted helper, video calls, and simple controls for Wi-Fi and volume |
 | 0.10 | Add-on store with the first four guides |
@@ -105,6 +105,24 @@ something new" searches for Bluetooth devices and printers and explains each ste
 Choose a drive once. After that, letters, pictures and the encrypted records are
 copied whenever it is connected. Older copies are kept. Home shows a notice if no
 backup has happened for a month. Restoring shows what will come back first.
+
+## 0.7 Weather and a weather journal
+
+- **The forecast.** Today and the days ahead from the Met Office, for a place the
+  user chooses: temperature, chance and amount of rain, wind, humidity, and when
+  the sun rises and sets. Each day has a picture, a word and the numbers, so
+  colour is never the only sign. It can be read aloud.
+- **My weather journal.** The user writes down their own readings for any day:
+  temperature, rainfall, daylight hours, humidity and wind speed, with a note if
+  they like. Daylight hours can be filled in from the date and the place.
+- **A table by date.** Pick a month or any two dates to see the readings in a
+  table, with the highest, lowest, average and total rain.
+- **Printing** the table goes to Companion's own print window, in large print too.
+- **Without the internet** the journal still works. The forecast shows when it was
+  last brought up to date.
+- **Before it is sold.** The Met Office gives each user or program a key. A person
+  can use a free one of their own for testing. For everybody else Companion needs
+  one key held on a small service of ours, so that nobody has to deal with keys.
 
 ## 0.6 The print window
 
