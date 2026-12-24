@@ -1,4 +1,5 @@
 use crate::{
+    suggest::{self, WEB_ADDRESS, WEB_SEARCH},
     app::App,
     layout,
     pages::settings::Group,
@@ -6,6 +7,7 @@ use crate::{
     web::View,
     widgets::{self, Icon, Style},
 };
+use companion_core::words::Where;
 use companion_core::{browse::{Command, PartKind, CookieQuestion, Cookies, Tab, host}, intent::Page, web};
 use eframe::egui::{Align, Color32, Key, Layout, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 
@@ -201,7 +203,10 @@ impl App {
                 if !self.web.editing {
                     self.web.typed.clone_from(&page.address);
                 }
-                let box_ = widgets::address_box(ui, &look, &mut self.web.typed, "Address, or words to look for");
+                let box_ = {
+                    let (before, favourites, live) = (&self.words.before, &self.web.favourites, &self.words.live);
+                    widgets::address_box(ui, &look, &mut self.web.typed, WEB_ADDRESS, "Go", Some(&|typed| suggest::for_web(typed, before, favourites, live)))
+                };
                 self.web.editing = box_.has_focus() || box_.lost_focus() && self.web.typed != page.address;
                 if box_.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     press = Some(Press::Go);
@@ -267,7 +272,7 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 about = widgets::small(ui, &look, "What does it say?", look.navigation, look.on_dark).clicked();
                 ask = widgets::small(ui, &look, "Ask now", look.accent, look.ink).clicked();
-                let typed = widgets::address_box(ui, &look, &mut question, "Type a question about this page");
+                let typed = widgets::address_box(ui, &look, &mut question, "Type a question about this page", "Ask", None);
                 ask |= typed.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             });
         });
@@ -292,6 +297,9 @@ impl App {
             return;
         };
         self.note_web(text);
+        if address.contains("/search?q=") {
+            self.searched(Where::Web, text);
+        }
         if self.web.is_possible() && self.web.open(&address, self.web.page().is_none(), false, ctx) {
             self.web.ready_to_use = true;
             self.show("");
@@ -423,7 +431,8 @@ impl App {
         let ctx = ui.ctx().clone();
         ui.spacing_mut().item_spacing = vec2(14.0, 12.0);
         widgets::heading(ui, &look, "SafeSerf");
-        let go = widgets::search(ui, &look, "What are you looking for?", &mut self.web.looking_for, self.web.ready_to_type > 0);
+        let (before, favourites, live) = (&self.words.before, &self.web.favourites, &self.words.live);
+        let go = widgets::search(ui, &look, WEB_SEARCH, &mut self.web.looking_for, self.web.ready_to_type > 0, &|typed| suggest::for_web(typed, before, favourites, live));
         if self.web.ready_to_type > 0 {
             self.web.ready_to_type -= 1;
             ctx.request_repaint();

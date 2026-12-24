@@ -413,7 +413,7 @@ impl App {
         let mut done = None;
         match &mut self.photos.naming {
             Some((naming, name)) if *naming == what => {
-                let field = widgets::field(ui, &look, "Name of the album", name, 520.0, true);
+                let field = widgets::wording(ui, &look, "Name of the album", name, 520.0, true);
                 let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 ui.horizontal_wrapped(|ui| {
                     if widgets::button(ui, &look, None, "Save the name", Style::Main).clicked() || enter {

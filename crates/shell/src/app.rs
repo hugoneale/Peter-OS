@@ -1,4 +1,5 @@
 use crate::{
+    suggest::Words,
     email::Email,
     assistant::{Brain, Talk},
     devices::{self, Devices},
@@ -104,6 +105,7 @@ pub struct App {
     pub dialog: Option<Dialog>,
     pub ask: String,
     pub web: Web,
+    pub words: Words,
     pub money: MoneyForm,
     pub list: FileList,
     /// Which page of a long list is showing.
@@ -195,6 +197,7 @@ impl App {
             background_of: None,
             dialog: None,
             ask: String::new(),
+            words: Words { own: store.load("dictionary").0, before: store.load("typed-before").0, ..Words::default() },
             web: Web::new(data.join("safeserf"), downloads, web, favourites, settings.cookies),
             money: MoneyForm::default(),
             list: FileList::default(),
@@ -813,6 +816,7 @@ impl App {
         let ctx = ui.ctx().clone();
         self.fit_screen(&ctx);
         self.needs_work(&ctx);
+        self.typing_work(&ctx);
         self.background_work(&ctx);
         let look = self.look;
         self.paint_background(ui);
@@ -906,6 +910,7 @@ impl App {
             self.web_boxes(&ctx);
         }
         self.web_rest();
+        self.page_box(&ctx);
         self.draw_needs(&ctx);
     }
 
@@ -1081,7 +1086,7 @@ impl App {
             ),
             Dialog::ForgetWeb => (
                 "Forget where you have been?",
-                "Every website will forget you, so you will have to sign in again. Your favourites and saved passwords stay.".into(),
+                "Every website will forget you, so you will have to sign in again. The searches and pages I remember go too. Your favourites and saved passwords stay.".into(),
                 vec![("Yes, forget it all", Style::Danger), ("Keep it", Style::Plain)],
             ),
             Dialog::AddToAlbum { name, count, .. } => (

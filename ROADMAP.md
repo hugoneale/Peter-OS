@@ -13,7 +13,7 @@ Small releases, each usable on its own.
 | 0.6.1 (done) | Faster email that checks by itself and opens emails it has already fetched at once |
 | 0.6.2 (done) | Every screen laid out again. Blocks across the width instead of long rows, less scrolling, one pop-up at a time that remembers where you were, your own size and spacing, and no gaps or squashed parts at any window size. The AI connections screen is the pattern: a grid of companies, each showing in words and a sign whether it is connected and chosen |
 | 0.6.3 (done) | One shared layer under every screen for layout, reading aloud, screen readers and other needs, including web pages. AI connections by MCP, always behind the same question. Context managers: passive for what is on the screen, active for what the AI looks up |
-| 0.6.4 | Typing help that works everywhere, from the address bar to letters. Pressing any text box opens it in full, in very large type, on top of everything, with big Enter and Close buttons. Suggested words, a list of suggestions under every search, and Tab to accept one. One dictionary for the whole app |
+| 0.6.4 (done) | Typing help that works everywhere, from the address bar to letters. Pressing any text box opens it in full, in very large type, on top of everything, with big Enter and Close buttons. Suggested words, a list of suggestions under every search, and Tab to accept one. One dictionary for the whole app |
 | 0.7 | Weather and a weather journal. News. Calendar and reminders, with what is coming up shown on Home. Simple photo editor |
 | 0.8 | Letters, spreadsheets and slides, on LibreOffice's engine behind our own simple screens |
 | 0.9 | Trusted helper, video calls, and simple controls for Wi-Fi and volume |

@@ -89,6 +89,8 @@ pub enum Command {
     Reach { tab: Tab, part: u32 },
     /// Presses this part, or puts the keyboard in it.
     Use { tab: Tab, part: u32 },
+    /// Puts this in a box that was pressed, and then presses Enter if asked to.
+    Put { tab: Tab, part: u32, text: String, enter: bool },
     /// The colours of pages, and the smallest writing allowed on them.
     Looks { colours: PageColours, smallest: u32 },
     TakePicture { tab: Tab },
@@ -107,6 +109,8 @@ pub enum Event {
     NewTab { tab: Tab },
     Closed { tab: Tab },
     Changed { tab: Tab, address: String, title: String, loading: bool, back: bool, forward: bool },
+    /// A box for one line has been pressed. Never one for a password.
+    Typing { tab: Tab, place: PageBox },
     /// The page has a place to type a password, or no longer does.
     PasswordBox { tab: Tab, there: bool },
     SignedIn { tab: Tab, login: Login },
@@ -133,6 +137,18 @@ pub enum Event {
     /// This page is asking about cookies, and nothing has been pressed.
     CookieQuestion { tab: Tab, question: CookieQuestion },
     Copied(String),
+}
+
+/// A box for one line on a website.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct PageBox {
+    pub id: u32,
+    pub label: String,
+    pub text: String,
+    /// Enter does something here, such as looking for the words.
+    pub search: bool,
+    /// Whether ordinary words belong in it, and not a card number or a code.
+    pub words: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]

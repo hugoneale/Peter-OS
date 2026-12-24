@@ -2,7 +2,7 @@
 //! where on the screen the page goes.
 
 use crate::{app::App, widgets::{self, Style}};
-use companion_core::browse::{PageColours, Part, PartKind, Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_TAB, Favourites, Key, Login, Logins, Question, Tab, host};
+use companion_core::browse::{PageColours, Part, PartKind, Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_TAB, Favourites, Key, Login, Logins, PageBox, Question, Tab, host};
 use eframe::egui::{self, Context, Rect};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -91,6 +91,8 @@ pub struct Web {
     next: Tab,
     pub view: View,
     pub favourites: Favourites,
+    /// When the page was last pressed with the mouse.
+    pub pressed_at: Option<std::time::Instant>,
     pub logins: Option<Logins>,
     /// A sign-in that was just typed, waiting for a yes or no.
     pub offer: Option<Login>,
@@ -148,6 +150,7 @@ impl Web {
             next: FIRST_TAB,
             view: View::Pages,
             favourites,
+            pressed_at: None,
             logins: None,
             offer: None,
             notice: None,
@@ -544,12 +547,34 @@ impl App {
                     page.private = false;
                     page.warning = None;
                 }
+                let arrived = !loading && page.loading && !page.private && !address.is_empty();
                 (page.address, page.title, page.loading, page.back, page.forward) = (address, title, loading, back, forward);
+                if arrived {
+                    let (title, address) = (page.title.clone(), page.address.clone());
+                    self.visited(&title, &address);
+                }
+            }
+            Event::Typing { tab, place } => {
+                // Only for a box somebody has just pressed, and not one the page chose.
+                let pressed = self.web.pressed_at.is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(1500));
+                if pressed && self.settings.typing.large && self.web.current == Some(tab) && self.web.popup.is_none() {
+                    self.web.pressed_at = None;
+                    let label = if place.label.is_empty() { "Type here" } else { &place.label };
+                    crate::typing::open(ctx, label);
+                    let private = self.web.bank.is_some();
+                    let text = place.text.clone();
+                    self.words.on_page = Some((tab, PageBox { words: place.words && !private, ..place }, text));
+                }
             }
             Event::PasswordBox { tab, there } => {
                 if let Some(page) = self.web.get(tab) {
                     page.password_box = there;
                     page.private |= there;
+                    // It may have been written down a moment before this was known.
+                    if let Some(site) = host(&page.address).filter(|_| there).map(str::to_owned) {
+                        self.words.before.visits.retain(|visit| host(&visit.address) != Some(&site));
+                        self.save_before();
+                    }
                 }
             }
             Event::SignedIn { tab, login } => {
@@ -626,6 +651,8 @@ impl App {
     }
 
     pub fn forget_web(&mut self, ctx: &Context) {
+        self.words.before.forget_web();
+        self.save_before();
         if self.web.start(ctx) {
             self.web.tell(&Command::ForgetEverything);
             self.settings.signed_in.clear();
@@ -774,6 +801,7 @@ impl App {
                     if pressed {
                         page.request_focus();
                         self.web.focus(true);
+                        self.web.pressed_at = Some(std::time::Instant::now());
                     }
                     let (x, y) = place(pos);
                     self.web.tell(&Command::Mouse { x, y, what: if pressed { Mouse::Press } else { Mouse::Release } });
@@ -876,7 +904,7 @@ impl App {
                 let text = if kind == Question::Leave { "Something you typed on it may not be saved." } else { &text };
                 egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| widgets::ink(ui, &look, text, 20.0, false));
                 if kind == Question::Type {
-                    widgets::field(ui, &look, "Your answer", &mut typed, 560.0, false);
+                    widgets::wording(ui, &look, "Your answer", &mut typed, 560.0, false);
                 }
                 let (yes, no) = match kind {
                     Question::Tell => ("OK", None),

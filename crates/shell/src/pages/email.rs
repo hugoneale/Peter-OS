@@ -1,4 +1,5 @@
 use crate::{
+    suggest, typing::{self, Line},
     app::{App, Dialog},
     email::ByHand,
     layout::{self, Kind, Tile},
@@ -180,7 +181,8 @@ impl App {
 
     pub fn find_email(&mut self, ui: &mut Ui) {
         let look = self.look;
-        if widgets::search(ui, &look, "Type a word from it, or who sent it", &mut self.email.search, false) {
+        let people = self.email_people();
+        if widgets::search(ui, &look, "Type a word from it, or who sent it", &mut self.email.search, false, &|typed| suggest::for_letters(typed, &people)) {
             self.search_email();
             self.sheets.pop();
         }
@@ -279,7 +281,7 @@ impl App {
             self.show_email_folder(&folders[index].name);
             return self.sheets.retain(|sheet| *sheet != Sheet::EmailFolders);
         }
-        widgets::field(ui, &look, "Make a new folder called", &mut self.email.new_folder, 420.0, true);
+        widgets::wording(ui, &look, "Make a new folder called", &mut self.email.new_folder, 420.0, true);
         if !self.email.new_folder.trim().is_empty() && widgets::button(ui, &look, None, "Make it", Style::Main).clicked() {
             self.make_folder();
         }
@@ -657,13 +659,13 @@ impl App {
         }
         layout::beside(ui, &look, 330.0, 2, |ui, index| {
             let width = ui.available_width() - 4.0;
-            changed |= if index == 0 { widgets::field(ui, &look, "To", &mut writing.draft.to, width, true) } else { widgets::field(ui, &look, "What is it about?", &mut writing.draft.subject, width, true) }.changed();
+            changed |= if index == 0 { person_box(ui, &look, "To", &mut writing.draft.to, width, &people) } else { widgets::wording(ui, &look, "What is it about?", &mut writing.draft.subject, width, true) }.changed();
         });
         changed |= suggestions(ui, &look, &people, &mut writing.draft.to);
         if writing.copies {
             layout::beside(ui, &look, 330.0, 2, |ui, index| {
                 let width = ui.available_width() - 4.0;
-                changed |= if index == 0 { widgets::field(ui, &look, "Send a copy to", &mut writing.draft.cc, width, true) } else { widgets::field(ui, &look, "Send a hidden copy, seen by nobody else", &mut writing.draft.bcc, width, true) }.changed();
+                changed |= if index == 0 { person_box(ui, &look, "Send a copy to", &mut writing.draft.cc, width, &people) } else { person_box(ui, &look, "Send a hidden copy, seen by nobody else", &mut writing.draft.bcc, width, &people) }.changed();
             });
         } else if widgets::small(ui, &look, "Send copies too", look.navigation, look.on_dark).clicked() {
             writing.copies = true;
@@ -671,8 +673,8 @@ impl App {
         let after = 80.0 + 60.0 * look.scale + if writing.draft.quoted.is_empty() { 0.0 } else { 58.0 } + 68.0 * writing.draft.files.len() as f32;
         let name = ui.label(RichText::new("Your email").font(look.bold(18.0)).color(look.on_dark));
         let rows = layout::lines_that_fit(ui, &look, after);
-        let edit = TextEdit::multiline(&mut writing.draft.body).font(look.text(22.0)).text_color(look.ink).margin(Margin::same(20)).desired_rows(rows).desired_width(width);
-        changed |= ui.add(edit).labelled_by(name.id).changed();
+        let page = typing::Page { label: "Your email", named_by: Some(name.id), size: 22.0, margin: 20, rows, width };
+        changed |= typing::page(ui, &look, &page, &mut writing.draft.body).changed();
         if !writing.draft.quoted.is_empty() {
             let mut leave_out = false;
             let what = if writing.draft.answers.is_some() { "The email you are answering goes underneath." } else { "The email you are sending on goes underneath." };
@@ -826,7 +828,7 @@ impl App {
             widgets::words(ui, &look, &format!("{}, with {}", adding.address, found.name));
             self.proof(ui, &found.name, found.how);
         } else {
-            let typed = widgets::field(ui, &look, "Your email address", &mut adding.address, 620.0, true);
+            let typed = typing::line(ui, &look, &Line { finder: Some(&suggest::for_address), ..Line::new("Your email address", 620.0) }, &mut adding.address);
             widgets::field(ui, &look, "Your name, as other people will see it", &mut adding.name, 620.0, true);
             let entered = typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if widgets::button(ui, &look, None, "Next", Style::Main).clicked() || entered {
@@ -975,6 +977,10 @@ impl App {
             self.use_password(password, &ctx);
         }
     }
+}
+
+fn person_box(ui: &mut Ui, look: &Look, label: &str, text: &mut String, width: f32, people: &[companion_mail::Person]) -> egui::Response {
+    typing::line(ui, look, &Line { finder: Some(&|typed| suggest::for_people(typed, people)), ..Line::new(label, width) }, text)
 }
 
 /// People whose name or address begins with what is being typed.

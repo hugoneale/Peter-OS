@@ -139,6 +139,28 @@ pub struct Needs {
     pub page_colours: PageColours,
 }
 
+/// Help with typing, which works in every box.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(default)]
+pub struct Typing {
+    /// A box is shown large, above everything, while it is typed in.
+    pub large: bool,
+    /// Words are offered while typing.
+    pub words: bool,
+    pub spelling: bool,
+    /// Earlier searches and pages are remembered and offered.
+    pub searches: bool,
+    /// What is typed in a search of the internet is sent on while it is being
+    /// typed, to be given ideas. Only when somebody has asked for that.
+    pub live: bool,
+}
+
+impl Default for Typing {
+    fn default() -> Self {
+        Self { large: true, words: true, spelling: true, searches: true, live: false }
+    }
+}
+
 /// The colours of a document while it is being read.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Tint {
@@ -201,6 +223,7 @@ pub struct Settings {
     pub start_mode: StartMode,
     pub reading: Reading,
     pub needs: Needs,
+    pub typing: Typing,
     /// Whether private screens lock as soon as they are left.
     pub lock_on_leaving: bool,
     /// How many quiet minutes a private screen stays open.
@@ -236,6 +259,7 @@ impl Default for Settings {
             start_mode: StartMode::OverWindows,
             reading: Reading::default(),
             needs: Needs::default(),
+            typing: Typing::default(),
             lock_on_leaving: true,
             lock_minutes: 2,
             pin_offered: false,

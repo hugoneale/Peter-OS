@@ -17,3 +17,4 @@ pub mod storage;
 pub mod supervise;
 pub mod web;
 pub mod vault;
+pub mod words;

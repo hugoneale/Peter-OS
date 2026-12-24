@@ -641,7 +641,7 @@ impl App {
                 let text = [&mut money.what, &mut money.amount, &mut money.date].into_iter().nth(which);
                 let width = ui.available_width() - 4.0;
                 if let Some(text) = text {
-                    widgets::field(ui, &look, label, text, width, false);
+                    if which == 0 { widgets::wording(ui, &look, label, text, width, false) } else { widgets::field(ui, &look, label, text, width, false) };
                 }
             });
             if date.is_some() {

@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.6.3-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.6.4-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -208,6 +208,26 @@ In SafeSerf, **Words** shows only the words of a page, in your own letters and
 size, with its links as buttons. Screen readers such as Orca are told what is on a
 web page: its headings, links, buttons and boxes. What is in a password box is never
 read out or passed on.
+
+## Typing
+
+Click any box and it opens large, above everything, with **Close** and a button
+that does what the Enter key does. Boxes on websites open large too, apart from
+passwords and card numbers.
+
+- **Words** are offered while you type. Press one, or press Tab for the first.
+  When nothing is offered, Tab goes on to the next box as usual.
+- **Searches** also offer what you looked for before, your favourites, pages,
+  files and people. Press the cross beside one to have it forgotten.
+- **Spelling**: a word I don't know is underlined in letters and emails. Click on
+  it for better ones, or press **Add to dictionary**. **Check spelling** goes from
+  one to the next.
+- **My dictionary** is in Settings, **Typing and words**. It is one list for
+  everything.
+
+All of this stays on the computer, and nothing is learned from what you write.
+Searches of your email are never kept. **Ideas from the internet** is switched off
+until you ask for it, because it sends what you type to DuckDuckGo as you type.
 
 ## The PIN
 

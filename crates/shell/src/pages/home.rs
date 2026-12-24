@@ -1,11 +1,13 @@
 use super::{devices::kind_icon, files::day};
 use crate::{
+    suggest,
     app::{App, greeting},
     layout,
     pages::settings::Part,
     widgets::{self, Icon},
 };
 use chrono::Local;
+use companion_core::words::Where;
 use companion_core::{
     files::{Item, Search},
     intent::{self, Intent, Page},
@@ -60,7 +62,8 @@ impl App {
     fn home_search(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context) {
         let look = self.look;
         let label = if self.brain.is_connected() { "Ask me anything, or search your files and the internet" } else { "Search your files and the internet, or tell me what to do" };
-        let go = widgets::search(ui, &look, label, &mut self.ask, false);
+        let (files, before) = (&self.files, &self.words.before);
+        let go = widgets::search(ui, &look, label, &mut self.ask, false, &|typed| suggest::for_home(typed, files, before));
         if go {
             let text = std::mem::take(&mut self.ask);
             self.search_everything(&text, ctx);
@@ -71,6 +74,7 @@ impl App {
         if text.trim().is_empty() {
             return self.say("Please type what you need first.");
         }
+        self.searched(Where::Home, text);
         let known = intent::understand(text, intent::today()) != Intent::Unknown;
         let search = Search { text: text.trim().to_lowercase(), ..Search::default() };
         if self.files.iter().any(|item| search.matches(item)) && !known {

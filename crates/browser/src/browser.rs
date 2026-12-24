@@ -1,7 +1,7 @@
 use crate::hands::{self, Held};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use companion_core::{
-    browse::{Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_PAGE_TAB, Key, Login, PageColours, Part, Question, Tab, host},
+    browse::{Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_PAGE_TAB, Key, Login, PageColours, PageBox, Part, Question, Tab, host},
     files::Kind,
     safety,
 };
@@ -302,6 +302,12 @@ impl Browser {
             }
             Command::Reach { tab, part } => drop(self.view(tab).map(|view| self.ask(&view, &format!("companionReach({part})")))),
             Command::Use { tab, part } => drop(self.view(tab).map(|view| self.use_part(&view, part))),
+            Command::Put { tab, part, text, enter } => {
+                let text = serde_json::Value::String(text);
+                if let Some(view) = self.view(tab) {
+                    self.press_after(&view, &format!("companionPut({part}, {text}, {enter})"));
+                }
+            }
             Command::Looks { colours, smallest } => {
                 self.looks.set((colours, smallest));
                 for view in self.pages.borrow().values() {
@@ -416,8 +422,13 @@ impl Browser {
     /// treats it as a real press.
     fn use_part(self: &Rc<Self>, view: &WebView, part: u32) {
         hands::focus(&self.window, view, true);
+        self.press_after(view, &format!("companionUse({part})"));
+    }
+
+    /// Runs something on the page, which answers with the key to press then.
+    fn press_after(&self, view: &WebView, script: &str) {
         let pressed = view.clone();
-        view.evaluate_javascript(&format!("companionUse({part})"), Some(APART), None, gio::Cancellable::NONE, move |answer| {
+        view.evaluate_javascript(script, Some(APART), None, gio::Cancellable::NONE, move |answer| {
             let name = match answer.map(|value| value.to_string()).unwrap_or_default().as_str() {
                 "press" => "Return",
                 "tick" => "space",
@@ -762,6 +773,12 @@ impl Browser {
         let Some(view) = self.pages.borrow().get(&tab).cloned() else { return };
         if let Some(there) = message["box"].as_bool() {
             return tell(&Event::PasswordBox { tab, there });
+        }
+        if message["typing"].is_object() {
+            if let Ok(place) = serde_json::from_value::<PageBox>(message["typing"].clone()) {
+                tell(&Event::Typing { tab, place });
+            }
+            return;
         }
         if message["parts"].is_array() {
             if let Ok(parts) = serde_json::from_value::<Vec<Part>>(message["parts"].clone()) {

@@ -1,4 +1,5 @@
 use crate::{
+    typing,
     app::App,
     layout::{self, Kind, Tile},
     widgets::{self, Icon, Style},
@@ -7,7 +8,7 @@ use companion_core::{
     intent::Page,
     scam::{Done, How, signs},
 };
-use eframe::egui::{Context, Frame, Margin, RichText, Role, Stroke, TextEdit, Ui, ViewportCommand, WidgetInfo};
+use eframe::egui::{Context, Frame, Margin, RichText, Role, Stroke, Ui, ViewportCommand, WidgetInfo};
 
 /// Nothing here is saved, and it is forgotten when the page is left.
 #[derive(Default)]
@@ -86,8 +87,8 @@ impl App {
             _ => "Type what it says, or copy it and press Paste",
         };
         let name = ui.label(RichText::new(label).font(look.bold(20.0)).color(look.on_dark));
-        let edit = TextEdit::multiline(&mut self.scam.text).font(look.text(22.0)).text_color(look.ink).margin(Margin::same(18)).desired_rows(5).desired_width(ui.available_width());
-        let field = ui.add(edit).labelled_by(name.id);
+        let page = typing::Page { label: "What it says", named_by: Some(name.id), size: 22.0, margin: 18, rows: 5, width: ui.available_width() };
+        let field = typing::page(ui, &look, &page, &mut self.scam.text);
         ui.horizontal_wrapped(|ui| {
             if widgets::button(ui, &look, None, "Check it", Style::Main).clicked() {
                 if self.scam.text.trim().is_empty() {

@@ -468,6 +468,10 @@ impl App {
         self.refresh_email();
     }
 
+    pub fn email_people(&self) -> Vec<companion_mail::Person> {
+        self.email.people().to_vec()
+    }
+
     pub fn search_email(&mut self) {
         self.email.searching = !self.email.search.trim().is_empty();
         self.email.part = 0;

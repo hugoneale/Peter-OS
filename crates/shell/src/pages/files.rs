@@ -1,10 +1,12 @@
 use crate::{
+    suggest, typing::{self, Line},
     app::App,
     devices::Screen,
     layout::{self, Kind as Act, Tile},
     widgets::{self, Icon, Style},
 };
 use chrono::{Local, TimeDelta};
+use companion_core::words::Where;
 use companion_core::{
     intent::Page,
     files::{Item, Kind, Search},
@@ -61,7 +63,13 @@ impl App {
             self.device_tiles(ui);
         }
         let width = ui.available_width();
-        widgets::field(ui, &look, "Look for a file. Type a word from its name", &mut self.list.text, width, true);
+        let (files, before) = (&self.files, &self.words.before);
+        let box_ = Line { words: true, finder: Some(&|typed| suggest::for_files(typed, files, before)), done: "Search", ..Line::new("Look for a file. Type a word from its name", width) };
+        let looked = typing::line(ui, &look, &box_, &mut self.list.text);
+        if looked.lost_focus() && !self.list.text.trim().is_empty() {
+            let text = self.list.text.clone();
+            self.searched(Where::Files, &text);
+        }
         if let Some(when) = self.list.base.when {
             let kind = self.list.base.kind.map_or("Files", |kind| match kind {
                 Kind::Document => "Letters and documents",

@@ -19,6 +19,7 @@ pub enum Part {
     Reading,
     Looks,
     Needs,
+    Typing,
     Voice,
     Assistant,
     Privacy,
@@ -27,10 +28,11 @@ pub enum Part {
 }
 
 impl Part {
-    const ALL: [(Self, Icon, &str, &str); 8] = [
+    const ALL: [(Self, Icon, &str, &str); 9] = [
         (Self::Reading, Icon::Eye, "Size and reading", "Bigger writing, clearer letters, your name"),
         (Self::Looks, Icon::Palette, "Colours and pictures", "Theme, background and menu colours"),
         (Self::Needs, Icon::Help, "Seeing, moving and reading", "Shaky hands, a bigger pointer, hearing what I point at"),
+        (Self::Typing, Icon::Keyboard, "Typing and words", "The large typing box, offered words, and my dictionary"),
         (Self::Voice, Icon::Speaker, "Voice and talking", "Reading aloud, and who I sound like"),
         (Self::Assistant, Icon::Assistant, "AI assistant", "Which AI helps you, and what it may see"),
         (Self::Privacy, Icon::Lock, "Privacy and PIN", "Keep your records to yourself"),
@@ -278,6 +280,7 @@ impl App {
             Part::Reading => self.reading_section(ui),
             Part::Looks => self.groups(ui, &[Group::Theme, Group::Background, Group::Menu]),
             Part::Needs => self.needs_section(ui),
+            Part::Typing => self.typing_section(ui),
             Part::Voice => self.voice_section(ui),
             Part::Assistant => self.ai_page(ui),
             Part::Privacy => self.pin_section(ui),

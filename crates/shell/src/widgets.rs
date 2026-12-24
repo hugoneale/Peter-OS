@@ -1,13 +1,16 @@
 //! Large, plainly labelled controls. Each reports its name and role to screen
 //! readers, works from the keyboard and shows a strong outline when focused.
 
-use crate::theme::Look;
+use crate::{
+    theme::Look,
+    typing::{self, Hint, Line},
+};
 use eframe::egui::{
     self, Color32, CornerRadius, Frame, Margin, Painter, Rect, Response, RichText, Role, Sense, Shape, Stroke,
-    StrokeKind, TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
+    StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
     Home,
     Globe,
@@ -393,25 +396,13 @@ pub fn secret(ui: &mut Ui, look: &Look, label: &str, text: &mut String, width: f
     any_field(ui, look, label, text, width, true, true)
 }
 
-fn any_field(ui: &mut Ui, look: &Look, label: &str, text: &mut String, width: f32, dark: bool, hidden: bool) -> Response {
-    ui.vertical(|ui| {
-        // A long label goes onto a second line, and pushes nothing aside.
-        ui.set_max_width(width.max(60.0));
-        ui.spacing_mut().item_spacing.y = 6.0;
-        let ink = if dark { look.on_dark } else { look.ink };
-        let name = ui.label(RichText::new(label).font(look.bold(18.0)).color(ink));
-        let edit = TextEdit::singleline(text)
-            .password(hidden)
-            .font(look.text(22.0))
-            .text_color(look.ink)
-            .margin(Margin::symmetric(16, 14))
-            .desired_width(width);
-        let response = ui.add(edit).labelled_by(name.id);
-        let edge = if response.has_focus() { Stroke::new(4.0, look.warning) } else { Stroke::new(1.5, look.ink_soft) };
-        ui.painter().rect_stroke(response.rect, 6.0, edge, StrokeKind::Outside);
-        response
-    })
-    .inner
+/// For a name or a few words, where words are offered.
+pub fn wording(ui: &mut Ui, look: &Look, label: &str, text: &mut String, width: f32, dark: bool) -> Response {
+    typing::line(ui, look, &Line { dark, words: true, ..Line::new(label, width) }, text)
+}
+
+fn any_field(ui: &mut Ui, look: &Look, label: &str, text: &mut String, width: f32, dark: bool, secret: bool) -> Response {
+    typing::line(ui, look, &Line { dark, secret, ..Line::new(label, width) }, text)
 }
 
 pub fn heading(ui: &mut Ui, look: &Look, text: &str) {
@@ -537,27 +528,31 @@ pub fn tab(ui: &mut Ui, look: &Look, title: &str, here: bool, width: f32) -> (bo
     (response.clicked(), close.clicked())
 }
 
+/// One of the user's own words. Returns whether it is to go.
+pub fn word_tile(ui: &mut Ui, look: &Look, word: &str, width: f32) -> bool {
+    let height = (20.0 * look.scale * 1.3 + 18.0).max(48.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    ui.painter().rect(rect, 9.0, look.surface, Stroke::new(1.5, look.accent_soft), StrokeKind::Inside);
+    let area = Rect::from_min_max(pos2(rect.right() - height, rect.top()), rect.max);
+    let remove = ui.interact(area, ui.scope_id().with(("take out", word)), Sense::click());
+    remove.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Take out {word}")));
+    let mut job = egui::text::LayoutJob::simple_singleline(word.to_owned(), look.bold(20.0), look.ink);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width - height - 16.0);
+    let shown = ui.painter().layout_job(job);
+    ui.painter().galley(pos2(rect.left() + 14.0, rect.center().y - shown.size().y / 2.0), shown, look.ink);
+    cross(ui, area, if remove.hovered() || remove.has_focus() { look.danger } else { look.ink_soft });
+    focus_ring(ui, look, &remove, 9.0);
+    remove.clicked()
+}
+
+pub fn button_width(ui: &Ui, look: &Look, label: &str) -> f32 {
+    ui.painter().layout_no_wrap(label.to_owned(), look.bold(20.0), look.ink).size().x + 50.0
+}
+
 /// Fills the rest of the row.
-pub fn address_box(ui: &mut Ui, look: &Look, text: &mut String, label: &str) -> Response {
-    let edit = TextEdit::singleline(text)
-        .font(look.text(18.0))
-        .text_color(look.ink)
-        .margin(Margin::symmetric(12, 11))
-        .hint_text(RichText::new(label).color(look.ink))
-        .desired_width(ui.available_width() - 6.0);
-    let response = ui.add(edit);
-    ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(label));
-    if response.gained_focus() {
-        // The old address is replaced by whatever is typed next.
-        if let Some(mut state) = egui::text_edit::TextEditState::load(ui.ctx(), response.id) {
-            let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(text.chars().count()));
-            state.cursor.set_char_range(Some(all));
-            state.store(ui.ctx(), response.id);
-        }
-    }
-    let edge = if response.has_focus() { Stroke::new(4.0, look.warning) } else { Stroke::new(1.5, look.ink_soft) };
-    ui.painter().rect_stroke(response.rect, 6.0, edge, StrokeKind::Outside);
-    response
+pub fn address_box(ui: &mut Ui, look: &Look, text: &mut String, label: &str, done: &str, finder: Option<&dyn Fn(&str) -> Vec<Hint>>) -> Response {
+    let words = finder.is_none();
+    typing::line(ui, look, &Line { size: 18.0, inside: true, words, finder, at_once: true, done, ..Line::new(label, ui.available_width() - 6.0) }, text)
 }
 
 /// One line of news with a few answers beside it.
@@ -614,11 +609,11 @@ pub fn row(ui: &mut Ui, look: &Look, icon: Icon, title: &str, about: &str, actio
 }
 
 /// A box as wide as the screen allows, with Search at its end. Returns whether to search.
-pub fn search(ui: &mut Ui, look: &Look, label: &str, text: &mut String, ready: bool) -> bool {
-    let button_width = ui.painter().layout_no_wrap("Search".into(), look.bold(20.0), look.ink).size().x + 50.0;
+pub fn search(ui: &mut Ui, look: &Look, label: &str, text: &mut String, ready: bool, finder: &dyn Fn(&str) -> Vec<Hint>) -> bool {
+    let end = button_width(ui, look, "Search");
     ui.horizontal(|ui| {
-        let width = ui.available_width() - button_width - ui.spacing().item_spacing.x;
-        let typed = field(ui, look, label, text, width, true);
+        let width = ui.available_width() - end - ui.spacing().item_spacing.x;
+        let typed = typing::line(ui, look, &Line { words: true, finder: Some(finder), at_once: true, done: "Search", ..Line::new(label, width) }, text);
         if ready {
             typed.request_focus();
         }

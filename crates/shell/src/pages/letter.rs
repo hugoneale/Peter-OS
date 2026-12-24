@@ -1,10 +1,11 @@
 use crate::{
+    typing,
     app::App,
     layout,
     widgets::{self, Icon, Style},
 };
 use companion_core::{intent::today, letters};
-use eframe::egui::{Margin, TextEdit, Ui};
+use eframe::egui::Ui;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -13,7 +14,7 @@ use std::{
 
 pub struct Letter {
     title: String,
-    text: String,
+    pub text: String,
     path: Option<PathBuf>,
     changed: Option<Instant>,
     trouble: bool,
@@ -61,6 +62,9 @@ impl Letter {
     }
 }
 
+/// The page for writing on, by its name.
+const LETTER: &str = "Your letter";
+
 impl App {
     pub fn letter_page(&mut self, ui: &mut Ui) {
         let look = self.look;
@@ -68,7 +72,7 @@ impl App {
         widgets::heading(ui, &look, "Your letter");
         let width = ui.available_width();
         if letter.path.is_none() {
-            let named = widgets::field(ui, &look, "What is it about? This becomes its name.", &mut letter.title, width, true);
+            let named = widgets::wording(ui, &look, "What is it about? This becomes its name.", &mut letter.title, width, true);
             // The name is used for the file, so wait until it has been finished.
             if named.has_focus() && letter.changed.is_some() {
                 letter.changed = Some(Instant::now());
@@ -86,14 +90,8 @@ impl App {
             "It will save by itself when you start typing."
         };
         let rows = layout::lines_that_fit(ui, &look, 72.0 + 40.0 * look.scale);
-        let edit = TextEdit::multiline(&mut letter.text)
-            .font(look.text(22.0))
-            .text_color(look.ink)
-            .margin(Margin::same(24))
-            .desired_rows(rows)
-            .desired_width(width);
-        let response = ui.add(edit);
-        ui.ctx().accesskit_node_builder(response.id, |node| node.set_label("Your letter"));
+        let page = typing::Page { label: LETTER, named_by: None, size: 22.0, margin: 24, rows, width };
+        let response = typing::page(ui, &look, &page, &mut letter.text);
         if response.changed() {
             letter.changed = Some(Instant::now());
             ui.ctx().request_repaint_after(Duration::from_millis(1600));
@@ -107,6 +105,9 @@ impl App {
                 }
             } else if widgets::button(ui, &look, None, "Read it to me", Style::Plain).clicked() {
                 self.read_aloud(&text);
+            }
+            if widgets::button(ui, &look, None, "Check spelling", Style::Plain).clicked() && !typing::next_mistake(ui.ctx(), LETTER, &text) {
+                self.say("I know every word in your letter.");
             }
             if widgets::button(ui, &look, None, "Print", Style::Plain).clicked() {
                 self.save_letter();

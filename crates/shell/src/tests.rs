@@ -4,7 +4,7 @@ use crate::app::App;
 use companion_core::{
     intent::Page,
     money::Direction,
-    settings::{Profile, Settings},
+    settings::{Profile, Settings, Typing},
     storage::Store,
 };
 use companion_platform::Folders;
@@ -90,7 +90,7 @@ fn press(harness: &mut Harness<'_, App>, label: &str) {
 }
 
 fn ready() -> Settings {
-    Settings { setup_done: true, pin_offered: true, ..Settings::default() }
+    Settings { setup_done: true, pin_offered: true, typing: Typing { large: false, ..Typing::default() }, ..Settings::default() }
 }
 
 #[test]
@@ -544,7 +544,7 @@ fn pictures_of_every_screen() {
         snap(&mut harness, &format!("{profile:?}-letter"));
         use crate::pages::settings::Part;
         let ctx = harness.ctx.clone();
-        for part in [Part::Reading, Part::Looks, Part::Needs, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Starting] {
+        for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Starting] {
             harness.state_mut().open_settings(part, &ctx);
             settle(&mut harness);
             snap(&mut harness, &format!("{profile:?}-Settings-{part:?}"));
@@ -1065,10 +1065,16 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
     for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam] {
         all.push((format!("{page:?}"), Box::new(move |app, ctx| app.go(page, ctx))));
     }
-    for part in [Part::Reading, Part::Looks, Part::Needs, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Starting] {
+    for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Starting] {
         all.push((format!("Settings-{part:?}"), Box::new(move |app, ctx| app.open_settings(part, ctx))));
     }
-    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::AddAi] {
+    all.push(("Sheet-Typing".into(), Box::new(|app, ctx| {
+        app.words.before.searched(companion_core::words::Where::Home, "Letters to the council", chrono::Utc::now());
+        app.go(Page::Home, ctx);
+        app.ask = "Write a let".into();
+        crate::typing::open(ctx, "Search your files and the internet, or tell me what to do");
+    })));
+    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi] {
         all.push((format!("Sheet-{sheet:?}").replace(['(', ')'], ""), Box::new(move |app, ctx| {
             app.go(Page::Settings, ctx);
             app.open_sheet(sheet);
@@ -1427,4 +1433,183 @@ fn a_connected_service_is_only_asked_after_a_yes() {
     // It is still there next time.
     drop(h);
     assert_eq!(computer.open().state().links.all.list.len(), 1);
+}
+
+/// The picture of a screen, for looking at by hand.
+fn keep(h: &mut Harness<'_, App>, name: &str) {
+    if let Ok(folder) = std::env::var("SCREENS") {
+        std::fs::create_dir_all(&folder).unwrap();
+        h.render().unwrap().save(format!("{folder}/{name}.png")).unwrap();
+    }
+}
+
+#[test]
+fn boxes_are_shown_large_with_words_and_earlier_searches() {
+    use egui::accesskit::Role;
+    let computer = Computer::new(Settings { typing: Typing::default(), ..ready() });
+    let mut h = computer.open();
+    let label = "Search your files and the internet, or tell me what to do";
+    h.state_mut().searched(companion_core::words::Where::Home, "Garden centre opening times");
+    let write = |h: &mut Harness<'_, App>, text: &str| {
+        h.event(egui::Event::Text(text.to_owned()));
+        h.run_steps(4);
+    };
+    h.get_by_role_and_label(Role::TextInput, label).click();
+    h.run_steps(6);
+    assert!(h.query_by_role_and_label(Role::Button, "Close").is_some(), "no large box");
+    assert!(h.query_by_role_and_label(Role::Button, "Garden centre opening times. Asked before").is_some());
+    write(&mut h, "Where is the gard");
+    keep(&mut h, "typing-1-words");
+    assert!(h.query_by_role_and_label(Role::Button, "Put in garden").is_some());
+    h.key_press(egui::Key::Tab);
+    h.run_steps(4);
+    assert_eq!(h.state().ask, "Where is the garden ");
+    // Pressing a word goes on with the same writing.
+    write(&mut h, "cent");
+    press(&mut h, "Put in centre");
+    write(&mut h, "x");
+    assert_eq!(h.state().ask, "Where is the garden centre x");
+    press(&mut h, "Clear");
+    write(&mut h, "gard");
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(3);
+    assert_eq!(h.state().ask, "Garden centre opening times");
+    press(&mut h, "Close");
+    assert!(h.query_by_role_and_label(Role::Button, "Close").is_none());
+    assert_eq!(h.state().ask, "Garden centre opening times");
+    // The large button does what Enter does.
+    h.get_by_role_and_label(Role::TextInput, label).click();
+    h.run_steps(6);
+    press(&mut h, "Clear");
+    write(&mut h, "Open My Files");
+    press(&mut h, "Search  (Enter)");
+    assert!(h.query_by_role_and_label(Role::Button, "Close").is_none());
+    assert_eq!(h.state().page, Page::Files);
+
+    // With nothing to offer, Tab goes on to the next box.
+    h.state_mut().open_sheet(crate::sheets::Sheet::AddLink);
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::TextInput, "What to call it").click();
+    h.run_steps(6);
+    write(&mut h, "Library");
+    h.key_press(egui::Key::Tab);
+    h.run_steps(6);
+    write(&mut h, "https://");
+    keep(&mut h, "typing-2-next-box");
+    assert!(h.query_by_role_and_label(Role::TextInput, "What to call it").is_some_and(|node| node.value().as_deref() == Some("Library")));
+    assert!(h.query_all_by_label_contains("Its address").count() > 0 && h.query_by_role_and_label(Role::Button, "Done  (Enter)").is_some());
+}
+
+#[test]
+fn spelling_is_marked_and_words_can_be_added() {
+    use egui::accesskit::Role;
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    h.state_mut().new_letter(&ctx);
+    h.run_steps(4);
+    let text = |h: &Harness<'_, App>| h.state().letter.as_ref().unwrap().text.clone();
+    h.state_mut().letter.as_mut().unwrap().text = "Dear Sir, I hvae a Zumbafit class. The zumbafit is good.".into();
+    h.run_steps(3);
+    press(&mut h, "Check spelling");
+    keep(&mut h, "typing-3-spelling");
+    press(&mut h, "Put in have");
+    assert!(text(&h).starts_with("Dear Sir, I have a"), "{}", text(&h));
+    press(&mut h, "Check spelling");
+    press(&mut h, "Add to dictionary");
+    assert_eq!(h.state().words.own.0, ["zumbafit"]);
+    press(&mut h, "Check spelling");
+    assert_eq!(h.state().caption(), "I know every word in your letter.");
+    // Tab finishes a word while writing.
+    h.state_mut().letter.as_mut().unwrap().text = String::new();
+    h.get_by_role_and_label(Role::MultilineTextInput, "Your letter").click();
+    h.run_steps(4);
+    h.event(egui::Event::Text("Thank you and happy birt".into()));
+    h.run_steps(4);
+    keep(&mut h, "typing-4-letter");
+    h.key_press(egui::Key::Tab);
+    h.run_steps(4);
+    assert_eq!(text(&h), "Thank you and happy birthday ");
+    // The dictionary is there again the next time.
+    drop(h);
+    assert_eq!(computer.open().state().words.own.0, ["zumbafit"]);
+}
+
+#[test]
+fn every_box_is_offered_what_belongs_in_it() {
+    use crate::suggest::{Live, for_address, for_home, for_people, for_web};
+    use companion_core::words::{Before, Where};
+    let titles = |list: Vec<crate::typing::Hint>| list.into_iter().map(|hint| hint.title).collect::<Vec<_>>();
+    assert_eq!(titles(for_address("margaret@bt")), ["margaret@btinternet.com", "margaret@btopenworld.com"]);
+    assert!(for_address("margaret").is_empty() && for_address("margaret@gmail.com").is_empty());
+    let person = |name: &str, address: &str| companion_mail::Person { name: name.into(), address: address.into() };
+    let people = [person("Anne Smith", "anne@example.org"), person("Dr Patel", "surgery@example.org")];
+    assert_eq!(for_people("Anne Smith <anne@example.org>, pat", &people)[0].text, "Anne Smith <anne@example.org>, Dr Patel <surgery@example.org>");
+    assert!(for_people("anne@example.org", &people).is_empty());
+    let mut before = Before::default();
+    before.searched(Where::Web, "news for gardeners", chrono::Utc::now());
+    before.visited("Newsagents near me", "https://www.example.org/shops", chrono::Utc::now());
+    assert_eq!(titles(for_web("news", &before, &Default::default(), &Live::default())), ["news for gardeners", "BBC News", "Newsagents near me"]);
+    assert_eq!(titles(for_home("money", &[], &before)), ["Open My Money"]);
+}
+
+#[test]
+#[ignore = "needs a display and the test pages"]
+fn a_box_on_a_website_is_shown_large_too() {
+    use egui::accesskit::Role;
+    let computer = Computer::new(Settings { typing: Typing::default(), ..ready() });
+    let mut h = computer.open_with_web(true);
+    let ctx = h.ctx.clone();
+    fn until(h: &mut Harness<'_, App>, what: &str, done: impl Fn(&Harness<'_, App>) -> bool) {
+        for _ in 0..200 {
+            std::thread::sleep(Duration::from_millis(30));
+            h.run_steps(1);
+            if done(h) {
+                return;
+            }
+        }
+        panic!("never: {what}. {:?}", h.state().web.outline);
+    }
+    let there = |h: &Harness<'_, App>, text: &str| h.state().web.outline.iter().any(|part| part.text.starts_with(text));
+    let tap = |h: &mut Harness<'_, App>, name: &str| {
+        let at = h.state().web.outline.iter().find(|part| part.text == name && part.kind != companion_core::browse::PartKind::Words).unwrap().at;
+        let page = h.get_by_role_and_label(Role::Group, "Web page").rect();
+        let pos = page.min + egui::vec2((at[0] + at[2]) / 2.0 * page.width(), (at[1] + at[3]) / 2.0 * page.height());
+        h.event(egui::Event::PointerMoved(pos));
+        h.run_steps(2);
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+            h.run_steps(2);
+        }
+    };
+    let open = |h: &Harness<'_, App>| h.query_by_role_and_label(Role::Button, "Close").is_some();
+    h.state_mut().visit("https://garden.test/type.html", &ctx);
+    until(&mut h, "the page", |h| there(h, "Find a plant"));
+    until(&mut h, "its picture", |h| !h.state().web.outline.is_empty() && h.query_by_label("Opening the page…").is_none());
+    // Card numbers and passwords stay in the page.
+    for private in ["Card number", "Password"] {
+        tap(&mut h, private);
+        for _ in 0..25 {
+            std::thread::sleep(Duration::from_millis(20));
+            h.run_steps(1);
+        }
+        assert!(!open(&h), "{private}");
+    }
+    tap(&mut h, "Search the shop");
+    until(&mut h, "the large box", open);
+    h.event(egui::Event::Text("pink ros".into()));
+    h.run_steps(4);
+    keep(&mut h, "typing-5-website");
+    until(&mut h, "the page hears it", |h| there(h, "Heard pink ros"));
+    h.get_by_role_and_label(Role::Button, "Put in rose");
+    press(&mut h, "Put in rose");
+    until(&mut h, "the page hears the word", |h| there(h, "Heard pink rose"));
+    press(&mut h, "Search  (Enter)");
+    until(&mut h, "the next page", |h| there(h, "Seeds"));
+    assert!(!open(&h));
+    assert!(h.state().web.page().unwrap().address.contains("seeds.html?q=pink+rose"), "{}", h.state().web.page().unwrap().address);
+    // A site that asks for a password is not written down.
+    assert!(h.state().words.before.visits.is_empty());
 }

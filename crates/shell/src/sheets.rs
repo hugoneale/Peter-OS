@@ -32,6 +32,7 @@ pub enum Sheet {
     AddBank,
     FindEmail,
     EmailFolders,
+    Dictionary,
 }
 
 impl Sheet {
@@ -76,6 +77,7 @@ impl App {
             Sheet::Money => (self.money_form_title(), 960.0),
             Sheet::AddBank => ("A bank that is not here".into(), 700.0),
             Sheet::FindEmail => ("Look for an email".into(), 700.0),
+            Sheet::Dictionary => ("My dictionary".into(), 860.0),
             Sheet::EmailFolders => ("All your folders".into(), 900.0),
         }
     }
@@ -142,6 +144,7 @@ impl App {
             Sheet::Money => self.money_form(ui),
             Sheet::AddBank => self.add_bank(ui),
             Sheet::FindEmail => self.find_email(ui),
+            Sheet::Dictionary => self.dictionary_sheet(ui),
             Sheet::EmailFolders => self.folder_list(ui),
         }
     }

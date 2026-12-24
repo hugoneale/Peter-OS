@@ -159,6 +159,28 @@
     return kind === 'Tick' || kind === 'List' ? 'tick' : 'press';
   };
 
+  // ---- The box being typed in, which is also shown large ----
+  let typing = [];
+  const LINES = ['text', 'search', 'email', 'url', 'tel'];
+  const pressed = (box) => {
+    if (box?.tagName !== 'INPUT' || !LINES.includes(box.type) || box.readOnly || box.disabled) return;
+    const hints = `${box.autocomplete} ${box.name} ${box.id} ${box.inputMode}`.toLowerCase();
+    if (/(^|\W|_)(cc-|card|cvv|cvc|security|sort|account|one-time|otp|pin|passcode|password|iban)/.test(hints)) return;
+    const id = typing.push(box) - 1;
+    const search = box.type === 'search' || box.getAttribute('role') === 'combobox' || box.enterKeyHint === 'search' || !!box.closest('[role=search]') || /search|(^|\W)q(\W|$)/.test(hints);
+    const words = ['text', 'search'].includes(box.type) && !/user|login|email|code|number|numeric|decimal|phone|post|zip/.test(hints);
+    tell({ typing: { id, label: nameOf(box), text: box.value, search, words } });
+  };
+  // Just after the page has done whatever it does when the box is pressed.
+  document.addEventListener('click', (e) => e.isTrusted && setTimeout(() => pressed(document.activeElement?.shadowRoot?.activeElement || document.activeElement), 60), true);
+  window.companionPut = (id, text, enter) => {
+    const box = typing[id];
+    if (!box?.isConnected) return '';
+    if (box.value !== text) put(box, text);
+    if (enter) box.focus();
+    return enter ? 'press' : '';
+  };
+
   // ---- Colours for people who need them ----
   const RULES = {
     stronger: '*:not(img,video,canvas,svg,svg *,picture){color:#000!important;background-color:#fff!important;border-color:#000!important;text-shadow:none!important}a[href],a[href] *{color:#00309a!important;text-decoration:underline!important}',

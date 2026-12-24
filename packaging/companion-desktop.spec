@@ -31,6 +31,7 @@ install -Dm755 %{companion_source}/target/release/CompanionDesktop %{buildroot}%
 install -Dm755 %{companion_source}/target/release/companion-safeserf %{buildroot}%{_libexecdir}/companion-desktop/companion-safeserf
 install -Dm644 %{companion_source}/packaging/companion-desktop.desktop %{buildroot}%{_datadir}/applications/companion-desktop.desktop
 install -Dm644 %{companion_source}/assets/icon.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/companion-desktop.png
+install -Dm644 %{companion_source}/crates/core/data/ABOUT.md %{buildroot}%{_datadir}/licenses/companion-desktop/words.md
 install -Dm644 %{companion_source}/assets/AtkinsonHyperlegible-OFL.txt %{buildroot}%{_datadir}/licenses/companion-desktop/AtkinsonHyperlegible-OFL.txt
 
 for font in OpenDyslexic LiberationSans; do

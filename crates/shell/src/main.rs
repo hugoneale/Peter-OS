@@ -18,7 +18,9 @@ mod pages;
 mod paper;
 mod reader;
 mod sheets;
+mod suggest;
 mod theme;
+mod typing;
 mod web;
 mod widgets;
 
