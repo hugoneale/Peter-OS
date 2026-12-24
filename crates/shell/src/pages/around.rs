@@ -124,7 +124,7 @@ impl App {
                 format!("{strength}, {more}")
             })
             .collect();
-        let tiles: Vec<Tile> = list.iter().zip(&abouts).map(|(network, about)| Tile { icon: Some(if network.needs_password { Icon::Lock } else { Icon::Wireless }), title: &network.name, about, kind: if network.here { Kind::Now("Connected") } else { Kind::Action("Join") } }).collect();
+        let tiles: Vec<Tile> = list.iter().zip(&abouts).map(|(network, about)| Tile { icon: Some(if network.needs_password { Icon::Lock } else { Icon::Wifi }), title: &network.name, about, kind: if network.here { Kind::Now("Connected") } else { Kind::Action("Join") } }).collect();
         if let Some(index) = layout::tiles(ui, &look, 270.0, 4, &tiles) {
             let network = self.around.found[start + index].clone();
             if network.here {

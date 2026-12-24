@@ -1257,6 +1257,42 @@ fn games_are_played_with_the_mouse_or_the_keys_and_kept() {
     }
     assert!(harness.state().games.kept.search.as_ref().unwrap().is_done());
 
+    ask(&mut harness, "jumbled words");
+    settle(&mut harness);
+    press(&mut harness, "Make it and play");
+    settle(&mut harness);
+    let words: Vec<(String, String)> = harness.state().games.kept.jumble.iter().map(|one| (one.word.clone(), one.mixed.clone())).collect();
+    for (at, (word, mixed)) in words.iter().enumerate() {
+        let spaced = mixed.chars().map(String::from).collect::<Vec<_>>().join(" ");
+        while harness.query_by_label_contains(&format!("The word from {spaced}.")).is_none() {
+            press(&mut harness, "Next page ›");
+            settle(&mut harness);
+        }
+        if at == 0 {
+            press(&mut harness, &format!("Give me a letter of {mixed}"));
+            settle(&mut harness);
+        }
+        harness.get_by_label_contains(&format!("The word from {spaced}.")).click();
+        harness.run_steps(2);
+        harness.event(egui::Event::Text(word.to_lowercase()));
+        settle(&mut harness);
+        assert!(harness.state().games.kept.jumble[at].is_right(), "{word}");
+    }
+
+    ask(&mut harness, "matching pairs");
+    settle(&mut harness);
+    press(&mut harness, "Make it and play");
+    settle(&mut harness);
+    let cards = harness.state().games.kept.pairs.clone().unwrap().cards;
+    for one in 0..cards.len() {
+        let same = (one + 1..cards.len()).find(|other| cards[*other] == cards[one]);
+        for card in same.into_iter().flat_map(|same| [one, same]) {
+            press(&mut harness, &format!("Card {}. Face down", card + 1));
+            settle(&mut harness);
+        }
+    }
+    assert!(harness.state().games.kept.pairs.as_ref().unwrap().found.iter().all(|found| *found));
+
     // Closed in the middle, and still there afterwards.
     ask(&mut harness, "matching pairs");
     settle(&mut harness);

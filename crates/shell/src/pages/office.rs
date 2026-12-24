@@ -332,7 +332,7 @@ impl App {
             let id = Id::unique("what the box holds");
             let edit = egui::TextEdit::singleline(&mut text).id(id).font(look.text(20.0)).text_color(look.ink).background_color(look.surface).margin(egui::Margin::symmetric(12, 9)).desired_width(ui.available_width() - 60.0);
             let shown = ui.add(edit).labelled_by(label.id);
-            widgets::focus_ring(ui, &look, &shown, 6.0);
+            widgets::box_edge(ui, &look, &shown);
             if shown.changed() {
                 work.holds = Some(text.clone());
             }

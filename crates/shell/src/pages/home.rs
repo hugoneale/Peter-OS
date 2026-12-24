@@ -234,7 +234,7 @@ impl App {
             notices.push((sort_icon(event.sort), event.title.clone(), about, Some(To::Day(date))));
         }
         if self.around.is_cut_off() {
-            notices.push((Icon::Wireless, "The internet is not working".into(), "See what can be done".into(), Some(To::Part(Part::Around))));
+            notices.push((Icon::Wifi, "The internet is not working".into(), "See what can be done".into(), Some(To::Part(Part::Around))));
         }
         if let Some(percent) = self.low_battery() {
             notices.push((Icon::Power, "Plug in the computer".into(), format!("The battery is at {percent}%"), None));

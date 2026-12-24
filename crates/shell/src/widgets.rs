@@ -41,7 +41,9 @@ pub enum Icon {
     Headphones,
     Keyboard,
     Mouse,
+    /// Bluetooth.
     Wireless,
+    Wifi,
     Film,
     Music,
     Backup,
@@ -131,6 +133,13 @@ impl Icon {
                 line(&[(0.5, 0.2), (0.5, 0.4)]);
             }
             Self::Wireless => line(&[(0.26, 0.3), (0.74, 0.7), (0.5, 0.92), (0.5, 0.08), (0.74, 0.3), (0.26, 0.7)]),
+            Self::Wifi => {
+                dot(0.5, 0.82, 0.08);
+                for reach in [0.24_f32, 0.42, 0.6] {
+                    let arc: Vec<(f32, f32)> = (0..=8).map(|step| (-0.78 + step as f32 * 0.195).sin_cos()).map(|(x, y)| (0.5 + x * reach, 0.82 - y * reach)).collect();
+                    line(&arc);
+                }
+            }
             Self::Film => {
                 frame(0.06, 0.18, 0.88, 0.64);
                 painter.add(Shape::convex_polygon(vec![at(0.4, 0.34), at(0.4, 0.66), at(0.66, 0.5)], colour, Stroke::NONE));
@@ -359,6 +368,12 @@ fn colours(look: &Look, style: Style) -> (Color32, Color32) {
         Style::Danger => (look.danger, Color32::WHITE),
         Style::Bold => (Color32::BLACK, Color32::WHITE),
     }
+}
+
+/// The edge that shows where a box for writing is, and that it is being written in.
+pub fn box_edge(ui: &Ui, look: &Look, response: &Response) {
+    let edge = if response.has_focus() { Stroke::new(4.0, look.warning) } else { Stroke::new(2.0, look.accent_soft) };
+    ui.painter().rect_stroke(response.rect, 6.0, edge, StrokeKind::Outside);
 }
 
 pub fn focus_ring(ui: &Ui, look: &Look, response: &Response, radius: f32) {
@@ -871,7 +886,7 @@ pub fn title(ui: &mut Ui, look: &Look, text: &str) {
 
 fn title_and<R>(ui: &mut Ui, look: &Look, title: &str, wide: f32, end: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
-        let room = ui.available_width() - wide - 10.0;
+        let room = ui.available_width() - wide - ui.spacing().item_spacing.x;
         ui.allocate_ui_with_layout(vec2(room.max(60.0), 0.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.set_min_width(room.max(60.0));
             let name = ui.label(RichText::new(title).font(look.bold(22.0)).color(look.ink));

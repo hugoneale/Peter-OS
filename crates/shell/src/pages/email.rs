@@ -964,7 +964,8 @@ impl App {
         widgets::field(ui, &look, "Your name, as other people will see it", &mut about.name, 520.0, true);
         let name = ui.label(RichText::new("Words to put at the end of every email").font(look.bold(18.0)).color(look.on_dark));
         let edit = TextEdit::multiline(&mut about.ending).font(look.text(20.0)).text_color(look.ink).margin(Margin::same(14)).desired_rows(3).desired_width(520.0);
-        ui.add(edit).labelled_by(name.id);
+        let shown = ui.add(edit).labelled_by(name.id);
+        widgets::box_edge(ui, &look, &shown);
         let address = about.address.clone();
         ui.horizontal_wrapped(|ui| {
             if widgets::button(ui, &look, None, "Save", Style::Main).clicked() {

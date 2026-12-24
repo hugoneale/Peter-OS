@@ -231,8 +231,7 @@ pub fn line(ui: &mut Ui, look: &Look, line: &Line, text: &mut String) -> Respons
         if line.inside && response.gained_focus() {
             select(&ctx, id, text, 0..text.len());
         }
-        let edge = if response.has_focus() { Stroke::new(4.0, look.warning) } else { Stroke::new(2.0, look.accent_soft) };
-        ui.painter().rect_stroke(response.rect, 6.0, edge, StrokeKind::Outside);
+        widgets::box_edge(ui, look, &response);
         if response.clicked() || response.changed() && response.has_focus() {
             typist(&ctx, |typist| {
                 if typist.choices.large {
@@ -546,6 +545,7 @@ pub fn page(ui: &mut Ui, look: &Look, page: &Page, text: &mut String) -> Respons
         .layouter(&mut layouter);
     let output = keep_focus(&ctx, id, over, || edit.show(ui));
     let mut response = output.response.response;
+    widgets::box_edge(ui, look, &response);
     match page.named_by {
         Some(name) => response = response.labelled_by(name),
         None => drop(ctx.accesskit_node_builder(id, |node| node.set_label(page.label))),

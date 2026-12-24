@@ -146,6 +146,7 @@ impl App {
             let edit = egui::TextEdit::multiline(&mut kept.own).font(look.text(22.0)).text_color(look.ink).background_color(look.surface).desired_width(f32::INFINITY).desired_rows(4).margin(vec2(14.0, 10.0));
             let edit = ui.add(edit);
             edit.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Your own words"));
+            widgets::box_edge(ui, &look, &edit);
         }
         if let Some(wrong) = self.games.wrong {
             widgets::words(ui, &look, wrong);
@@ -804,6 +805,7 @@ impl App {
                         let edit = egui::TextEdit::singleline(&mut one.typed).font(look.bold(22.0)).text_color(look.ink).background_color(look.surface).desired_width(room - 24.0).margin(vec2(12.0, 10.0));
                         let edit = ui.add(edit);
                         edit.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, format!("The word from {}. {clue}", spaced.join(" "))));
+                        widgets::box_edge(ui, &look, &edit);
                         changed |= edit.changed();
                         if !right && widgets::named_button(ui, &look, "A letter", &format!("Give me a letter of {}", one.mixed), Style::Outline).clicked() {
                             one.help = (one.help + 1).min(one.word.chars().count());
