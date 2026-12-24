@@ -3090,3 +3090,40 @@ fn quick_typing_is_not_lost() {
     settle(&mut harness);
     assert_eq!(harness.state().ask, "letter to the council");
 }
+
+/// With no room on the disk, a letter stays where it is until it can be saved.
+#[test]
+fn a_letter_that_cannot_be_saved_is_not_lost() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    h.state_mut().new_letter(&ctx);
+    settle(&mut h);
+    // A file where the folder should be stops anything being saved in it.
+    let folder = computer.dir.path().join("Documents/Companion Letters");
+    let _ = fs::remove_dir_all(&folder);
+    fs::write(&folder, b"in the way").unwrap();
+    h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, "Your letter").click();
+    h.run_steps(2);
+    h.event(egui::Event::Text("The gate is broken.".into()));
+    settle(&mut h);
+    let ours = |h: &Harness<'_, App>| h.state().letter.as_ref().is_some_and(|letter| letter.text().contains("The gate is broken."));
+    for place in ["SafeSerf", "My Files", "Documents"] {
+        press(&mut h, place);
+        settle(&mut h);
+        assert!(ours(&h), "{place}");
+    }
+    h.state_mut().new_letter(&ctx);
+    settle(&mut h);
+    assert!(ours(&h));
+    press(&mut h, "Turn off");
+    press(&mut h, "Yes, turn off");
+    settle(&mut h);
+    assert!(ours(&h) && h.state().caption().contains("so I have stayed here"), "{}", h.state().caption());
+    fs::remove_file(&folder).unwrap();
+    press(&mut h, "Finish");
+    settle(&mut h);
+    assert!(h.state().letter.is_none());
+    let saved = fs::read_dir(&folder).unwrap().flatten().next().unwrap().path();
+    assert!(fs::read_to_string(saved).unwrap().contains("The gate is broken."));
+}

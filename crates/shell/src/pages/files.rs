@@ -332,6 +332,9 @@ impl App {
     pub fn open_item(&mut self, item: &Item, ctx: &eframe::egui::Context) {
         let ours = item.path.parent().is_some_and(|folder| folder.ends_with("Companion Letters"));
         if ours && item.path.extension().is_some_and(|ext| ext == "txt") {
+            if self.holds_letter(ctx) {
+                return;
+            }
             if let Ok(text) = letters::load(&item.path) {
                 self.go(companion_core::intent::Page::Documents, ctx);
                 self.letter = Some(super::letter::Letter::opened(item.path.clone(), text));

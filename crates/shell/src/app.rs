@@ -137,6 +137,8 @@ pub struct App {
     pub touch: Option<crate::pages::touch::Touch>,
     pub devices: Devices,
     pub letter: Option<Letter>,
+    /// The user knows that their letter could not be saved.
+    pub told_unsaved: bool,
     /// Letters, spreadsheets and slides, by LibreOffice's engine.
     pub desk: crate::office::Desk,
     pub player: crate::player::Player,
@@ -252,6 +254,7 @@ impl App {
             scratch,
             devices: Devices::new(ctx, store.load("backup").0),
             letter: None,
+            told_unsaved: false,
             desk: crate::office::Desk::new(data.join("office"), web),
             games: crate::games::Games::new(&store),
             player: crate::player::Player::new(&store, data.join("stills"), web),
@@ -445,6 +448,9 @@ impl App {
     }
 
     pub fn go(&mut self, page: Page, ctx: &egui::Context) {
+        if self.stays_for_work() {
+            return;
+        }
         if self.aloud.is_reading() {
             self.stop_reading();
         }
@@ -456,7 +462,8 @@ impl App {
         if page == Page::Player {
             self.player.open = self.player.on.as_ref().is_some_and(|on| !on.ended && on.trouble.is_none());
         }
-        if page == Page::Documents || page == Page::Files {
+        // A letter that could not be saved is still there to go back to.
+        if (page == Page::Documents || page == Page::Files) && !self.letter_is_unsaved() {
             self.letter = None;
         }
         self.photos.close();
@@ -566,7 +573,47 @@ impl App {
         self.note(Task::Web(topic.to_owned()), format!("looking on the internet for “{}”", topic.trim()));
     }
 
+    /// The same for a document, spreadsheet or slides. The engine keeps trying to
+    /// save it for as long as it is open.
+    fn stays_for_work(&mut self) -> bool {
+        if self.told_unsaved || !self.desk.work.as_ref().is_some_and(|work| work.trouble) {
+            return false;
+        }
+        self.told_unsaved = true;
+        self.say("The newest changes here are not saved, because the disk may be full, so I have stayed. Print it, or press the same button again to go without them.");
+        true
+    }
+
+    fn letter_is_unsaved(&self) -> bool {
+        self.letter.as_ref().is_some_and(Letter::needs_saving)
+    }
+
+    /// Goes back to a letter that could not be saved, so that nothing else takes its place.
+    pub fn holds_letter(&mut self, ctx: &egui::Context) -> bool {
+        self.save_letter();
+        if !self.letter_is_unsaved() {
+            return false;
+        }
+        self.go(Page::Documents, ctx);
+        self.say("Your last letter is not saved yet, because the disk may be full. Here it is. Make some room, or print it, and then press Finish.");
+        true
+    }
+
+    /// The first time somebody leaves with a letter that could not be saved, they
+    /// are told. The second time they may go without it.
+    fn stays_for_letter(&mut self, ctx: &egui::Context) -> bool {
+        if self.told_unsaved || !self.holds_letter(ctx) {
+            return false;
+        }
+        self.told_unsaved = true;
+        self.say("Your letter is not saved, because the disk may be full, so I have stayed here. Print it, or press the same button again to go without it.");
+        true
+    }
+
     pub fn new_letter(&mut self, ctx: &egui::Context) {
+        if self.holds_letter(ctx) {
+            return;
+        }
         self.go(Page::Documents, ctx);
         self.letter = Some(Letter::new(letters::template(&self.settings.name, intent::today())));
         self.say("I have started a letter for you. Replace the words in brackets with your own. It saves by itself.");
@@ -583,6 +630,7 @@ impl App {
         };
         match letter.save(&folder) {
             Ok(path) => {
+                self.told_unsaved = false;
                 let title = letter.title().to_owned();
                 self.note(Task::Letter(path), format!("writing a letter called “{title}”"));
             }
@@ -600,6 +648,7 @@ impl App {
         };
         let mut text = format!("You were {}.", last.doing);
         match last.task {
+            Task::Letter(_) if self.holds_letter(ctx) => return,
             Task::Letter(path) => match letters::load(&path) {
                 Ok(words) => {
                     self.go(Page::Documents, ctx);
@@ -1502,6 +1551,7 @@ impl App {
             return;
         }
         match dialog {
+            Dialog::ReturnToWindows | Dialog::TurnOff if self.stays_for_work() || self.stays_for_letter(ctx) => {}
             Dialog::ReturnToWindows => {
                 if picked == 1 && !self.set_start(false, StartMode::OverWindows, ctx) {
                     return;

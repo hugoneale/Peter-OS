@@ -562,6 +562,7 @@ impl App {
                 work.trouble = !ok;
                 if ok {
                     work.fresh = false;
+                    self.told_unsaved = false;
                 } else {
                     work.changed = Some(Instant::now() + Duration::from_secs(20));
                     self.say("I could not save this. The disk may be full. Please leave it open, and I will keep trying.");
