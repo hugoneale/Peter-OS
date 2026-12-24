@@ -14,7 +14,8 @@ Small releases, each usable on its own.
 | 0.6.2 (done) | Every screen laid out again. Blocks across the width instead of long rows, less scrolling, one pop-up at a time that remembers where you were, your own size and spacing, and no gaps or squashed parts at any window size. The AI connections screen is the pattern: a grid of companies, each showing in words and a sign whether it is connected and chosen |
 | 0.6.3 (done) | One shared layer under every screen for layout, reading aloud, screen readers and other needs, including web pages. AI connections by MCP, always behind the same question. Context managers: passive for what is on the screen, active for what the AI looks up |
 | 0.6.4 (done) | Typing help that works everywhere, from the address bar to letters. Pressing any text box opens it in full, in very large type, on top of everything, with big Enter and Close buttons. Suggested words, a list of suggestions under every search, and Tab to accept one. One dictionary for the whole app |
-| 0.7 | Weather and a weather journal. News. Calendar and reminders, with what is coming up shown on Home. Simple photo editor |
+| 0.7 (done) | Weather from the Met Office and a weather journal that can be printed. News from four outlets. Both shown on Home |
+| 0.7.1 | Calendar and reminders, with what is coming up shown on Home. Simple photo editor |
 | 0.8 | Letters, spreadsheets and slides, on LibreOffice's engine behind our own simple screens |
 | 0.9 | Trusted helper, video calls, and simple controls for Wi-Fi and volume |
 | 0.10 | Add-on store with the first four guides |
@@ -86,13 +87,16 @@ here, Companion says so plainly instead of opening another program unasked.
 
 ## 0.7 News
 
+Before Companion is ever sold, each outlet has to be asked: their lists are for
+personal use only.
+
 - Headlines from BBC News and other outlets, chosen by the user, with a short
   summary, the time and the name of the outlet. The full story opens in SafeSerf.
 - Larger writing, read aloud, and no adverts or pop-ups in the list.
 - Each outlet's rules for using its headlines are checked before it is included,
   and again before Companion is sold.
 
-## 0.5 and 0.7 Notifications and upcoming
+## 0.5 and 0.7.1 Notifications and upcoming
 
 The panel is on Home from 0.3 and shows things about the computer. Email adds new
 messages from people the user knows. The calendar adds appointments, birthdays and

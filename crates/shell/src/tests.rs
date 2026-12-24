@@ -1058,13 +1058,76 @@ fn a_scam_is_noticed_and_nothing_is_called_safe() {
 }
 
 /// Every place and pop-up, as (its name, how to get there).
+/// Made-up weather and made-up news.
+fn some_weather_and_news(app: &mut App) {
+    use chrono::{Duration, Utc};
+    use companion_core::{intent::today, weather::{Day, Forecast, Hour, Reading, towns}};
+    use companion_feeds::news::{Outlet, Story};
+    let place = towns("Leeds").remove(0);
+    let day = |ahead: i64| {
+        let at = ahead as usize;
+        Day {
+            date: today() + Duration::days(ahead),
+            code: [12, 3, 1, 15, 24, 8, 29][at],
+            night_code: Some(0),
+            high: Some([6.4, 8.0, 9.2, 7.1, 1.8, 4.0, 11.0][at]),
+            low: Some([1.2, 2.0, -1.0, 4.4, -3.6, 0.2, 5.0][at]),
+            chance: Some([70.0, 20.0, 5.0, 95.0, 80.0, 30.0, 60.0][at]),
+            rain: Some([3.2, 0.2, 0.0, 14.6, 5.0, 0.4, 8.8][at]),
+            wind: Some(12.0 + at as f64),
+            gust: Some(24.0),
+            from: Some(225.0),
+            humidity: Some(84.0),
+        }
+    };
+    let hour = |ahead: i64| {
+        let at = ahead as usize;
+        Hour { time: Utc::now() + Duration::hours(ahead), code: [12, 7, 3, 1, 0, 2, 15, 18][at / 3 % 8], warmth: Some(6.0 - at as f64 / 5.0), feels: Some(3.0), chance: Some(70.0 - at as f64), rain: Some(0.4), wind: Some(12.0) }
+    };
+    app.weather.kept.forecast = Some(Forecast { place: place.clone(), fetched: Utc::now(), days: (0..7).map(day).collect(), hours: (0..40).map(hour).collect() });
+    app.weather.kept.place = Some(place);
+    app.weather.kept.has_key = true;
+    for ago in 0..40 {
+        let at = f64::from(ago);
+        let reading = Reading {
+            warmth: Some(5.0 + (at / 3.0).sin() * 4.0),
+            rain: Some(if ago % 3 == 0 { 0.0 } else { 1.5 + at % 5.0 }),
+            daylight: (ago % 4 != 1).then_some(3.5 + at % 4.0),
+            humidity: Some(78.0 + at % 9.0),
+            wind: Some(6.0 + at % 11.0),
+            note: if ago % 5 == 0 { "A robin came to the bird table, and there was frost on the lawn".into() } else { String::new() },
+        };
+        app.weather.journal.keep(today() - Duration::days(i64::from(ago)), reading);
+    }
+    let headlines = [
+        ("Volunteers plant ten thousand trees beside the river", "People of all ages came out at the weekend to plant a new wood. Organisers say it will be open to everybody by the spring, with level paths and plenty of benches."),
+        ("Village shop saved by its customers", "More than four hundred neighbours put in a little each to keep it open."),
+        ("Rare bird seen on the coast for the first time in forty years", "Visitors are asked to keep to the path and leave dogs at home."),
+        ("Choir of over-eighties reaches the national final", "The singers have met every Tuesday since 1998."),
+        ("New bus route links three hospitals", "It starts in January and passes are free for pensioners."),
+        ("Museum opens its attic to the public", "Hundreds of toys from the 1950s are on show for the first time."),
+        ("Snow expected on high ground", "Drivers are asked to allow more time."),
+        ("Gardeners share seeds through the library", "Take a packet, and bring some back next year."),
+    ];
+    app.news.kept.stories = headlines.iter().enumerate().map(|(index, (headline, summary))| {
+        let outlet = Outlet::ALL[index % 3];
+        Story { outlet, headline: (*headline).into(), summary: (*summary).into(), address: format!("https://{}/{index}", outlet.site()), at: Some(Utc::now() - Duration::minutes(25 + 70 * index as i64)) }
+    }).collect();
+    app.news.kept.fetched = Some(Utc::now());
+    app.news.open = app.news.kept.stories.first().cloned();
+}
+
 fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
     use crate::{pages::settings::{Group, Part}, sheets::Sheet};
     use companion_core::intent::Page;
     let mut all: Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> = Vec::new();
-    for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam] {
+    for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News] {
         all.push((format!("{page:?}"), Box::new(move |app, ctx| app.go(page, ctx))));
     }
+    all.push(("Journal".into(), Box::new(|app, ctx| {
+        app.go(Page::Weather, ctx);
+        app.weather.view = crate::weather::View::Journal;
+    })));
     for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Starting] {
         all.push((format!("Settings-{part:?}"), Box::new(move |app, ctx| app.open_settings(part, ctx))));
     }
@@ -1074,7 +1137,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         app.ask = "Write a let".into();
         crate::typing::open(ctx, "Search your files and the internet, or tell me what to do");
     })));
-    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi] {
+    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story] {
         all.push((format!("Sheet-{sheet:?}").replace(['(', ')'], ""), Box::new(move |app, ctx| {
             app.go(Page::Settings, ctx);
             app.open_sheet(sheet);
@@ -1105,6 +1168,7 @@ fn every_screen_fits_every_window() {
         let computer = Computer::new(Settings { zoom, text_scale: text, ..ready() });
         let mut harness = computer.open_at(size, false);
         let ctx = harness.ctx.clone();
+        some_weather_and_news(harness.state_mut());
         for (name, go) in everywhere() {
             go(harness.state_mut(), &ctx);
             harness.run_steps(4);
@@ -1154,6 +1218,7 @@ fn pictures_at_every_size() {
         let services = &mut harness.state_mut().brain.services;
         services.on = true;
         services.connected = vec!["groq".into(), "claude".into()];
+        some_weather_and_news(harness.state_mut());
         for (name, go) in everywhere().into_iter().filter(|(name, _)| name.contains(&only)) {
             go(harness.state_mut(), &ctx);
             harness.run_steps(6);
@@ -1612,4 +1677,71 @@ fn a_box_on_a_website_is_shown_large_too() {
     assert!(h.state().web.page().unwrap().address.contains("seeds.html?q=pink+rose"), "{}", h.state().web.page().unwrap().address);
     // A site that asks for a password is not written down.
     assert!(h.state().words.before.visits.is_empty());
+}
+
+#[test]
+fn a_weather_journal_is_written_shown_and_printed() {
+    use crate::sheets::Sheet;
+    use companion_core::{intent::today, weather::Journal};
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let write = |h: &mut Harness<'_, App>, label: &str, text: &str| {
+        h.get_by_label(label).focus();
+        h.run_steps(2);
+        h.get_by_label(label).type_text(text);
+        h.run_steps(2);
+    };
+    h.state_mut().ask = "what is the weather like".into();
+    let ctx = h.ctx.clone();
+    h.state_mut().search_everything("what is the weather like", &ctx);
+    h.run_steps(3);
+    assert_eq!(h.state().page, Page::Weather);
+    // Nothing is set up, and it says what to do.
+    press(&mut h, "Where you are. Now Not chosen yet. Change".to_owned().as_str().replace("Where", "1. Where").as_str());
+    write(&mut h, "Town or postcode", "Lee");
+    press(&mut h, "Find it");
+    press(&mut h, "Choose Leeds");
+    assert_eq!(h.state().weather.kept.place.as_ref().unwrap().name, "Leeds");
+    h.get_by_label_contains("of daylight");
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "My weather journal").click();
+    h.run_steps(3);
+    press(&mut h, "Write down today");
+    write(&mut h, "Temperature, in °C", "6.5");
+    write(&mut h, "Humidity, out of 100", "180");
+    press(&mut h, "Save");
+    assert_eq!(h.state().sheets, [Sheet::JournalDay], "a wrong number is not saved");
+    assert!(h.query_all_by_label("The humidity should be a number from 0 to 100.").next().is_some());
+    h.state_mut().weather.entry.boxes[3] = "80%".into();
+    write(&mut h, "Daylight, in hours", "4:30");
+    press(&mut h, "Save");
+    assert!(h.state().sheets.is_empty(), "{}", h.state().caption());
+    let row = h.get_by_label_contains("Change ").accesskit_node().label().unwrap();
+    assert!(row.contains("Temperature 6.5 °C, Recorded daylight 4 h 30, Real daylight") && row.contains("Humidity 80%"), "{row}");
+    // It is still there another day.
+    let kept: Journal = h.state().store.load("weather-journal").0;
+    assert_eq!(kept.0[&today()].daylight, Some(4.5));
+    press(&mut h, "Print");
+    assert!(h.state().printing.is_some());
+    let again = computer.open();
+    assert_eq!(again.state().weather.journal, kept);
+}
+
+#[test]
+fn a_headline_opens_and_other_outlets_can_be_chosen() {
+    use companion_feeds::news::Outlet;
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    some_weather_and_news(h.state_mut());
+    h.run_steps(2);
+    press(&mut h, "News. Volunteers plant ten thousand trees beside the river");
+    let name = h.get_by_label_contains("Village shop saved by its customers").accesskit_node().label().unwrap();
+    assert!(name.starts_with("The Guardian, 1 hour ago Village shop"), "{name}");
+    press(&mut h, &name);
+    h.get_by_label_contains("keep it open");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Read the full story");
+    press(&mut h, "Close");
+    press(&mut h, "Choose who the news is from");
+    h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "The Guardian").click();
+    h.run_steps(3);
+    assert_eq!(h.state().news.kept.choice.outlets, [Outlet::Bbc, Outlet::Sky]);
 }

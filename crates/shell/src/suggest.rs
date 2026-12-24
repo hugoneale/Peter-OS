@@ -2,7 +2,7 @@
 //! the user's own dictionary.
 
 use crate::{
-    app::{App, PLACES, page_name},
+    app::{App, MORE, PLACES, page_name},
     layout::{self, Kind, Tile},
     pages::devices::kind_icon,
     sheets::Sheet,
@@ -130,7 +130,7 @@ pub fn for_home(typed: &str, files: &[Item], before: &Before) -> Vec<Hint> {
     if typed.trim().is_empty() {
         return list;
     }
-    for (icon, page) in PLACES.iter().filter(|(_, page)| fits(page_name(*page), typed)).take(2) {
+    for (icon, page) in PLACES.iter().chain(&MORE).filter(|(_, page)| fits(page_name(*page), typed) || fits(&format!("Open {}", page_name(*page)), typed)).take(2) {
         put(&mut list, Hint::new(*icon, format!("Open {}", page_name(*page)), ""));
     }
     for hint in for_files(typed, files, before).into_iter().take(2) {

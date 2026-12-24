@@ -9,6 +9,7 @@ use crate::{
     pages::{files::FileList, letter::Letter, money::MoneyForm, photos::{self, Photos}, privacy::PinForm, settings::Part},
     sheets::Sheet,
     theme::{Look, install_fonts},
+    weather::{News, Weather},
     web::{View, Web},
     widgets::{self, Icon, Style},
 };
@@ -105,6 +106,8 @@ pub struct App {
     pub dialog: Option<Dialog>,
     pub ask: String,
     pub web: Web,
+    pub weather: Weather,
+    pub news: News,
     pub words: Words,
     pub money: MoneyForm,
     pub list: FileList,
@@ -199,6 +202,8 @@ impl App {
             ask: String::new(),
             words: Words { own: store.load("dictionary").0, before: store.load("typed-before").0, ..Words::default() },
             web: Web::new(data.join("safeserf"), downloads, web, favourites, settings.cookies),
+            weather: Weather::new(&store),
+            news: News::new(&store),
             money: MoneyForm::default(),
             list: FileList::default(),
             list_page: 0,
@@ -690,6 +695,7 @@ impl App {
         self.web_work(ctx);
         self.device_work(ctx);
         self.print_work(ctx);
+        self.weather_work(ctx);
         self.reader_work(ctx);
         self.email_work(ctx);
         self.lock_when_idle(ctx);
@@ -893,6 +899,8 @@ impl App {
                     Page::Help => self.help_page(ui),
                     Page::Scam => self.scam_page(ui),
                     Page::Settings => self.settings_page(ui),
+                    Page::Weather => self.weather_page(ui),
+                    Page::News => self.news_page(ui),
                 }
                 ui.add_space(16.0);
             });
@@ -969,7 +977,7 @@ impl App {
     fn place(&mut self, ui: &mut Ui, icon: Icon, page: Page, height: f32) {
         let (look, ctx) = (self.look, ui.ctx().clone());
         // Spreadsheets and slides live inside Documents.
-        let here = self.page == page || page == Page::Documents && matches!(self.page, Page::Spreadsheets | Page::Presentations);
+        let here = self.page == page || page == Page::Documents && matches!(self.page, Page::Spreadsheets | Page::Presentations) || page == Page::Home && MORE.iter().any(|(_, more)| *more == self.page);
         if widgets::navigation(ui, &look, icon, page_name(page), look.menu_colour(page), here, height).clicked() {
             self.go(page, &ctx);
             self.say(format!("This is {}.", page_name(page)));
@@ -1301,6 +1309,9 @@ pub const PLACES: [(Icon, Page); 9] = [
     (Icon::Settings, Page::Settings),
 ];
 
+/// Reached from Home, so that the list on the left stays short.
+pub const MORE: [(Icon, Page); 2] = [(Icon::Weather, Page::Weather), (Icon::News, Page::News)];
+
 /// Strong enough for a warning, and dark words on it stay above 12 to 1.
 const YELLOW: Color32 = Color32::from_rgb(255, 214, 72);
 
@@ -1318,6 +1329,8 @@ pub fn page_name(page: Page) -> &'static str {
         Page::Help => "Help",
         Page::Settings => "Settings",
         Page::Scam => "Is this a scam?",
+        Page::Weather => "Weather",
+        Page::News => "News",
     }
 }
 

@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod dates;
 pub mod devices;
 pub mod email;
 pub mod files;
@@ -7,8 +8,10 @@ pub mod home;
 pub mod internet;
 pub mod letter;
 pub mod money;
+pub mod news;
 pub mod photos;
 pub mod privacy;
 pub mod scam;
 pub mod settings;
 pub mod setup;
+pub mod weather;

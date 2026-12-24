@@ -20,6 +20,8 @@ pub enum Page {
     Help,
     Settings,
     Scam,
+    Weather,
+    News,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -162,6 +164,8 @@ fn page_named(words: &[String]) -> Option<Page> {
             "file" | "files" | "folder" | "folders" => Page::Files,
             "help" | "stuck" | "confused" => Page::Help,
             "settings" | "setting" => Page::Settings,
+            "weather" | "forecast" | "rain" | "raining" | "sunny" => Page::Weather,
+            "news" | "headlines" => Page::News,
             _ => return None,
         })
     })

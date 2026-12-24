@@ -18,13 +18,19 @@ pub use write::{Fonts, Style, pictures, words};
 pub struct Paragraph {
     pub text: String,
     pub heading: bool,
+    /// One row of a table. A heading here is the row of names at the top.
+    pub cells: Vec<String>,
 }
 
 impl Paragraph {
     /// Plain text, one paragraph for each line, with a heading if there is one.
     pub fn from_text(title: Option<&str>, text: &str) -> Vec<Self> {
-        let title = title.map(|title| Self { text: title.to_owned(), heading: true });
-        title.into_iter().chain(text.lines().map(|line| Self { text: line.trim_end().to_owned(), heading: false })).collect()
+        let title = title.map(|title| Self { text: title.to_owned(), heading: true, cells: Vec::new() });
+        title.into_iter().chain(text.lines().map(|line| Self { text: line.trim_end().to_owned(), heading: false, cells: Vec::new() })).collect()
+    }
+
+    pub fn row(cells: Vec<String>, heading: bool) -> Self {
+        Self { text: String::new(), heading, cells }
     }
 }
 

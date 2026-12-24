@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.6.4-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.7.0-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -91,6 +91,29 @@ To let people sign in on Google's and Microsoft's own pages, see
 In Help, in every email, on warnings in SafeSerf, or by asking for it. It looks for
 common tricks on this computer, without AI, and says what to do next. It never says
 that something is safe. Nothing typed there is kept.
+
+## Weather and News
+
+Both open from Home, or by asking for them.
+
+**The forecast** comes from the Met Office, with your own free key. The Weather
+screen says how to get one, and there is no card to give. It shows now, the next
+day hour by hour, and the days to come, with rain, wind, humidity, sunrise and
+sunset. Press a day to see more. Your key is kept in the computer's password
+store and is only ever sent to the Met Office.
+
+Your town can be chosen without the internet from sixty larger towns. Anywhere
+else is found by postcodes.io, which gets only what you typed.
+
+**My weather journal** is yours, and needs neither a key nor the internet. Write
+down the temperature, rainfall, daylight, humidity and wind for any day. The
+table shows the daylight you recorded beside the real daylight, which the
+computer works out from the date and your town. Choose the dates you want, and
+Print gives a proper table. In very large print it becomes a list.
+
+**News** shows headlines and short summaries from BBC News, The Guardian,
+Sky News and The Independent, whichever you choose. The full story opens on
+their own website in SafeSerf. Their terms allow this for personal use only.
 
 ## Locking
 
@@ -265,6 +288,7 @@ Needs Rust 1.95 or newer (`rustc --version`). Use rustup if Fedora's is older.
 | `crates/platform` | The only code that talks to Fedora or Windows. Each function does one named thing; there is no general "run a command". |
 | `crates/voice` | The realistic voice, hearing, and their download. Linux only so far. |
 | `crates/ai` | AI services, keys, sign-in, and the complete list of actions an AI may ask for. |
+| `crates/feeds` | The weather forecast and the news headlines. |
 | `crates/browser` | SafeSerf's page engine, a separate program. Linux only so far. |
 | `crates/shell` | The screens and the controls. |
 | `packaging` | The Fedora package. |

@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/platform", "crates/voice", "crates/ai", "crates/browser", "crates/mail", "crates/paper", "crates/shell"]
+members = ["crates/core", "crates/platform", "crates/voice", "crates/ai", "crates/browser", "crates/mail", "crates/paper", "crates/feeds", "crates/shell"]
 
 [workspace.package]
-version = "0.6.4"
+version = "0.7.0"
 edition = "2024"
 license = "UNLICENSED"
 publish = false
@@ -15,6 +15,7 @@ companion_voice = { path = "crates/voice" }
 companion_ai = { path = "crates/ai" }
 companion_mail = { path = "crates/mail" }
 companion_paper = { path = "crates/paper" }
+companion_feeds = { path = "crates/feeds" }
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "json"] }
 sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }

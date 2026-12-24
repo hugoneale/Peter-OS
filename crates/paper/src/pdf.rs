@@ -215,7 +215,7 @@ mod layout {
                 let ends = block.get(index + 1).is_none_or(|next| line.right + next.first + line.height * 0.4 < edge || (next.height - line.height).abs() > usual * 0.2);
                 if ends {
                     let heading = line.height > usual * 1.18 && text.len() < 140;
-                    found.push(Paragraph { text: std::mem::take(&mut text), heading });
+                    found.push(Paragraph { text: std::mem::take(&mut text), heading, cells: Vec::new() });
                 }
             }
         }

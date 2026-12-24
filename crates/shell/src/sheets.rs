@@ -33,6 +33,15 @@ pub enum Sheet {
     FindEmail,
     EmailFolders,
     Dictionary,
+    /// Where the weather is for.
+    Place,
+    WeatherKey,
+    WeatherDay(chrono::NaiveDate),
+    /// What the user saw on one day.
+    JournalDay,
+    JournalDates,
+    Outlets,
+    Story,
 }
 
 impl Sheet {
@@ -78,6 +87,13 @@ impl App {
             Sheet::AddBank => ("A bank that is not here".into(), 700.0),
             Sheet::FindEmail => ("Look for an email".into(), 700.0),
             Sheet::Dictionary => ("My dictionary".into(), 860.0),
+            Sheet::Place => ("Where are you?".into(), 860.0),
+            Sheet::WeatherKey => ("Your Met Office key".into(), 860.0),
+            Sheet::WeatherDay(date) => (date.format("%A %-d %B").to_string(), 860.0),
+            Sheet::JournalDay => (self.journal_day_title(), 960.0),
+            Sheet::JournalDates => ("Which days?".into(), 960.0),
+            Sheet::Outlets => ("Who the news is from".into(), 760.0),
+            Sheet::Story => ("News".into(), 860.0),
             Sheet::EmailFolders => ("All your folders".into(), 900.0),
         }
     }
@@ -146,15 +162,22 @@ impl App {
             Sheet::FindEmail => self.find_email(ui),
             Sheet::Dictionary => self.dictionary_sheet(ui),
             Sheet::EmailFolders => self.folder_list(ui),
+            Sheet::Place => self.place_sheet(ui),
+            Sheet::WeatherKey => self.weather_key_sheet(ui),
+            Sheet::WeatherDay(date) => self.weather_day_sheet(ui, date),
+            Sheet::JournalDay => self.journal_day_sheet(ui),
+            Sheet::JournalDates => self.journal_dates_sheet(ui),
+            Sheet::Outlets => self.outlets_sheet(ui),
+            Sheet::Story => self.story_sheet(ui),
         }
     }
 
     fn places_sheet(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        let tiles: Vec<_> = crate::app::PLACES.iter().map(|(icon, page)| Tile { icon: Some(*icon), title: crate::app::page_name(*page), about: "", kind: Kind::Open }).collect();
+        let tiles: Vec<_> = crate::app::PLACES.iter().chain(&crate::app::MORE).map(|(icon, page)| Tile { icon: Some(*icon), title: crate::app::page_name(*page), about: "", kind: Kind::Open }).collect();
         if let Some(index) = layout::tiles(ui, &look, 200.0, 3, &tiles) {
-            let page = crate::app::PLACES[index].1;
+            let page = crate::app::PLACES.iter().chain(&crate::app::MORE).nth(index).map_or(companion_core::intent::Page::Home, |place| place.1);
             self.go(page, &ctx);
             self.say(format!("This is {}.", crate::app::page_name(page)));
         }

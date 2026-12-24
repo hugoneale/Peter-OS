@@ -98,6 +98,29 @@ impl Company<'_> {
     }
 }
 
+/// A box for a key, with a button that pastes it and uses it straight away.
+/// Returns the key, or what went wrong.
+pub fn paste_key(ui: &mut Ui, look: &Look, key: &mut String, pasting: &mut Option<Instant>) -> Option<Result<String, &'static str>> {
+    let field = widgets::secret(ui, look, "Your key", key, ui.available_width() - 4.0);
+    if let Some(at) = *pasting {
+        let pasted = ui.input(|i| i.events.iter().find_map(|event| if let Event::Paste(text) = event { Some(text.trim().to_owned()) } else { None }));
+        if pasted.is_some() || at.elapsed() > Duration::from_secs(1) {
+            *pasting = None;
+            return Some(pasted.ok_or("Nothing has been copied yet. Press the Copy button beside your key first, then come back and press Paste my key."));
+        }
+    }
+    ui.horizontal_wrapped(|ui| {
+        if widgets::button(ui, look, Some(Icon::Document), "Paste my key", Style::Main).clicked() {
+            *pasting = Some(Instant::now());
+            field.request_focus();
+            ui.ctx().send_viewport_cmd(ViewportCommand::RequestPaste);
+        }
+        let ready = !key.is_empty() && widgets::button(ui, look, None, "Connect", Style::Plain).clicked();
+        ready.then(|| Ok(std::mem::take(key).trim().to_owned()))
+    })
+    .inner
+}
+
 impl App {
     /// Every company on a block, with whether it is connected and chosen.
     pub fn ai_page(&mut self, ui: &mut Ui) {
@@ -270,7 +293,7 @@ impl App {
         });
     }
 
-    fn get_key(&mut self, page: &str, name: &str, ctx: &Context) {
+    pub fn get_key(&mut self, page: &str, name: &str, ctx: &Context) {
         let title = format!("Get a key from {name}");
         let help = "Sign in, make a key, then press its Copy button. I will do the rest.";
         if !self.web.open_popup(page, &title, help, true, ctx) {
@@ -282,31 +305,12 @@ impl App {
     }
 
     fn key_box(&mut self, ui: &mut Ui, ctx: &Context) {
-        let look = self.look;
-        let width = ui.available_width() - 4.0;
-        let field = widgets::secret(ui, &look, "Your key", &mut self.brain.form.key, width);
-        let pasted = self.brain.form.pasting.is_some().then(|| {
-            ui.input(|i| i.events.iter().find_map(|event| if let Event::Paste(text) = event { Some(text.trim().to_owned()) } else { None }))
-        });
-        if let Some(Some(key)) = pasted {
-            // One press does it all: paste, connect and check.
-            self.brain.form.pasting = None;
-            self.use_key(key, ctx);
-        } else if self.brain.form.pasting.is_some_and(|at| at.elapsed() > Duration::from_secs(1)) {
-            self.brain.form.pasting = None;
-            self.say("Nothing has been copied yet. Press the Copy button beside your key first, then come back and press Paste my key.");
+        let form = &mut self.brain.form;
+        match paste_key(ui, &self.look, &mut form.key, &mut form.pasting) {
+            Some(Ok(key)) => self.use_key(key, ctx),
+            Some(Err(why)) => self.say(why),
+            None => {}
         }
-        ui.horizontal_wrapped(|ui| {
-            if widgets::button(ui, &look, Some(Icon::Document), "Paste my key", Style::Main).clicked() {
-                self.brain.form.pasting = Some(Instant::now());
-                field.request_focus();
-                ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
-            }
-            if !self.brain.form.key.is_empty() && widgets::button(ui, &look, None, "Connect", Style::Plain).clicked() {
-                let key = std::mem::take(&mut self.brain.form.key);
-                self.use_key(key, ctx);
-            }
-        });
     }
 
     fn ai_result(&self, ui: &mut Ui) {

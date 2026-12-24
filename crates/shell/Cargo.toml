@@ -16,6 +16,7 @@ companion_platform.workspace = true
 companion_ai.workspace = true
 companion_voice.workspace = true
 companion_paper.workspace = true
+companion_feeds.workspace = true
 companion_mail.workspace = true
 chrono.workspace = true
 serde.workspace = true

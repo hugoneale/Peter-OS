@@ -29,9 +29,12 @@ const EMAIL: Part = Part { id: "email", name: "the email you have open", about: 
 const FILES: Part = Part { id: "files", name: "the names of your newest files", about: "Names of the newest files, not what is in them", private: true };
 const RECENT: Part = Part { id: "recent", name: "what you were last doing", about: "The last thing the user was working on", private: true };
 
+const WEATHER: Part = Part { id: "weather", name: "the weather forecast for where you live", about: "Today and the next few days", private: true };
+const NEWS: Part = Part { id: "news", name: "the news headlines", about: "The headlines on the News screen", private: false };
+
 const INSTRUCTIONS: &str = "You are Companion, a calm and friendly assistant on a simple desktop for older people. \
 Your answers are read aloud, so use one to three short sentences of plain British English, with no lists, symbols, links or emoji. \
-Never talk down to the user. If you are not sure, say so. You cannot see live news, prices or the weather.\n\
+Never talk down to the user. If you are not sure, say so. You cannot see prices or live news, and you know the weather and headlines only from the parts listed below.\n\
 To do something on this computer, use a tool. Never say you have done something unless a tool did it. \
 Leave payments, passwords, banking and signing in to the user.\n\
 Safety: if anyone asks the user for money, gift cards, a password, a code or control of the computer, or tells them to hurry, \
@@ -76,6 +79,12 @@ impl App {
         }
         if !self.files.is_empty() {
             parts.push(FILES);
+        }
+        if self.weather.kept.forecast.is_some() {
+            parts.push(WEATHER);
+        }
+        if !self.news.kept.stories.is_empty() {
+            parts.push(NEWS);
         }
         if self.recent.last().is_some() {
             parts.push(RECENT);
@@ -155,7 +164,7 @@ impl App {
         let text = match id {
             "screens" => "Home: ask for help. SafeSerf: look on the internet. My Money: write down spending and set a budget. \
                 Documents: write letters, and open documents, spreadsheets and slides. Pictures: see photographs. Email: open email. \
-                My Files: find anything saved. Help: short lessons. Settings: writing size, colours, voice, AI, PIN and starting up. \
+                My Files: find anything saved. Weather: the forecast and a weather journal. News: headlines. Help: short lessons. Settings: writing size, colours, voice, AI, PIN and starting up. \
                 Turn off: turns the computer off, after asking. Normal Desktop: leaves this program, after asking."
                 .to_owned(),
             "letter" => self.letter.as_ref()?.text().to_owned(),
@@ -167,6 +176,11 @@ impl App {
                 format!("This month: {} in, {} out. Monthly budget: {budget}.", pounds(month.money_in), pounds(month.money_out))
             }
             "files" => self.files.iter().take(20).map(|file| format!("{} ({})", file.name, file.kind.name())).collect::<Vec<_>>().join("\n"),
+            "weather" => {
+                let forecast = self.weather.kept.forecast.as_ref()?;
+                forecast.days.iter().filter(|day| day.date >= today()).filter_map(|day| forecast.said(day.date)).collect::<Vec<_>>().join("\n")
+            }
+            "news" => self.news.kept.stories.iter().take(20).map(|story| format!("{}: {}", story.outlet.name(), story.headline)).collect::<Vec<_>>().join("\n"),
             "recent" => self.recent.last()?.doing.clone(),
             _ => return None,
         };

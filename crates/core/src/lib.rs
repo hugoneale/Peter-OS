@@ -15,6 +15,7 @@ pub mod scam;
 pub mod settings;
 pub mod storage;
 pub mod supervise;
+pub mod weather;
 pub mod web;
 pub mod vault;
 pub mod words;

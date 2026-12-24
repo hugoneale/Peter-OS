@@ -2,7 +2,7 @@ use super::{devices::kind_icon, files::day};
 use crate::{
     suggest,
     app::{App, greeting},
-    layout,
+    layout::{self, Kind, Tile},
     pages::settings::Part,
     widgets::{self, Icon},
 };
@@ -11,6 +11,7 @@ use companion_core::words::Where;
 use companion_core::{
     files::{Item, Search},
     intent::{self, Intent, Page},
+    weather::sky,
 };
 use eframe::egui::{Align, Layout, RichText, Ui};
 
@@ -31,8 +32,10 @@ impl App {
         }
         ui.add_space(1.0);
         self.home_search(ui, &ctx);
-        ui.add_space(1.0);
-        layout::beside(ui, &look, 330.0, 2, |ui, index| if index == 0 { self.recent_files(ui, &ctx) } else { self.notices(ui, &ctx) });
+        self.home_tiles(ui, &ctx);
+        // As many as there is room for, so that nobody has to scroll.
+        let rows = layout::rows_that_fit(ui, 62.0 * look.scale, 2, 150.0 * look.scale).min(4);
+        layout::beside(ui, &look, 330.0, 2, |ui, index| if index == 0 { self.recent_files(ui, &ctx, rows) } else { self.notices(ui, &ctx, rows) });
     }
 
     fn greeting_and_clock(&self, ui: &mut Ui, hello: &str, time: String, date: String) {
@@ -86,9 +89,35 @@ impl App {
         }
     }
 
-    fn recent_files(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context) {
+    /// The weather and the news at a glance.
+    fn home_tiles(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context) {
         let look = self.look;
-        let items: Vec<Item> = self.files.iter().take(3).cloned().collect();
+        let kept = &self.weather.kept;
+        let now = chrono::Utc::now();
+        let day = kept.forecast.as_ref().and_then(|forecast| forecast.day(intent::today()));
+        let weather = match (day, kept.forecast.as_ref().and_then(|forecast| forecast.now(now))) {
+            (Some(day), hour) => {
+                let warmth = hour.and_then(|hour| hour.warmth).or(day.high).map_or_else(String::new, |warmth| format!("{warmth:.0}°C, "));
+                format!("{warmth}{}", sky(hour.map_or(day.code, |hour| hour.code)).1.to_lowercase())
+            }
+            _ => "Today's forecast, and your own journal".into(),
+        };
+        let story = self.news.kept.stories.first().map_or("The latest headlines", |story| story.headline.as_str());
+        let headline: String = if story.chars().count() > 60 { story.chars().take(57).chain("…".chars()).collect() } else { story.to_owned() };
+        let tiles = [
+            Tile { icon: Some(Icon::Weather), title: "Weather", about: &weather, kind: Kind::Open },
+            Tile { icon: Some(Icon::News), title: "News", about: &headline, kind: Kind::Open },
+        ];
+        if let Some(index) = layout::tiles(ui, &look, 230.0, 2, &tiles) {
+            let page = crate::app::MORE[index].1;
+            self.go(page, ctx);
+            self.say(format!("This is {}.", crate::app::page_name(page)));
+        }
+    }
+
+    fn recent_files(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context, rows: usize) {
+        let look = self.look;
+        let items: Vec<Item> = self.files.iter().take(rows).cloned().collect();
         let mut open = None;
         let mut all = false;
         widgets::panel(ui, &look, |ui| {
@@ -113,7 +142,7 @@ impl App {
     }
 
     /// Things that need the user. Email and calendar will add theirs here.
-    fn notices(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context) {
+    fn notices(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context, rows: usize) {
         let look = self.look;
         let mut notices: Vec<(Icon, &str, String, Option<Part>)> = Vec::new();
         if let Some(percent) = self.low_battery() {
@@ -139,10 +168,13 @@ impl App {
             if notices.is_empty() {
                 widgets::ink(ui, &look, "Nothing needs you today.", 20.0, false);
             }
-            for (icon, title, about, part) in notices.iter().take(3) {
+            for (icon, title, about, part) in notices.iter().take(rows) {
                 if widgets::row(ui, &look, *icon, title, about, if part.is_some() { "Open" } else { "" }).clicked() {
                     go = *part;
                 }
+            }
+            if notices.len() > rows {
+                widgets::ink(ui, &look, &format!("{} more after these.", notices.len() - rows), 18.0, false);
             }
         });
         if let Some(part) = go {

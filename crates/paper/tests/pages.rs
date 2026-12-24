@@ -11,7 +11,7 @@ const FONTS: Fonts = Fonts {
 
 fn letter() -> Vec<Paragraph> {
     let mut letter = Paragraph::from_text(Some("Your electricity bill"), "Dear Margaret,\nThe amount due is £42.10. Θάλασσα.\n");
-    letter.push(Paragraph { text: "Please read this carefully, as it explains what to do next. ".repeat(60), heading: false });
+    letter.push(Paragraph { text: "Please read this carefully, as it explains what to do next. ".repeat(60), heading: false, cells: Vec::new() });
     letter
 }
 
@@ -23,7 +23,7 @@ fn a_letter_goes_to_paper_and_back() {
     let pdf = Pdf::open(&file).unwrap();
     assert_eq!(pdf.pages, 2);
     let text = pdf.words(0);
-    assert_eq!(text[0], Paragraph { text: "Your electricity bill".into(), heading: true });
+    assert_eq!(text[0], Paragraph { text: "Your electricity bill".into(), heading: true, cells: Vec::new() });
     assert!(text.iter().any(|p| p.text.contains("£42.10. Θάλασσα")), "{text:?}");
     assert!(text.last().unwrap().text.len() > 1500, "the long paragraph is one paragraph: {text:?}");
     let drawn = pdf.draw(0, 600).unwrap();
@@ -70,4 +70,24 @@ fn damaged_and_locked_files_are_said_to_be_so() {
     assert_eq!(Pdf::open(&locked).err(), Some(Trouble::Locked));
     assert_eq!(Pdf::unlock(&locked, "wrong", dir.path()).err(), Some(Trouble::Locked));
     assert_eq!(Pdf::unlock(&locked, "secret", dir.path()).unwrap().pages, 2);
+}
+
+#[test]
+fn a_wide_table_turns_the_paper_and_very_large_print_becomes_a_list() {
+    let heads = ["Date", "Temperature", "Rainfall", "Recorded daylight", "Real daylight", "Humidity", "Wind speed", "Note"];
+    let mut table = vec![Paragraph { text: "My weather journal".into(), heading: true, cells: Vec::new() }, Paragraph::row(heads.map(String::from).to_vec(), true)];
+    for day in 1..=30 {
+        table.push(Paragraph::row([&format!("Thu {day} Apr 2026"), "12.5 °C", "3.2 mm", "7 h 30", "13 h 05", "81%", "12 mph", "A robin came back to the bird table today"].map(|text| text.to_string()).to_vec(), false));
+    }
+    let folder = tempfile::tempdir().unwrap();
+    for (size, name) in [(12.0, "table"), (24.0, "list")] {
+        let path = std::env::var("SCREENS").map_or(folder.path().to_owned(), Into::into).join(format!("{name}.pdf"));
+        std::fs::write(&path, words("My weather journal", &table, &Style { fonts: FONTS, size, line: 1.4 })).unwrap();
+        let pdf = Pdf::open(&path).unwrap();
+        let page = pdf.draw(0, 800).unwrap();
+        assert_eq!(page.width() > page.height(), size == 12.0, "{name}");
+        let all: String = (0..pdf.pages).flat_map(|page| pdf.words(page)).map(|paragraph| paragraph.text + "\n").collect();
+        assert!(all.contains("30 Apr 2026") && all.contains("13 h 05"), "{all}");
+        assert_eq!(all.contains("Rainfall: 3.2 mm"), size == 24.0);
+    }
 }
