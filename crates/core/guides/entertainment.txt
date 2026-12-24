@@ -1,0 +1,132 @@
+= BBC iPlayer | Television | BBC programmes, live and to catch up
+@web https://www.bbc.co.uk/iplayer
+## What is there
+Every BBC channel, as it goes out and afterwards. Drama, nature, news and sport.
+## What it costs
+Nothing extra, but you must have a TV licence to use it. You need a free BBC account.
+## Good to know
+Many programmes have subtitles, sign language or spoken descriptions.
+= ITVX | Television | ITV channels, and whole series
+@web https://www.itv.com
+## What is there
+ITV's channels, soaps, quizzes, films and whole drama series.
+## What it costs
+Free with adverts. You need a free account.
+## Good to know
+You need a TV licence to watch the channels live, but not to watch other programmes afterwards.
+= Channel 4 | Television | Channel 4, More4 and Film4
+@web https://www.channel4.com
+## What is there
+Cooking, houses, documentaries, comedy and films.
+## What it costs
+Free with adverts. You need a free account.
+## Good to know
+You need a TV licence to watch it live, but not to catch up.
+= 5 | Television | Channel 5, to catch up
+@web https://www.channel5.com
+## What is there
+Drama, travel, history and life in the country.
+## What it costs
+Free with adverts.
+## Good to know
+You need a TV licence to watch it live, but not to catch up.
+= U | Television | Old favourites and repairs
+@web https://u.co.uk
+## What is there
+Programmes from channels such as U&Dave, U&Drama and U&Yesterday.
+## What it costs
+Free with adverts. You need a free account.
+= Netflix | Films and series | Films and series, for a monthly payment
+@web https://www.netflix.com
+## What is there
+A great many films and series, with subtitles. Many have spoken descriptions.
+## What it costs
+A payment every month. It carries on until you cancel it.
+## Good to know
+Often somebody in the family who lives in the same home already has it.
+= Prime Video | Films and series | Part of Amazon Prime
+@web https://www.primevideo.com
+## What is there
+Films and series, and some sport.
+## What it costs
+It comes with Amazon Prime, or by itself for a monthly payment. Some films cost extra, and say so before you press.
+= Disney+ | Films and series | Family films to watch with grandchildren
+@web https://www.disneyplus.com
+## What is there
+Disney and Pixar films, nature from National Geographic, and series for adults.
+## What it costs
+A payment every month. It carries on until you cancel it.
+= NOW | Films and series | Sky programmes without a dish
+@web https://www.nowtv.com
+## What is there
+Sky's dramas, films and sport.
+## What it costs
+You choose a pass, and pay for it every month. Look at the end date of any trial.
+= YouTube | Films and series | Short films about everything
+@web https://www.youtube.com
+## What is there
+Songs from every year, repairs, knitting, old adverts, church services and concerts. Anybody can put a film here, so not everything is true.
+## What it costs
+Free with adverts.
+## Take care
+Never ring a number, or invest money, because of a film or an advert here.
+= BBC Sounds | Radio and music | Live radio, music and stories
+@web https://www.bbc.co.uk/sounds
+## What is there
+Every BBC radio station, live and afterwards. Plays, comedy, music and the Shipping Forecast.
+## What it costs
+Free. You don't need a TV licence for radio.
+= Classic FM | Radio and music | Calm music all day
+@web https://www.classicfm.com
+## What is there
+Classical music, live, with a guide to what you are hearing.
+## What it costs
+Free with adverts.
+= Spotify | Radio and music | Almost any song you can name
+@web https://open.spotify.com
+## What is there
+Millions of songs, and spoken programmes called podcasts.
+## What it costs
+Free with adverts, or a monthly payment without them.
+= Borrow from your library | Books and reading | Talking books and magazines, free
+@web https://www.gov.uk/local-library-services
+## What is there
+Most libraries lend talking books, electronic books and magazines over the internet, through services such as BorrowBox or Libby.
+## What it costs
+Free with a library card. Things return themselves, so there are no fines.
+## How to start
+Ask your library which service it uses. Many will set it up with you, and some bring books to your home.
+= LibriVox | Books and reading | Older books, read aloud by volunteers
+@web https://librivox.org
+## What is there
+Thousands of classic books read aloud: Dickens, Austen, Sherlock Holmes.
+## What it costs
+Free, with no account.
+= Project Gutenberg | Books and reading | Older books to read on the screen
+@web https://www.gutenberg.org
+## What is there
+Tens of thousands of older books, whose authors died long ago.
+## What it costs
+Free, with no account.
+= RNIB Talking Books | Books and reading | For anybody who finds print hard to read
+@web https://www.rnib.org.uk
+## What is there
+A large library of talking books, on the internet, on a memory stick or on disc.
+## What it costs
+Free for people who are blind, have low vision, or can't read ordinary print. Ask RNIB how to join.
+= Museums and galleries | Days out from home | Look around without leaving the chair
+@web https://artsandculture.google.com
+## What is there
+Paintings close enough to see the brush marks, and walks through famous museums around the world.
+## What it costs
+Free.
+= Do you need a TV licence? | Good to know | Live television and iPlayer, yes
+## You need one
+To watch or record any channel as it goes out, on any device. And to use BBC iPlayer for anything.
+## You don't need one
+To watch films and series on Netflix, YouTube and the like, or to catch up on ITVX, Channel 4 and 5. Or for the radio.
+## Paying less
+It is free if you are 75 or over and you, or your partner living with you, get Pension Credit. People who are registered as severely sight impaired pay half.
+## Take care
+Criminals send emails about TV licences. Go to the real site yourself, instead of pressing a link.
+@web https://www.gov.uk/tv-licence

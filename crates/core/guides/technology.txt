@@ -1,0 +1,148 @@
+= QR codes | Everyday words | The square pattern you point a phone at
+## What it is
+A picture that holds a web address. A phone's camera reads it, and offers to open that page.
+## How to use it
+- Open the camera on your phone.
+- Point it at the square, and hold still.
+- Read the address that appears before you press it.
+## Take care
+Criminals stick their own codes over real ones, often on parking machines. If it asks for your card, pay another way instead: with the company's own app, or by typing its address yourself.
+= The cloud | Everyday words | Somebody else's computer, looking after your things
+## What it is
+Photos and files kept on a company's computers instead of only on yours. You reach them over the internet, from any device you sign in on.
+## Why people use it
+If your phone is lost, the photos are not. The same things can be seen on a phone and on a computer.
+## Take care
+Anybody who has your password can see what is there, so use a strong one and turn on the second step at sign-in. The cloud is not a complete backup: something deleted in one place may be deleted everywhere.
+= Wi-Fi and mobile data | Everyday words | Two ways to reach the internet
+## Wi-Fi
+Comes from the box in your home, or from a café or library. It costs nothing extra, however much you use.
+## Mobile data
+Comes through the phone network, anywhere there is a signal. Your phone plan includes a certain amount each month.
+## Good to know
+Watching films uses a great deal of data, and messages use hardly any. Before going abroad, ask your phone company what data costs there.
+## Take care
+On free Wi-Fi in public places, it is wiser not to do your banking.
+= Apps | Everyday words | One small program for one job
+## What it is
+A program on a phone or tablet, such as one for the weather or for your bank.
+## Where to get them
+Only from the App Store on an iPhone, or the Play Store on other phones.
+## Take care
+Look at the name of the maker before you install one. Never install an app because somebody on the telephone told you to: it is a common way to take over a phone or a bank account.
+= Cookies | Everyday words | Small notes that websites keep
+## What they are
+A website leaves a small note on your computer, so that it knows you when you come back. Some notes are useful. Others follow what you look at, to show you adverts.
+## What to press
+"Reject" or "Only necessary" is a sensible answer, and the page still works.
+## Good to know
+SafeSerf can answer these questions for you. Look in Settings, under Privacy and safety.
+= Updates | Everyday words | Why computers keep changing
+## What they are
+Corrections from the maker. Most of them close holes that criminals could use.
+## What to do
+Say yes to them on phones, tablets and computers, at a time that suits you. Plug the device in first.
+## Take care
+Real updates come from the device itself. A web page, a call or an email that says your computer must be updated now is a trick.
+= Good passwords | Staying safe | Three random words
+## A strong one
+Put three words together that have nothing to do with each other, or with you. It is long, which makes it hard to guess, and easy to remember.
+## The most important one
+Your email password. Whoever has it can change all the others, so use it nowhere else.
+## Keeping them
+A notebook at home, kept out of sight, is better than using one password everywhere. SafeSerf can also remember them for you, behind your PIN.
+## Take care
+No bank, police officer or company will ever need to know your password.
+= The second step at sign-in | Staying safe | A code as well as a password
+## What it is
+After your password, you are asked for a code, sent to your phone or shown by an app. A thief who has only your password is stopped.
+## How to turn it on
+Look in the settings of your email and bank for "two-step verification" or "two-factor authentication". Start with email.
+## Take care
+The code is only for you to type in. If anybody asks you to read one out, for any reason, it is a scam. Put the phone down.
+= When a call is a scam | Staying safe | Put the phone down, and ring back yourself
+## The signs
+- They hurry you, or tell you to keep it secret.
+- They ask for a code, a password or your PIN.
+- They ask you to move money to keep it safe.
+- They want you to install something, or to see your screen.
+## What to do
+Put the phone down. Wait a few minutes, then ring the number on your bank card or on a bill. For many banks you can ring 159.
+## If it has happened
+Ring your bank at once, on 159 or the number on your card. Then report it to Report Fraud on 0300 123 2040, or to the police on 101 if you live in Scotland. It happens to careful people every day, and it is not your fault.
+= Voices and videos made by AI | Staying safe | Seeing is no longer believing
+## What it is
+Computers can now copy a voice from a short recording, and make pictures and videos of things that never happened.
+## The trick to know about
+A call that sounds like your grandchild, in trouble and needing money. The voice may be a copy.
+## What to do
+Ring them back on the number you already have. Some families agree a private word, which nobody else would know.
+= AI assistants | The modern world | Helpful, and sometimes wrong
+## What it is
+A program that has learned from a great deal of writing, and answers in ordinary words. It doesn't look things up unless it says so, and doesn't know you.
+## What it is good for
+Explaining a letter, suggesting words for a card, or turning an idea into a list.
+## Take care
+It can be wrong and sound sure. Check anything about health, money or the law with a person. Don't tell it passwords or bank details.
+= Your landline is changing | The modern world | Home phones are moving to the internet
+## What is happening
+The old telephone network is being turned off, and home phones are moved to a digital line. The date for finishing is January 2027.
+## What it means
+For most people the phone simply plugs into the internet box. You usually keep your number.
+## If you have a pendant or an alarm
+Tell your phone company that you have telecare, and ask the alarm company whether it works on a digital line. Your phone company should help, and should not move you before it is safe.
+## Good to know
+A digital phone needs electricity. Ask what your phone company can give you for power cuts.
+## Take care
+There is no charge for the move itself. If somebody rings to ask for your bank details because of it, put the phone down.
+@web https://www.gov.uk/guidance/moving-landlines-to-digital-technologies
+= Paying with a card or phone | The modern world | What the wave symbol means
+## Contactless
+Hold your card close to the machine until it beeps. Now and then it will ask for your PIN, to check that it is you.
+## With a phone
+The phone holds a copy of your card, and pays only after it has seen your face, your finger or your code. That makes it safer than the card itself if it is lost.
+## Take care
+Look at the amount before you hold out the card. If a card is lost, ring your bank straight away. Many banks can also freeze it in their app.
+= Shopping on the internet | The modern world | How to tell a good shop
+## Before you buy
+- Type the shop's address yourself, instead of pressing an advert.
+- Look for a real address and telephone number.
+- Be careful if everything is far cheaper than elsewhere.
+## Paying
+A credit card gives you extra protection for most things that cost more than £100 and up to £30,000. Never pay a stranger by bank transfer.
+## If you change your mind
+For most things bought on the internet in the UK, you have 14 days after they arrive to say that you are sending them back.
+= Seeing the GP on the internet | The modern world | Repeat prescriptions and appointments
+## The NHS App
+Shows your prescriptions, appointments and many of your records. It works on a phone, and on the NHS website. It is free.
+## What you need
+To prove who you are the first time, usually with a passport or driving licence and a short video of your face. Somebody at the surgery can help too.
+## Good to know
+You can still ring or go in. You don't have to use the app. In an emergency ring 999, and for urgent advice ring 111.
+@web https://www.nhs.uk/nhs-app/
+= Making a phone easier to use | The modern world | Bigger writing and louder calls
+## On an iPhone
+Open Settings, then Accessibility. "Display and Text Size" makes writing larger and bolder.
+## On other phones
+Open Settings, then Accessibility, or Display. Names differ a little from maker to maker.
+## Worth looking for
+- Larger writing, and stronger contrast.
+- Hearing aids that connect to the phone.
+- Emergency contacts, which ambulance staff can see without your code.
+- Reading the screen aloud.
+= Smart speakers | In the home | Ask, and it answers
+## What it is
+A speaker that listens for its name, then plays the radio, sets a timer, or tells you the weather.
+## Why people like it
+Nothing to press or to see. "Set a timer for ten minutes" works with floury hands.
+## Take care
+It sends what you say after its name to the company that makes it. There is a button to stop it listening. It is not a replacement for a care alarm.
+= Saving electricity at home | In the home | What uses the most
+## The big ones
+Anything that makes heat: the oven, the kettle, the tumble dryer and electric heaters.
+## Small changes
+- Boil only the water you need.
+- Wash clothes at 30 degrees, with a full load.
+- An air fryer or microwave uses less than a large oven, for small meals.
+## Don't go cold
+Keep the rooms you use at 18 degrees or warmer. If heating is a worry, ask your supplier about help, and about its Priority Services Register, which is free.

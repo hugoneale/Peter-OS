@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.9.0-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.10.0-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -164,6 +164,28 @@ an email that says what is wrong and, if you like, how the computer is: its vers
 internet, sound, disk space and backups. You see all of it before it goes, and it
 never holds money, emails or passwords. A helper who is beside you will find the same
 under "How this computer is". Nobody can see or control the screen from far away.
+
+## Hobbies: the store and its guides
+
+Open Hobbies from Home, look inside a guide, and press Add it.
+
+- **Plant guide**: 24 plants and garden jobs. Press "I grow this" on yours, and "Jobs
+  for" each month shows only what they need.
+- **Cook book**: 18 recipes for as many people as you like. "Cook with me" shows one
+  step at a time in very large letters. "Add my own recipe" keeps yours with them.
+- **Technology guide**: QR codes, the cloud, scams, the landline change and more.
+- **Entertainment hub**: what each service has and costs. Television, films and music
+  open on the whole screen in Firefox, because SafeSerf can't play what the big
+  services lock. They have no camera or microphone there. Some need a helper to add
+  Fedora's extra video codecs.
+
+Everything can be printed or read aloud. "A recipe for banana bread" and "how do I
+grow roses" work on Home. The words were written for Companion and are general
+advice: always read packets for allergies. A guide is only words, and can't run
+anything or see your files, email, money or passwords.
+
+**No shop is connected yet.** Everything is free while Companion is being tested, and
+no payment can be taken. Selling them needs a payment company and prices first.
 
 ## Internet, sound and screen
 

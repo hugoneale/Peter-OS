@@ -111,6 +111,7 @@ pub struct App {
     pub news: News,
     pub days: Days,
     pub circle: crate::people::Circle,
+    pub guides: crate::guides::Guides,
     /// The internet, sound and brightness.
     pub around: crate::around::Around,
     pub words: Words,
@@ -215,6 +216,7 @@ impl App {
             news: News::new(&store),
             days: Days::new(&store),
             circle: crate::people::Circle::new(&store, data.join("calls")),
+            guides: crate::guides::Guides::new(&store, data.join("shows")),
             around: crate::around::Around::new(web),
             money: MoneyForm::default(),
             list: FileList::default(),
@@ -361,6 +363,7 @@ impl App {
             Intent::NewLetter => self.new_letter(ctx),
             Intent::NewWork(sort) => self.ask_for_name(sort, ctx),
             Intent::Call(said) => self.call_somebody(&said, ctx),
+            Intent::Guide(guide, sought) => self.look_in_guide(guide, &sought, ctx),
             Intent::Sound(sound) => self.change_sound(sound),
             Intent::Network => {
                 self.open_settings(crate::pages::settings::Part::Around, ctx);
@@ -731,6 +734,7 @@ impl App {
         self.calendar_work(ctx);
         self.around_work(ctx);
         self.people_work(ctx);
+        self.guides_work();
         self.reader_work(ctx);
         self.work_work(ctx);
         self.email_work(ctx);
@@ -944,6 +948,7 @@ impl App {
                     Page::News => self.news_page(ui),
                     Page::Calendar => self.calendar_page(ui),
                     Page::People => self.people_page(ui),
+                    Page::Hobbies => self.hobbies_page(ui),
                 }
                 ui.add_space(16.0);
             });
@@ -1356,7 +1361,7 @@ pub const PLACES: [(Icon, Page); 9] = [
 ];
 
 /// Reached from Home, so that the list on the left stays short.
-pub const MORE: [(Icon, Page); 4] = [(Icon::Weather, Page::Weather), (Icon::News, Page::News), (Icon::Calendar, Page::Calendar), (Icon::People, Page::People)];
+pub const MORE: [(Icon, Page); 5] = [(Icon::Weather, Page::Weather), (Icon::News, Page::News), (Icon::Calendar, Page::Calendar), (Icon::People, Page::People), (Icon::Leaf, Page::Hobbies)];
 
 /// Strong enough for a warning, and dark words on it stay above 12 to 1.
 const YELLOW: Color32 = Color32::from_rgb(255, 214, 72);
@@ -1379,6 +1384,7 @@ pub fn page_name(page: Page) -> &'static str {
         Page::News => "News",
         Page::Calendar => "Calendar",
         Page::People => "My people",
+        Page::Hobbies => "Hobbies",
     }
 }
 

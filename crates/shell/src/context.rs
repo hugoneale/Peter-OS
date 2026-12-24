@@ -31,6 +31,7 @@ const RECENT: Part = Part { id: "recent", name: "what you were last doing", abou
 
 const WEATHER: Part = Part { id: "weather", name: "the weather forecast for where you live", about: "Today and the next few days", private: true };
 const CALENDAR: Part = Part { id: "calendar", name: "the next two weeks of your calendar", about: "Appointments, birthdays and medicine in the next two weeks", private: true };
+const GUIDE: Part = Part { id: "guide", name: "the page of the guide you have open", about: "The recipe, plant or other page of a guide that is open now", private: false };
 const NEWS: Part = Part { id: "news", name: "the news headlines", about: "The headlines on the News screen", private: false };
 
 const INSTRUCTIONS: &str = "You are Companion, a calm and friendly assistant on a simple desktop for older people. \
@@ -89,6 +90,9 @@ impl App {
         }
         if !self.news.kept.stories.is_empty() {
             parts.push(NEWS);
+        }
+        if self.guide_entry().is_some() {
+            parts.push(GUIDE);
         }
         if self.recent.last().is_some() {
             parts.push(RECENT);
@@ -154,6 +158,10 @@ impl App {
         text
     }
 
+    fn guide_entry(&self) -> Option<&companion_core::guides::Entry> {
+        self.guides.entry.as_ref().filter(|_| self.page == Page::Hobbies && self.sheets.iter().any(|sheet| matches!(sheet, crate::sheets::Sheet::Entry | crate::sheets::Sheet::Step)))
+    }
+
     /// Only the one on the screen. No list of emails is ever offered.
     fn open_email_words(&self) -> Option<String> {
         if let Some(writing) = &self.email.writing {
@@ -169,7 +177,7 @@ impl App {
         let text = match id {
             "screens" => "Home: ask for help. SafeSerf: look on the internet. My Money: write down spending and set a budget. \
                 Documents: write letters, and open documents, spreadsheets and slides. Pictures: see photographs. Email: open email. \
-                My Files: find anything saved. Weather: the forecast and a weather journal. News: headlines. Calendar: appointments, birthdays and reminders. Help: short lessons. Settings: writing size, colours, voice, AI, PIN and starting up. \
+                My Files: find anything saved. Weather: the forecast and a weather journal. News: headlines. Calendar: appointments, birthdays and reminders. Hobbies: guides to plants, cooking, technology and entertainment. Help: short lessons. Settings: writing size, colours, voice, AI, PIN and starting up. \
                 Turn off: turns the computer off, after asking. Normal Desktop: leaves this program, after asking."
                 .to_owned(),
             "letter" => self.letter.as_ref()?.text().to_owned(),
@@ -190,6 +198,10 @@ impl App {
             }
             "calendar" => self.days.all.coming(crate::calendar::now(), 14, 40).iter().map(|(date, event)| format!("{}: {}", date.format("%A %-d %B"), event.line())).collect::<Vec<_>>().join("\n"),
             "news" => self.news.kept.stories.iter().take(20).map(|story| format!("{}: {}", story.outlet.name(), story.headline)).collect::<Vec<_>>().join("\n"),
+            "guide" => {
+                let entry = self.guide_entry()?;
+                format!("{}\n{}", entry.name, entry.words(self.guides.people))
+            }
             "recent" => self.recent.last()?.doing.clone(),
             _ => return None,
         };

@@ -13,6 +13,7 @@ mod calendar;
 mod context;
 mod devices;
 mod email;
+mod guides;
 mod layout;
 mod links;
 mod needs;

@@ -60,3 +60,7 @@ pub fn open_call(_: &str, _: &Path) -> Result<Call> {
 pub fn about_computer() -> String {
     "Windows".into()
 }
+
+pub fn open_show(_: &str, _: &Path) -> Result<Call> {
+    Err("Opening this on the whole screen is not ready on Windows yet.".into())
+}

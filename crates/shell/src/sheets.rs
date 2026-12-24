@@ -57,6 +57,16 @@ pub enum Sheet {
     /// The password of a wireless network.
     Join,
     /// The name of a new document.
+    /// About one add-on in the store.
+    Addon(companion_core::guides::Guide),
+    /// One plant, recipe or anything else in a guide.
+    Entry,
+    /// One step of a recipe at a time.
+    Step,
+    /// What there is to do in the garden.
+    Jobs,
+    /// A recipe of the user's own.
+    Recipe,
     NewWork(companion_core::office::Sort),
     /// More that can be done to the document that is open.
     Work(crate::pages::office::Tools),
@@ -119,6 +129,10 @@ impl App {
             Sheet::AskHelp(_) => ("What do you need help with?".into(), 900.0),
             Sheet::ForHelper => ("How this computer is".into(), 900.0),
             Sheet::Join => (format!("Join “{}”", self.around.joining.as_ref().map_or("", |network| network.name.as_str())), 760.0),
+            Sheet::Addon(guide) => (guide.name().into(), 860.0),
+            Sheet::Entry | Sheet::Step => (self.guides.entry.as_ref().map_or_else(String::new, |entry| entry.name.clone()), 1080.0),
+            Sheet::Jobs => (format!("Jobs for {}", companion_core::guides::month_name(self.guides.month)), 900.0),
+            Sheet::Recipe => ("My own recipe".into(), 1000.0),
             Sheet::NewWork(_) => ("What will you call it?".into(), 700.0),
             Sheet::Work(tools) => (tools.title().into(), 860.0),
             Sheet::EmailFolders => ("All your folders".into(), 900.0),
@@ -205,6 +219,11 @@ impl App {
             Sheet::AskHelp(id) => self.ask_help_sheet(ui, id),
             Sheet::ForHelper => self.for_helper_sheet(ui),
             Sheet::Join => self.join_sheet(ui),
+            Sheet::Addon(guide) => self.addon_sheet(ui, guide),
+            Sheet::Entry => self.entry_sheet(ui),
+            Sheet::Step => self.step_sheet(ui),
+            Sheet::Jobs => self.jobs_sheet(ui),
+            Sheet::Recipe => self.recipe_sheet(ui),
             Sheet::NewWork(sort) => self.new_work_sheet(ui, sort),
             Sheet::Work(tools) => self.work_sheet(ui, tools),
             Sheet::Reminder(id, date) => self.reminder_sheet(ui, id, date),

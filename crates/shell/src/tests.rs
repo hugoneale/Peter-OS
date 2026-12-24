@@ -1135,8 +1135,23 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         some_people(app);
         app.open_settings(Part::Around, ctx);
     })));
-    for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News, Page::Calendar, Page::People] {
+    for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News, Page::Calendar, Page::People, Page::Hobbies] {
         all.push((format!("{page:?}"), Box::new(move |app, ctx| app.go(page, ctx))));
+    }
+    for (name, guide, entry, sheet) in [("Plants", 0, None, None), ("Plant", 0, Some("Tomatoes"), None), ("Cooking", 1, None, None), ("Recipe", 1, Some("Cottage pie"), None), ("Step", 1, Some("Cottage pie"), Some(Sheet::Step)), ("Technology", 2, Some("QR codes"), None), ("Television", 3, Some("BBC iPlayer"), None)] {
+        all.push((format!("{}-{name}", if entry.is_some() { "Sheet-Guide" } else { "Guide" }), Box::new(move |app, ctx| {
+            use companion_core::guides::Guide;
+            app.guides.shelf.added = Guide::ALL.to_vec();
+            app.go(Page::Hobbies, ctx);
+            app.open_guide(Some(Guide::ALL[guide]));
+            if let Some(entry) = entry {
+                let found = Guide::ALL[guide].entries().iter().find(|one| one.name == entry).unwrap();
+                app.open_page_of_guide(found.clone());
+            }
+            if let Some(sheet) = sheet {
+                app.open_sheet(sheet);
+            }
+        })));
     }
     for tool in [crate::pages::touch::Tool::Light, crate::pages::touch::Tool::Cut, crate::pages::touch::Tool::Words] {
         all.push((format!("Change-{tool:?}"), Box::new(move |app, ctx| {
@@ -1159,7 +1174,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         app.ask = "Write a let".into();
         crate::typing::open(ctx, "Search your files and the internet, or tell me what to do");
     })));
-    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Join] {
+    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Join, Sheet::Addon(companion_core::guides::Guide::Plants), Sheet::Jobs, Sheet::Recipe] {
         all.push((format!("Sheet-{sheet:?}").replace(['(', ')'], ""), Box::new(move |app, ctx| {
             app.go(Page::Settings, ctx);
             app.open_sheet(sheet);
@@ -2072,7 +2087,7 @@ fn some_people(app: &mut App) {
 fn people_are_added_reached_and_asked_for_help() {
     let computer = Computer::new(ready());
     let mut h = computer.open();
-    press(&mut h, "My people. Family, friends and a helper");
+    press(&mut h, "My people. Family and friends");
     press(&mut h, "Add somebody");
     press(&mut h, "Save");
     assert!(h.query_by_label("Please type their name.").is_some());
@@ -2116,4 +2131,49 @@ fn a_new_letter_can_be_named_without_the_mouse() {
     h.key_press(egui::Key::Enter);
     settle(&mut h);
     assert!(h.state().desk.work.is_some());
+}
+
+#[test]
+fn a_guide_is_added_looked_through_and_written_in() {
+    use companion_core::{guides::Guide, intent::{today, understand}};
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    h.state_mut().carry_out(understand("a recipe for banana bread", today()), &ctx);
+    settle(&mut h);
+    press(&mut h, "Add it");
+    assert!(h.state().guides.shelf.has(Guide::Cooking));
+    h.state_mut().carry_out(understand("a recipe for banana bread", today()), &ctx);
+    settle(&mut h);
+    assert_eq!(h.state().guides.entry.as_ref().unwrap().name, "Banana bread");
+    assert!(h.state().read_part("guide").unwrap().contains("225 g self-raising flour"));
+    for _ in 0..4 {
+        press(&mut h, "Fewer people");
+    }
+    assert!(h.query_by_label("50 g soft butter").is_some());
+    press(&mut h, "Cook with me");
+    press(&mut h, "Next step");
+    assert!(h.query_by_label("Line a loaf tin with baking paper.").is_some());
+    press(&mut h, "Back");
+    press(&mut h, "Print");
+    assert!(h.state().printing.is_some());
+    drop(h);
+    // It is still there another day, with a recipe of their own.
+    let mut h = computer.open();
+    press(&mut h, "Hobbies. Guides to enjoy");
+    press(&mut h, "Open Cook book");
+    press(&mut h, "Add my own recipe");
+    press(&mut h, "Save");
+    assert!(h.query_by_label("Please give it a name.").is_some());
+    let form = &mut h.state_mut().guides.form;
+    (form.name, form.needed, form.steps) = ("Gran's stew".into(), "500 g beef".into(), "Cook it slowly.".into());
+    press(&mut h, "Save");
+    assert!(h.query_by_label("1. Cook it slowly.").is_some());
+    press(&mut h, "Close");
+    assert!(h.query_by_label("Gran's stew. One of your own").is_some());
+    // Nothing in a guide opens an address that is not written in it.
+    let ctx = h.ctx.clone();
+    h.state_mut().guides.entry.as_mut().unwrap().web = "http://example.com".into();
+    h.state_mut().open_service(&ctx);
+    assert!(h.state().page == companion_core::intent::Page::Hobbies);
 }

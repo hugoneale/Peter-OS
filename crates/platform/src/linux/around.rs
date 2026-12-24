@@ -304,16 +304,26 @@ impl Drop for Call {
 /// Opens a call on the whole screen, with the camera and microphone allowed. The
 /// settings folder is only ever used for calls, so nothing else gets that.
 pub fn open_call(address: &str, folder: &std::path::Path) -> Result<Call> {
-    let failed = || "I could not open the call.".to_owned();
-    let program = caller().ok_or("Video calls need Firefox, which is free. A helper can install it from Software.")?;
+    whole_screen(address, folder, true)
+}
+
+/// Opens television, films or music on the whole screen. SafeSerf's own engine
+/// can't play what the big services lock. Has no camera or microphone, and its
+/// own settings folder, so that people stay signed in.
+pub fn open_show(address: &str, folder: &std::path::Path) -> Result<Call> {
+    whole_screen(address, folder, false)
+}
+
+fn whole_screen(address: &str, folder: &std::path::Path, camera: bool) -> Result<Call> {
+    let failed = || "I could not open that.".to_owned();
+    let program = caller().ok_or("This needs Firefox, which is free. A helper can install it from Software.")?;
     if !address.starts_with("https://") {
         return Err(failed());
     }
     fs::create_dir_all(folder).map_err(|_| failed())?;
     let mut call = command(program);
     if program == "firefox" {
-        const CHOICES: &str = r#"user_pref("media.navigator.permission.disabled", true);
-user_pref("media.autoplay.default", 0);
+        const CHOICES: &str = r#"user_pref("media.autoplay.default", 0);
 user_pref("browser.aboutwelcome.enabled", false);
 user_pref("browser.startup.homepage_override.mstone", "ignore");
 user_pref("datareporting.policy.dataSubmissionEnabled", false);
@@ -321,10 +331,15 @@ user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.sessionstore.resume_from_crash", false);
 user_pref("browser.translations.automaticallyPopup", false);
 "#;
-        fs::write(folder.join("user.js"), CHOICES).map_err(|_| failed())?;
+        let more = if camera {
+            "user_pref(\"media.navigator.permission.disabled\", true);\n"
+        } else {
+            "user_pref(\"media.navigator.enabled\", false);\nuser_pref(\"media.eme.enabled\", true);\nuser_pref(\"permissions.default.desktop-notification\", 2);\nuser_pref(\"permissions.default.geo\", 2);\n"
+        };
+        fs::write(folder.join("user.js"), format!("{CHOICES}{more}")).map_err(|_| failed())?;
         call.args(["--new-instance", "--profile"]).arg(folder).args(["--kiosk", address]);
     } else {
-        call.arg(format!("--user-data-dir={}", folder.display())).args(["--no-first-run", "--no-default-browser-check", "--start-fullscreen", "--auto-accept-camera-and-microphone-capture"]).arg(format!("--app={address}"));
+        call.arg(format!("--user-data-dir={}", folder.display())).args(["--no-first-run", "--no-default-browser-check", "--start-fullscreen"]).args(camera.then_some("--auto-accept-camera-and-microphone-capture")).arg(format!("--app={address}"));
     }
     call.spawn().map(Call).map_err(|_| failed())
 }
@@ -352,6 +367,9 @@ mod tests {
         assert!(call.is_open());
         drop(call);
         assert!(fs::read_to_string(folder.join("user.js")).unwrap().contains("permission.disabled"));
+        drop(open_show("https://www.bbc.co.uk/sounds", &folder).unwrap());
+        let choices = fs::read_to_string(folder.join("user.js")).unwrap();
+        assert!(!choices.contains("permission.disabled") && choices.contains("media.navigator.enabled\", false"));
         fs::remove_dir_all(folder).unwrap();
     }
 

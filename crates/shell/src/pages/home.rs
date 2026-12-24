@@ -16,6 +16,20 @@ use companion_core::{
 };
 use eframe::egui::{Align, Layout, RichText, Ui};
 
+/// Whole words, and only what fits on two short lines.
+fn brief(text: &str) -> String {
+    let mut short = String::new();
+    for word in text.split(' ') {
+        if short.chars().count() + word.chars().count() > 19 {
+            short += "…";
+            break;
+        }
+        short += if short.is_empty() { "" } else { " " };
+        short += word;
+    }
+    short
+}
+
 /// Where a notice leads.
 #[derive(Clone, Copy)]
 enum To {
@@ -52,14 +66,14 @@ impl App {
             let width = ui.available_width();
             ui.vertical(|ui| {
                 ui.set_width(width * 0.44);
-                ui.label(RichText::new(hello).font(look.bold(38.0)).color(look.on_dark));
+                ui.label(RichText::new(hello).font(look.bold(32.0)).color(look.on_dark));
                 widgets::words(ui, &look, "What would you like to do?");
             });
             ui.with_layout(Layout::top_down(Align::Max), |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 // Already very large, so it grows less than other words do.
                 let grow = 1.0 / look.scale.sqrt();
-                ui.label(RichText::new(time).font(look.bold(92.0 * grow)).color(look.on_dark));
+                ui.label(RichText::new(time).font(look.bold(68.0 * grow)).color(look.on_dark));
                 // On one line, however large the writing is.
                 let size = 34.0 * grow;
                 let wide = ui.painter().layout_no_wrap(date.clone(), look.bold(size), look.on_dark).size().x;
@@ -108,30 +122,26 @@ impl App {
                 let warmth = hour.and_then(|hour| hour.warmth).or(day.high).map_or_else(String::new, |warmth| format!("{warmth:.0}°C, "));
                 format!("{warmth}{}", sky(hour.map_or(day.code, |hour| hour.code)).1.to_lowercase())
             }
-            _ => "Today's forecast, and your own journal".into(),
+            _ => "Forecast and journal".into(),
         };
         let story = self.news.kept.stories.first().map_or("The latest headlines", |story| story.headline.as_str());
-        // Whole words, and only what fits on one line.
-        let mut headline = String::new();
-        for word in story.split(' ') {
-            if headline.chars().count() + word.chars().count() > 24 {
-                headline += "…";
-                break;
-            }
-            headline += if headline.is_empty() { "" } else { " " };
-            headline += word;
-        }
-        let coming = self.days.all.coming(crate::calendar::now(), 60, 1).first().map(|(date, event)| format!("{}, {}", event.title, day_said(*date, intent::today())));
-        let next = coming.unwrap_or_else(|| "Appointments, birthdays and reminders".into());
+        let headline = brief(story);
+        let coming = self.days.all.coming(crate::calendar::now(), 60, 1).first().map(|(date, event)| {
+            let all = format!("{}, {}", event.title, day_said(*date, intent::today()));
+            if all.chars().count() > 20 { brief(&event.title) } else { all }
+        });
+        let next = coming.unwrap_or_else(|| "What is coming up".into());
         let names: Vec<&str> = self.circle.people.0.iter().filter_map(|person| person.name.split_whitespace().next()).take(3).collect();
-        let people = if names.is_empty() { "Family, friends and a helper".to_owned() } else { names.join(", ") };
+        let people = if names.is_empty() { "Family and friends".to_owned() } else { names.join(", ") };
+        let hobby = self.hobby_said();
         let tiles = [
             Tile { icon: Some(Icon::Weather), title: "Weather", about: &weather, kind: Kind::Open },
             Tile { icon: Some(Icon::News), title: "News", about: &headline, kind: Kind::Open },
             Tile { icon: Some(Icon::Calendar), title: "Calendar", about: &next, kind: Kind::Open },
             Tile { icon: Some(Icon::People), title: "My people", about: &people, kind: Kind::Open },
+            Tile { icon: Some(Icon::Leaf), title: "Hobbies", about: &hobby, kind: Kind::Open },
         ];
-        if let Some(index) = layout::tiles(ui, &look, 205.0, 4, &tiles) {
+        if let Some(index) = layout::tiles(ui, &look, 165.0, 5, &tiles) {
             let page = crate::app::MORE[index].1;
             self.go(page, ctx);
             self.say(format!("This is {}.", crate::app::page_name(page)));

@@ -25,6 +25,8 @@ pub enum Page {
     Calendar,
     /// Family, friends and helpers.
     People,
+    /// The store and the guides from it, and later games and music.
+    Hobbies,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -66,6 +68,8 @@ pub enum Intent {
     Call(String),
     /// Louder, quieter, or no sound at all.
     Sound(Sound),
+    /// Something in a guide, with what to look for in it.
+    Guide(crate::guides::Guide, String),
     /// Joining the internet.
     Network,
     ReturnToWindows,
@@ -123,6 +127,9 @@ pub fn understand(text: &str, today: NaiveDate) -> Intent {
     }
     if words.len() <= 8 && (matches!(words[0].as_str(), "call" | "ring" | "phone") || says(&["video call", "please call", "please ring", "talk to my"]) || says(&["ask my helper", "ask for help from", "get help from"])) {
         return Intent::Call(text.to_owned());
+    }
+    if let Some((guide, sought)) = in_a_guide(&words) {
+        return Intent::Guide(guide, sought);
     }
     if says(&["remind me"]) {
         return crate::calendar::read(text, today).map_or(Intent::Go(Page::Calendar), |event| Intent::Remember(Box::new(event)));
@@ -210,6 +217,28 @@ pub fn understand(text: &str, today: NaiveDate) -> Intent {
     }
 }
 
+/// "A recipe for banana bread", "how do I grow roses" or "watch television".
+fn in_a_guide(words: &[String]) -> Option<(crate::guides::Guide, String)> {
+    use crate::guides::Guide;
+    let has = |list: &[&str]| words.iter().any(|word| list.contains(&word.as_str()));
+    let starts = |list: &[&str]| list.contains(&words[0].as_str());
+    let asks = has(&["how", "when"]) || words.len() <= 4;
+    if words.len() > 10 || has(&["letter", "email", "photo", "photos", "picture", "pictures", "file", "buy", "order", "remind"]) {
+        return None;
+    }
+    let (guide, known): (Guide, &[&str]) = if has(&["recipe", "recipes", "cookbook"]) || asks && has(&["cook", "bake"]) || words.join(" ") == "cook book" {
+        (Guide::Cooking, &["recipe", "recipes", "cook", "bake", "cookbook", "book", "simple", "easy", "make", "cooking"])
+    } else if asks && has(&["grow", "prune", "plant", "plants", "gardening"]) || has(&["garden"]) && has(&["jobs"]) {
+        (Guide::Plants, &["grow", "prune", "plant", "plants", "gardening", "garden", "jobs", "guide", "when", "after"])
+    } else if (starts(&["watch", "listen"]) || words.len() <= 2) && has(&["tv", "television", "telly", "radio", "iplayer", "itvx", "netflix"]) {
+        (Guide::Entertainment, &["watch", "listen", "tv", "television", "telly"])
+    } else {
+        return None;
+    };
+    let sought = words.iter().filter(|word| !known.contains(&word.as_str()) && !COMMON.contains(&word.as_str()) && !["how", "when", "should", "best", "way", "my"].contains(&word.as_str()));
+    Some((guide, sought.cloned().collect::<Vec<_>>().join(" ")))
+}
+
 fn page_named(words: &[String]) -> Option<Page> {
     words.iter().find_map(|word| {
         Some(match word.as_str() {
@@ -223,6 +252,7 @@ fn page_named(words: &[String]) -> Option<Page> {
             "weather" | "forecast" | "rain" | "raining" | "sunny" => Page::Weather,
             "calendar" | "diary" | "appointment" | "appointments" | "reminder" | "reminders" | "birthday" | "birthdays" => Page::Calendar,
             "news" | "headlines" => Page::News,
+            "hobbies" | "hobby" | "guide" | "guides" | "store" => Page::Hobbies,
             "people" | "family" | "friends" | "helper" | "helpers" => Page::People,
             _ => return None,
         })
@@ -312,6 +342,11 @@ mod tests {
         assert_eq!(ask("Find me that photograph of my grandchildren."), find("grandchildren", Some(Kind::Photo)));
         assert_eq!(ask("Write a letter to the council."), Intent::NewLetter);
         assert_eq!(ask("Please turn the volume up"), Intent::Sound(Sound::Louder));
+        use crate::guides::Guide;
+        assert_eq!(ask("Find me a recipe for banana bread"), Intent::Guide(Guide::Cooking, "banana bread".into()));
+        assert_eq!(ask("How do I grow tomatoes?"), Intent::Guide(Guide::Plants, "tomatoes".into()));
+        assert_eq!(ask("Watch television"), Intent::Guide(Guide::Entertainment, String::new()));
+        assert!(!matches!(ask("Find the photo of the plant"), Intent::Guide(..)));
         assert_eq!(ask("My Wi-Fi has stopped"), Intent::Network);
         assert!(matches!(ask("Call Anna"), Intent::Call(_)));
         assert!(!matches!(ask("How do I find a letter from the phone company about my contract"), Intent::Call(_)));
