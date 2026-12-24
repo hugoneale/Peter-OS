@@ -575,7 +575,7 @@ impl Browser {
                 if let Some(browser) = browser.upgrade() {
                     browser.answer_cookies(view);
                 }
-                let name = format!("window.companionTab = {tab}; window.companionLook?.()");
+                let name = format!("window.companionTab = {tab}; window.companionLook?.(true)");
                 view.evaluate_javascript(&name, Some(APART), None, gio::Cancellable::NONE, |_| {});
                 if let Some(browser) = browser.upgrade() {
                     browser.watch(tab, view);

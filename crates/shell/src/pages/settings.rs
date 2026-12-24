@@ -38,7 +38,7 @@ impl Part {
         (Self::Assistant, Icon::Assistant, "AI assistant", "Which AI helps you, and what it may see"),
         (Self::Privacy, Icon::Lock, "Privacy and PIN", "Keep your records to yourself"),
         (Self::Backups, Icon::Backup, "Backups", "A second copy of your files, on a drive"),
-        (Self::Around, Icon::Wireless, "Internet, sound and screen", "Wi-Fi, how loud, and how bright"),
+        (Self::Around, Icon::Wifi, "Internet, sound and screen", "Wi-Fi, how loud, and how bright"),
         (Self::Starting, Icon::Power, "Starting up", "Open Companion with the computer"),
     ];
 

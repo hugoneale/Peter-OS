@@ -161,7 +161,7 @@ impl App {
             if self.vault.has_pin() && self.settings.setup_done {
                 self.lock_choices(ui);
             }
-            if self.settings.setup_done {
+            if self.page == companion_core::intent::Page::Settings && self.settings.setup_done {
                 self.learning_choices(ui);
             }
             return;

@@ -9,10 +9,11 @@
     return before.pop();
   };
   let there = false;
-  const look = window.companionLook = () => {
+  const look = window.companionLook = (again) => {
     if (!window.companionTab) return;
     const now = !!passwordBox();
-    if (now !== there) tell({ box: (there = now) });
+    // A page that is gone back to remembers what it said, but nobody else does.
+    if (now !== there || (again === true && now)) tell({ box: (there = now) });
   };
   let waiting = 0;
   new MutationObserver(() => {

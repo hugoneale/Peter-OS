@@ -947,10 +947,14 @@ impl App {
             let find = search.to_lowercase();
             let files: Vec<_> = self.files.iter().filter(|item| item.name.to_lowercase().contains(&find)).take(30).cloned().collect();
             let mut answer = None;
+            let new = just_opened(ctx, "page files");
             let left = show(egui::Id::unique("page files"), &mut |ui| {
                 widgets::ink(ui, &look, "The website asks for a file", 26.0, true);
                 widgets::ink(ui, &look, "Only send files to people and websites that you trust.", 20.0, false);
-                widgets::field(ui, &look, "Type a word from its name", &mut search, 560.0, false);
+                let field = widgets::field(ui, &look, "Type a word from its name", &mut search, 560.0, false);
+                if new {
+                    field.request_focus();
+                }
                 egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                     for item in &files {
                         let about = format!("{} in {}", item.kind.name(), item.folder);
