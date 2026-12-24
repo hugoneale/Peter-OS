@@ -32,6 +32,10 @@ pub enum Sheet {
     AddBank,
     FindEmail,
     EmailFolders,
+    /// Each address, and adding another.
+    EmailAddresses,
+    /// What else can be done with the email that is open.
+    EmailMore,
     Dictionary,
     /// Where the weather is for.
     Place,
@@ -92,7 +96,7 @@ pub enum Sheet {
 impl Sheet {
     /// Closed when private records lock.
     pub fn is_private(self) -> bool {
-        matches!(self, Self::Money | Self::AddBank | Self::FindEmail | Self::EmailFolders)
+        matches!(self, Self::Money | Self::AddBank | Self::FindEmail | Self::EmailFolders | Self::EmailAddresses | Self::EmailMore)
     }
 }
 
@@ -162,6 +166,8 @@ impl App {
             Sheet::NewWork(_) => ("What will you call it?".into(), 700.0),
             Sheet::Work(tools) => (tools.title().into(), 860.0),
             Sheet::EmailFolders => ("All your folders".into(), 900.0),
+            Sheet::EmailAddresses => ("Your email addresses".into(), 860.0),
+            Sheet::EmailMore => ("What would you like to do with it?".into(), 960.0),
         }
     }
 
@@ -237,6 +243,8 @@ impl App {
             Sheet::FindEmail => self.find_email(ui),
             Sheet::Dictionary => self.dictionary_sheet(ui),
             Sheet::EmailFolders => self.folder_list(ui),
+            Sheet::EmailAddresses => self.address_list(ui),
+            Sheet::EmailMore => self.more_with_email(ui),
             Sheet::Place => self.place_sheet(ui),
             Sheet::WeatherKey => self.weather_key_sheet(ui),
             Sheet::WeatherDay(date) => self.weather_day_sheet(ui, date),

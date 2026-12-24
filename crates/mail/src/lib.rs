@@ -13,7 +13,7 @@ mod write;
 
 pub use account::{Account, Apps, Company, Safety, Secret, Server, Trouble};
 pub use page::{Block, Span};
-pub use post::{Answer, Ask, Folder, Folders, Glance, Page, Place, Post, check, count_new};
+pub use post::{Answer, Ask, Folder, Folders, Glance, PAGE, Page, Place, Post, check, count_new};
 pub use providers::{Found, GOOGLE_STEPS, How, known, look_up, reachable, run_by};
 pub use read::{File, Message, Person, people, signs};
 pub use sign_in::start as sign_in;

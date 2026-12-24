@@ -416,7 +416,7 @@ fn a_usb_stick_can_be_looked_at_and_copied_from() {
     // Putting a file on it.
     press(&mut harness, "Put files on it");
     while harness.query_by_label("Copy Electricity bill March").is_none() {
-        press(&mut harness, "Next page ›");
+        press(&mut harness, "Older");
     }
     press(&mut harness, "Copy Electricity bill March");
     wait_for(&mut harness, |app| app.devices.copying.is_none());
@@ -756,7 +756,7 @@ fn email_works_with_a_real_mail_server() {
     assert!(computer.dir.path().join("Documents/Email files/Menu.pdf").exists());
 
     // A reply, with a file.
-    press(&mut h, "Reply");
+    press(&mut h, "Answer");
     write(&mut h, "Your email", "Yes please, 12 is perfect. ");
     press(&mut h, "Add a file");
     open(&mut h, "Add Garden");
@@ -765,13 +765,12 @@ fn email_works_with_a_real_mail_server() {
     shot(&mut h, "sending");
     press(&mut h, "Yes, send it");
     until(&mut h, "sent", |h| h.state().caption() == "Your email has been sent.");
-    press(&mut h, "Back to the list");
 
     // Deleting, and putting it back.
     open(&mut h, "Lloyds Bank");
     wait(&mut h, "Please be careful with this email");
     shot(&mut h, "scam");
-    press(&mut h, "Delete");
+    press(&mut h, "Bin");
     until(&mut h, "gone", |h| h.query_by_label_contains("Lloyds Bank").is_none());
     press(&mut h, "Put it back");
     wait(&mut h, "Lloyds Bank");
@@ -786,6 +785,7 @@ fn email_works_with_a_real_mail_server() {
     shot(&mut h, "list");
 
     // A second address, and all of them together.
+    press(&mut h, "My addresses");
     press(&mut h, "Add an address");
     add(&mut h, "bob@post.test", "Bob", "blue boat");
     wait(&mut h, "Bin collection");
@@ -1003,6 +1003,7 @@ fn the_budget_and_a_bank_work_side_by_side() {
     assert!(h.state().ledger.entries.iter().any(|entry| entry.what.contains("and Pat")), "{}", h.state().caption());
 
     // The user's own bank, typed in.
+    press(&mut h, "Open my bank");
     press(&mut h, "Choose my banks");
     shot(&mut h, "banks");
     press(&mut h, "A bank that is not here");
@@ -1013,7 +1014,8 @@ fn the_budget_and_a_bank_work_side_by_side() {
     h.state_mut().ledger.banks = Some(vec![companion_core::money::Bank { name: "Garden Bank".into(), address: "https://garden.test/login.html".into() }]);
     press(&mut h, "Back");
     press(&mut h, "I have finished");
-    press(&mut h, "Open Garden Bank's own website");
+    press(&mut h, "Open my bank");
+    press(&mut h, "Open Garden Bank");
     for _ in 0..200 {
         std::thread::sleep(Duration::from_millis(50));
         h.run_steps(1);
@@ -1417,7 +1419,7 @@ fn a_film_plays_and_is_left_and_found_again() {
 }
 
 fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
-    use crate::{pages::settings::{Group, Part}, sheets::Sheet};
+    use crate::{pages::{money::Section, settings::{Group, Part}}, sheets::Sheet};
     use companion_core::intent::Page;
     let mut all: Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> = Vec::new();
     all.push(("Around-networks".into(), Box::new(|app, ctx| {
@@ -1426,6 +1428,26 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
     })));
     for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News, Page::Calendar, Page::People, Page::Player, Page::Games, Page::Hobbies] {
         all.push((format!("{page:?}"), Box::new(move |app, ctx| app.go(page, ctx))));
+    }
+    for (name, section) in [("Month", Section::Month), ("Bills", Section::Bills), ("Budget", Section::Budget), ("Savings", Section::Savings), ("Before", Section::Before)] {
+        all.push((format!("Money-{name}"), Box::new(move |app, ctx| {
+            app.go(Page::Money, ctx);
+            some_money(app);
+            app.money.section = section;
+        })));
+    }
+    for (name, read) in [("List", false), ("Open", true)] {
+        all.push((format!("Email-{name}"), Box::new(move |app, ctx| {
+            app.go(Page::Email, ctx);
+            app.pretend_to_have_email(read);
+        })));
+    }
+    for sheet in [Sheet::EmailAddresses, Sheet::EmailMore, Sheet::FindEmail] {
+        all.push((format!("Sheet-{sheet:?}"), Box::new(move |app, ctx| {
+            app.go(Page::Email, ctx);
+            app.pretend_to_have_email(true);
+            app.open_sheet(sheet);
+        })));
     }
     for (name, guide, entry, sheet) in [("Plants", 0, None, None), ("Plant", 0, Some("Tomatoes"), None), ("Cooking", 1, None, None), ("Recipe", 1, Some("Cottage pie"), None), ("Step", 1, Some("Cottage pie"), Some(Sheet::Step)), ("Technology", 2, Some("QR codes"), None), ("Television", 3, Some("BBC iPlayer"), None)] {
         all.push((format!("{}-{name}", if entry.is_some() { "Sheet-Guide" } else { "Guide" }), Box::new(move |app, ctx| {
@@ -2477,6 +2499,28 @@ fn slides_are_made_and_shown() {
 }
 
 /// Two people, some networks, and a computer that can say how it is.
+/// A month of somebody's money.
+fn some_money(app: &mut App) {
+    use chrono::{Datelike, Days, Months};
+    use companion_core::money::{Bill, Every, Ledger};
+    app.ledger = Ledger::default();
+    let today = companion_core::intent::today();
+    for back in (0..6u32).rev() {
+        let day = today - Months::new(back);
+        for (what, pence, direction) in [("State pension", 90_000 + 500 * i64::from(back), Direction::In), ("Rose", 2_000, Direction::In), ("Tesco", 9_240 + 700 * i64::from(back), Direction::Out), ("New kettle", 3_815, Direction::Out), ("Bus to town", 460, Direction::Out), ("Window cleaner", 1_200, Direction::Out), ("Lunch with Joan", 1_850, Direction::Out)] {
+            app.ledger.add(day, what, pence, direction);
+        }
+    }
+    app.ledger.set_budget(Some(60_000));
+    for (kind, pence) in [("Food", 24_000), ("Home", 16_000), ("Going out and hobbies", 1_500), ("Travel", 8_000)] {
+        app.ledger.set_limit(kind, Some(pence));
+    }
+    for (what, pence, next, every) in [("Garden help", 2_500, today, Every::FourWeeks), ("Electricity", 8_600, today + Days::new(2), Every::Month), ("Phone and internet", 5_600, today + Days::new(4), Every::Month)] {
+        app.ledger.keep_bill(Bill { id: 0, what: what.into(), pence, direction: Direction::Out, kind: "Home".into(), every, next, day: next.day(), by_itself: false });
+    }
+    app.ledger.keep_pot("Holiday in Wales", Some(40_000));
+}
+
 fn some_people(app: &mut App) {
     use companion_core::people::Person;
     use companion_platform::{Network, Online};
@@ -2832,6 +2876,83 @@ fn a_conversation_with_a_stand_in() {
         keep(&mut h, &format!("Stand-in-{}", question.split(' ').take(4).collect::<Vec<_>>().join("-").replace('?', "")));
     }
     fs::write("/tmp/demo/finished", "").unwrap();
+}
+
+#[test]
+fn files_are_sorted_by_kind_down_the_side() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    press(&mut h, "My Files");
+    until_files(&mut h);
+    h.get_by_label("Everything, 11");
+    h.get_by_label("Pictures, 7");
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "Documents, 4").click();
+    settle(&mut h);
+    h.get_by_label("Open Household");
+    assert!(h.query_by_label("Open Garden").is_none());
+    // Typing looks in all of them, whichever kind was chosen.
+    let label = "Look for a file. Type a word from its name";
+    h.get_by_label(label).focus();
+    h.run_steps(2);
+    h.get_by_label(label).type_text("garden");
+    settle(&mut h);
+    h.get_by_label("Everything, 1");
+    h.get_by_label("Open Garden");
+    press(&mut h, "Show everything again");
+    h.get_by_label("Everything, 11");
+}
+
+fn until_files(h: &mut Harness<'_, App>) {
+    for _ in 0..100 {
+        if !h.state().is_looking_for_files() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        h.run_steps(1);
+    }
+    settle(h);
+}
+
+#[test]
+fn emails_are_read_beside_the_list() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    h.state_mut().go(Page::Email, &ctx);
+    h.state_mut().pretend_to_have_email(false);
+    settle(&mut h);
+    h.get_by_label("Choose an email to read it here");
+    // A name that does not go with its address is pointed out before it is opened.
+    h.get_by_label_contains("May be a scam. Lloyds Bank. Urgent");
+    assert_eq!(h.query_all_by_label_contains("May be a scam").count(), 1);
+    // The pages go on through what was fetched, and never past the end.
+    let first = h.get_by_label_contains("Page 1 of").accesskit_node().value().or(h.get_by_label_contains("Page 1 of").accesskit_node().label()).unwrap();
+    let last: usize = first.rsplit(' ').next().unwrap().parse().unwrap();
+    assert!(last > 3, "{first}");
+    press(&mut h, "Older");
+    assert!(h.query_by_label_contains("May be a scam").is_none());
+    h.get_by_label_contains("Page 2 of");
+    press(&mut h, "Newer");
+    h.get_by_label_contains("May be a scam. Lloyds Bank");
+
+    h.state_mut().pretend_to_have_email(true);
+    settle(&mut h);
+    h.get_by_label("Hello Margaret,");
+    h.get_by_label_contains("Lloyds Bank. Urgent");
+    press(&mut h, "More choices");
+    press(&mut h, "Move to a folder. To keep it somewhere else");
+    h.get_by_label("Move here Bin");
+    press(&mut h, "Close");
+    // It goes into the calendar for the user to check, and nothing is guessed.
+    press(&mut h, "Add to calendar");
+    assert_eq!(h.state().sheets, [crate::sheets::Sheet::Event]);
+    assert_eq!(h.state().days.form.event.title, "Sunday lunch");
+    assert!(h.state().days.all.events.is_empty());
+    h.state_mut().go(Page::Email, &ctx);
+    h.state_mut().pretend_to_have_email(true);
+    settle(&mut h);
+    press(&mut h, "Answer");
+    assert_eq!(h.state().email.writing.as_ref().unwrap().draft.to, "Rose Smith <rose@garden.test>");
 }
 
 #[test]

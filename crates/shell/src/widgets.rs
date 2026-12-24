@@ -860,6 +860,15 @@ pub fn link(ui: &mut Ui, look: &Look, label: &str) -> Response {
     response
 }
 
+/// The name of a panel, alone on its line.
+pub fn title(ui: &mut Ui, look: &Look, text: &str) {
+    let name = ui.label(RichText::new(text).font(look.bold(22.0)).color(look.ink));
+    name.ctx.accesskit_node_builder(name.id, |node| {
+        node.set_role(egui::accesskit::Role::Heading);
+        node.set_label(text);
+    });
+}
+
 fn title_and<R>(ui: &mut Ui, look: &Look, title: &str, wide: f32, end: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
         let room = ui.available_width() - wide - 10.0;
@@ -890,6 +899,133 @@ pub fn title_and_note(ui: &mut Ui, look: &Look, title: &str, note: &str) {
             ui.label(RichText::new(note).font(look.text(18.0)).color(look.ink_soft));
         }
     });
+}
+
+/// Choices joined into a strip, with something else at the other end of the
+/// line, `wide` across. It goes beneath when there is no room for both.
+pub fn segments_beside(ui: &mut Ui, look: &Look, role: Role, choices: &[(&str, bool)], wide: f32, end: impl FnOnce(&mut Ui)) -> Option<usize> {
+    if segments_width(ui, look, choices) + wide + 2.0 * ui.spacing().item_spacing.x > ui.available_width() {
+        let pressed = segments(ui, look, role, choices);
+        if wide > 0.0 {
+            ui.horizontal_wrapped(end);
+        }
+        return pressed;
+    }
+    ui.horizontal(|ui| {
+        let shown = ui.scope(|ui| segments(ui, look, role, choices));
+        let row = shown.response.rect;
+        let right = ui.max_rect().right();
+        let area = Rect::from_min_max(pos2(right - wide, row.top()), pos2(right, row.bottom()));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::left_to_right(egui::Align::Center)), end);
+        shown.inner
+    })
+    .inner
+}
+
+/// The last thing in a panel, against its bottom edge when there is room above.
+pub fn at_foot<R>(ui: &mut Ui, id: &str, bottom: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let id = egui::Id::unique(("foot of", id));
+    // How tall it was last time. It is drawn once unseen to find out.
+    let known = ui.data(|data| data.get_temp::<f32>(id));
+    let left = bottom - ui.cursor().top() - known.unwrap_or(44.0) - ui.spacing().item_spacing.y;
+    if left > 0.0 {
+        ui.add_space(left);
+    }
+    let shown = ui.scope(add);
+    let now = shown.response.rect.height();
+    if known.is_none_or(|known| (known - now).abs() > 0.5) {
+        ui.data_mut(|data| data.insert_temp(id, now));
+        ui.ctx().request_discard("the foot of a panel has changed");
+    }
+    shown.inner
+}
+
+/// How tall one `line` is.
+pub fn line_height(ui: &Ui, look: &Look) -> f32 {
+    let one = |font| ui.painter().layout_no_wrap("Ag".to_owned(), font, look.ink).size().y;
+    one(look.bold(19.0)) + one(look.text(17.0)) + 18.0
+}
+
+/// A line in a list, with an amount at its end and a rule beneath it. It is
+/// read out as `name`, and can be pressed when `press` is set.
+#[allow(clippy::too_many_arguments)]
+pub fn line(ui: &mut Ui, look: &Look, title: &str, about: &str, end: &str, name: &str, press: bool, rule: bool) -> Response {
+    let width = ui.available_width();
+    let end = ui.painter().layout_no_wrap(end.to_owned(), look.bold(19.0), look.ink);
+    let words = |text: &str, font, ink| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, ink);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((width - end.size().x - 24.0).max(20.0));
+        ui.painter().layout_job(job)
+    };
+    let (title, about) = (words(title, look.bold(19.0), look.ink), words(about, look.text(17.0), look.ink_soft));
+    let (rect, response) = ui.allocate_exact_size(vec2(width, line_height(ui, look)), if press { Sense::click() } else { Sense::hover() });
+    response.widget_info(|| WidgetInfo::labeled(if press { Role::Button } else { Role::Label }, true, name));
+    let area = rect.expand2(vec2(8.0, -2.0));
+    if press && response.hovered() {
+        ui.painter().rect(area, 9.0, look.accent_faint, look.press_edge(), StrokeKind::Inside);
+    } else if rule {
+        ui.painter().hline(rect.x_range(), rect.bottom(), look.edge());
+    }
+    let top = rect.center().y - (title.size().y + about.size().y) / 2.0;
+    let below = top + title.size().y;
+    ui.painter().galley(pos2(rect.left(), top), title, look.ink);
+    ui.painter().galley(pos2(rect.left(), below), about, look.ink_soft);
+    ui.painter().galley(pos2(rect.right() - end.size().x, rect.center().y - end.size().y / 2.0), end, look.ink);
+    if response.has_focus() {
+        ui.painter().rect_stroke(area, 9.0, Stroke::new(3.5, look.warning), StrokeKind::Inside);
+    }
+    response
+}
+
+/// One figure in a strip: what it is, how much, and a few words about it.
+pub struct Figure {
+    pub name: &'static str,
+    pub amount: String,
+    pub about: String,
+    /// The one that matters most has a tint.
+    pub main: bool,
+}
+
+/// Figures side by side in one panel, or two by two when there is less room.
+pub fn figures(ui: &mut Ui, look: &Look, all: &[Figure]) {
+    let whole = ui.available_width();
+    let across = if whole / all.len() as f32 >= 200.0 * look.scale { all.len() } else if whole >= 400.0 * look.scale { 2 } else { 1 };
+    let wide = whole / across as f32;
+    let lay = |text: &str, font, ink| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, ink);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(wide - 40.0);
+        ui.painter().layout_job(job)
+    };
+    let cells: Vec<_> = all.iter().map(|one| [lay(one.name, look.bold(18.0), look.ink), lay(&one.amount, look.bold(29.0), look.ink), lay(&one.about, look.text(17.0), look.ink_soft)]).collect();
+    let tall = cells.iter().map(|cell| cell.iter().map(|words| words.size().y).sum::<f32>()).fold(0.0, f32::max) + 28.0;
+    let rows = all.len().div_ceil(across);
+    let (rect, _) = ui.allocate_exact_size(vec2(whole, tall * rows as f32), Sense::hover());
+    ui.painter().rect_filled(rect, 14.0, look.surface);
+    for (index, (one, words)) in all.iter().zip(cells).enumerate() {
+        let (row, column) = (index / across, index % across);
+        let area = Rect::from_min_size(rect.min + vec2(wide * column as f32, tall * row as f32), vec2(wide, tall));
+        if one.main {
+            let round = |on: bool| if on { 14 } else { 0 };
+            let (first, last, left, right) = (row == 0, row + 1 == rows, column == 0, column + 1 == across);
+            let corners = CornerRadius { nw: round(first && left), ne: round(first && right), sw: round(last && left), se: round(last && right) };
+            ui.painter().rect_filled(area, corners, look.accent_faint);
+        }
+        if column > 0 {
+            ui.painter().vline(area.left(), area.y_range(), look.edge());
+        }
+        if row > 0 {
+            ui.painter().hline(area.x_range(), area.top(), look.edge());
+        }
+        let shown = ui.interact(area, egui::Id::unique(("figure", one.name)), Sense::hover());
+        shown.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{}: {}, {}", one.name, one.amount, one.about)));
+        let mut at = area.min + vec2(20.0, 14.0);
+        for galley in words {
+            let tall = galley.size().y;
+            ui.painter().galley(at, galley, look.ink);
+            at.y += tall;
+        }
+    }
+    ui.painter().rect_stroke(rect, 14.0, look.edge(), StrokeKind::Inside);
 }
 
 /// One line in a list, with the word for what pressing it does at its end. The
@@ -1020,33 +1156,142 @@ pub fn place(ui: &mut Ui, look: &Look, parts: &[(String, std::path::PathBuf)]) -
     chosen
 }
 
-/// One email in a list. A new one has the word New as well as bold letters.
-pub fn letter(ui: &mut Ui, look: &Look, who: &str, subject: &str, about: &str, new: bool, width: f32) -> Response {
-    let tag = ui.painter().layout_no_wrap("New".to_owned(), look.bold(16.0), look.on_accent);
-    let left = 14.0 + if new { tag.size().x + 34.0 } else { 0.0 };
+/// How tall one `kind` is.
+pub fn kind_height(ui: &Ui, look: &Look) -> f32 {
+    (ui.painter().layout_no_wrap("Ag".to_owned(), look.bold(19.0), look.ink).size().y + 20.0).max(46.0)
+}
+
+/// One kind of thing in a list down the side, with how many there are.
+pub fn kind(ui: &mut Ui, look: &Look, icon: Icon, name: &str, count: usize, on: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), kind_height(ui, look)), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, format!("{name}, {count}")));
+    if on {
+        ui.painter().rect(rect, 10.0, look.accent_faint, Stroke::new(2.5, look.accent_words), StrokeKind::Inside);
+    } else if response.hovered() {
+        ui.painter().rect(rect, 10.0, look.accent_faint, look.press_edge(), StrokeKind::Inside);
+    }
+    let size = 24.0 * look.scale.min(1.4);
+    icon.paint(ui.painter(), Rect::from_min_size(pos2(rect.left() + 12.0, rect.center().y - size / 2.0), Vec2::splat(size)), look.accent_words);
+    let count = ui.painter().layout_no_wrap(count.to_string(), look.text(18.0), look.ink);
+    let name = ui.painter().layout_no_wrap(name.to_owned(), look.bold(19.0), look.ink);
+    ui.painter().galley(pos2(rect.left() + size + 24.0, rect.center().y - name.size().y / 2.0), name, look.ink);
+    ui.painter().galley(pos2(rect.right() - 14.0 - count.size().x, rect.center().y - count.size().y / 2.0), count, look.ink);
+    focus_ring(ui, look, &response, 10.0);
+    response
+}
+
+/// One file in a list, with what pressing it does drawn as a button at its end.
+/// The whole line can be pressed.
+pub fn file(ui: &mut Ui, look: &Look, icon: Icon, name: &str, about: &str, action: &str) -> Response {
+    let width = ui.available_width();
+    let word = ui.painter().layout_no_wrap(action.to_owned(), look.bold(18.0), look.ink);
+    let button = vec2(word.size().x + 28.0, (word.size().y + 16.0).max(42.0));
+    let sign = 42.0 * look.scale.min(1.3);
+    let painter = ui.painter().clone();
+    let words = |text: &str, font, ink| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, ink);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((width - button.x - sign - 48.0).max(20.0));
+        painter.layout_job(job)
+    };
+    let (title, line) = (words(name, look.bold(19.0), look.ink), words(about, look.text(17.0), look.ink_soft));
+    let (rect, response) = ui.allocate_exact_size(vec2(width, file_height(ui, look)), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{action} {name}")));
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(about));
+    if response.hovered() {
+        ui.painter().rect(rect, 10.0, look.accent_faint, look.press_edge(), StrokeKind::Inside);
+    } else {
+        ui.painter().hline(rect.x_range().shrink(6.0), rect.bottom(), look.edge());
+    }
+    let tile = Rect::from_min_size(pos2(rect.left() + 10.0, rect.center().y - sign / 2.0), Vec2::splat(sign));
+    ui.painter().rect_filled(tile, 9.0, look.accent_faint);
+    icon.paint(ui.painter(), tile.shrink(sign * 0.22), look.accent_words);
+    let left = tile.right() + 14.0;
+    let top = rect.center().y - (title.size().y + line.size().y) / 2.0;
+    let below = top + title.size().y;
+    ui.painter().galley(pos2(left, top), title, look.ink);
+    ui.painter().galley(pos2(left, below), line, look.ink_soft);
+    let area = Rect::from_center_size(pos2(rect.right() - 10.0 - button.x / 2.0, rect.center().y), button);
+    ui.painter().rect(area, 9.0, look.surface, look.press_edge(), StrokeKind::Inside);
+    ui.painter().galley(area.center() - word.size() / 2.0, word, look.ink);
+    focus_ring(ui, look, &response, 10.0);
+    // A long name can be read by resting the mouse on it.
+    response.on_hover_text(name)
+}
+
+/// How tall one `file` is.
+pub fn file_height(ui: &Ui, look: &Look) -> f32 {
+    let one = |font| ui.painter().layout_no_wrap("Ag".to_owned(), font, look.ink).size().y;
+    (one(look.bold(19.0)) + one(look.text(17.0)) + 14.0).max(60.0)
+}
+
+/// What a line in the list of emails says.
+pub struct Letter<'a> {
+    pub who: &'a str,
+    pub subject: &'a str,
+    pub when: &'a str,
+    /// Anything else, such as that it has a file.
+    pub also: &'a str,
+    pub new: bool,
+    /// Something about who it is from looks wrong.
+    pub scam: bool,
+    /// The one that is open beside the list.
+    pub open: bool,
+}
+
+/// How tall one `letter` is.
+pub fn letter_height(ui: &Ui, look: &Look) -> f32 {
+    2.0 * ui.painter().layout_no_wrap("Ag".to_owned(), look.bold(19.0), look.ink).size().y + 22.0
+}
+
+/// One email in the list: who, when, and what it is about.
+pub fn letter(ui: &mut Ui, look: &Look, one: &Letter) -> Response {
+    let width = ui.available_width();
+    let painter = ui.painter().clone();
     let words = |text: &str, font, ink, room: f32| {
         let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, ink);
         job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(20.0));
-        ui.painter().layout_job(job)
+        painter.layout_job(job)
     };
-    let end = words(about, look.text(17.0), look.ink_soft, width * 0.5);
-    let who_text = words(who, look.bold(20.0), look.ink, width - left - end.size().x - 34.0);
-    let subject_text = words(subject, if new { look.bold(20.0) } else { look.text(20.0) }, look.ink, width - left - 20.0);
-    let tall = who_text.size().y + subject_text.size().y;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, tall + 20.0), Sense::click());
-    let name = format!("{}{who}. {subject}. {about}", if new { "New. " } else { "" });
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
-    ui.painter().rect(rect, 9.0, shade(look.surface, &response), Stroke::new(if new { 2.5 } else { 1.0 }, if new { look.accent_words } else { look.accent_soft }), StrokeKind::Inside);
-    if new {
-        let area = Rect::from_center_size(pos2(rect.left() + 12.0 + tag.size().x / 2.0 + 9.0, rect.center().y), tag.size() + vec2(18.0, 10.0));
-        ui.painter().rect_filled(area, 7.0, look.accent);
-        ui.painter().galley(area.center() - tag.size() / 2.0, tag, look.on_accent);
+    let when = words(one.when, look.text(17.0), look.ink_soft, width * 0.5);
+    let who = words(one.who, look.bold(19.0), look.ink, width - when.size().x - 42.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, letter_height(ui, look)), Sense::click());
+    let before = match (one.scam, one.new) {
+        (true, true) => "New. May be a scam. ",
+        (true, false) => "May be a scam. ",
+        (false, true) => "New. ",
+        (false, false) => "",
+    };
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, one.open, format!("{before}{}. {}. {}{}{}", one.who, one.subject, one.when, if one.also.is_empty() { "" } else { ", " }, one.also)));
+    if one.open {
+        ui.painter().rect(rect, 10.0, look.accent_faint, Stroke::new(2.5, look.accent_words), StrokeKind::Inside);
+    } else if response.hovered() {
+        ui.painter().rect(rect, 10.0, look.accent_faint, look.press_edge(), StrokeKind::Inside);
+    } else {
+        ui.painter().hline(rect.x_range().shrink(4.0), rect.bottom(), look.edge());
     }
-    let top = rect.top() + 10.0;
-    let below = top + who_text.size().y;
-    ui.painter().galley(pos2(rect.right() - 14.0 - end.size().x, top + 2.0), end, look.ink_soft);
-    ui.painter().galley(pos2(rect.left() + left, top), who_text, look.ink);
-    ui.painter().galley(pos2(rect.left() + left, below), subject_text, look.ink);
-    focus_ring(ui, look, &response, 9.0);
+    let top = rect.top() + 9.0;
+    let below = top + who.size().y + 3.0;
+    let mut left = rect.left() + 14.0;
+    ui.painter().galley(pos2(rect.right() - 14.0 - when.size().x, top + 2.0), when, look.ink_soft);
+    ui.painter().galley(pos2(left, top), who, look.ink);
+    if one.scam {
+        let sign = 20.0 * look.scale.min(1.4);
+        Icon::Shield.paint(ui.painter(), Rect::from_min_size(pos2(left, below + 2.0), Vec2::splat(sign)), look.danger_words);
+        let tag = ui.painter().layout_no_wrap("May be a scam.".to_owned(), look.bold(17.0), look.danger_words);
+        let wide = tag.size().x;
+        ui.painter().galley(pos2(left + sign + 6.0, below + 1.0), tag, look.danger_words);
+        left += sign + wide + 14.0;
+    } else if one.new {
+        let tag = ui.painter().layout_no_wrap("New".to_owned(), look.bold(16.0), look.on_accent);
+        let area = Rect::from_min_size(pos2(left, below), tag.size() + vec2(16.0, 4.0));
+        ui.painter().rect_filled(area, 6.0, look.accent);
+        ui.painter().galley(area.min + vec2(8.0, 2.0), tag, look.on_accent);
+        left = area.right() + 10.0;
+    }
+    let also = words(one.also, look.text(16.0), look.ink_soft, width * 0.45);
+    let subject = words(one.subject, if one.new { look.bold(18.0) } else { look.text(18.0) }, look.ink, rect.right() - left - 14.0 - if also.size().x > 0.0 { also.size().x + 12.0 } else { 0.0 });
+    ui.painter().galley(pos2(left, below), subject, look.ink);
+    ui.painter().galley(pos2(rect.right() - 14.0 - also.size().x, below + 1.0), also, look.ink_soft);
+    focus_ring(ui, look, &response, 10.0);
     response
 }

@@ -1,5 +1,5 @@
 use crate::{
-    suggest, typing::{self, Line},
+    suggest,
     app::App,
     devices::Screen,
     layout::{self, Kind as Act, Tile},
@@ -14,21 +14,59 @@ use companion_core::{
     office::Sort,
 };
 use companion_platform::{OfficeApp, has_office};
-use eframe::egui::{Role, Ui};
+use eframe::egui::{Frame, Margin, Role, Ui};
+use std::path::Path;
+
+/// The kinds down the side of My Files.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Group {
+    #[default]
+    Everything,
+    Documents,
+    Pictures,
+    Music,
+    Films,
+    Downloads,
+}
+
+impl Group {
+    const ALL: [(Self, Icon, &'static str); 6] = [
+        (Self::Everything, Icon::Folder, "Everything"),
+        (Self::Documents, Icon::Document, "Documents"),
+        (Self::Pictures, Icon::Photo, "Pictures"),
+        (Self::Music, Icon::Music, "Music"),
+        (Self::Films, Icon::Film, "Films"),
+        (Self::Downloads, Icon::Backup, "Downloads"),
+    ];
+
+    fn has(self, item: &Item, downloads: Option<&Path>) -> bool {
+        match self {
+            Self::Everything => true,
+            Self::Documents => matches!(item.kind, Kind::Document | Kind::Spreadsheet | Kind::Presentation),
+            Self::Pictures => item.kind == Kind::Photo,
+            Self::Music => item.kind == Kind::Music,
+            Self::Films => item.kind == Kind::Film,
+            Self::Downloads => downloads.is_some_and(|folder| item.path.starts_with(folder)),
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct FileList {
+    group: Group,
     text: String,
     base: Search,
 }
 
 impl FileList {
     pub fn search(&mut self, search: Search) {
+        self.group = Group::Everything;
         self.text = search.text.clone();
         self.base = search;
     }
 
     pub fn only(&mut self, name: impl Into<String>) {
+        self.group = Group::Everything;
         self.text = name.into();
         self.base = Search::default();
     }
@@ -63,11 +101,15 @@ impl App {
         } else {
             self.device_tiles(ui);
         }
-        let width = ui.available_width();
         let (files, before) = (&self.files, &self.words.before);
-        let box_ = Line { words: true, finder: Some(&|typed| suggest::for_files(typed, files, before)), done: "Search", ..Line::new("Look for a file. Type a word from its name", width) };
-        let looked = typing::line(ui, &look, &box_, &mut self.list.text);
-        if looked.lost_focus() && !self.list.text.trim().is_empty() {
+        let typed = self.list.text.clone();
+        let looked = widgets::search(ui, &look, "Look for a file. Type a word from its name", &mut self.list.text, false, &|typed| suggest::for_files(typed, files, before));
+        if typed != self.list.text {
+            // What is typed is looked for in all of them, from the first page.
+            self.list.group = Group::Everything;
+            self.list_page = 0;
+        }
+        if looked && !self.list.text.trim().is_empty() {
             let text = self.list.text.clone();
             self.searched(Where::Files, &text);
         }
@@ -87,7 +129,103 @@ impl App {
         if self.list.is_filtered() && widgets::button(ui, &look, None, "Show everything again", Style::Outline).clicked() {
             self.list = FileList::default();
         }
-        self.file_rows(ui, None);
+        self.file_groups(ui);
+    }
+
+    /// The kinds down the side, and the files of the one that is chosen.
+    fn file_groups(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        let ctx = ui.ctx().clone();
+        let downloads = self.folders.downloads.as_deref();
+        let found: Vec<&Item> = self.files.iter().filter(|item| self.list.shows(item)).collect();
+        let counts = Group::ALL.map(|(group, _, _)| found.iter().filter(|item| group.has(item, downloads)).count());
+        let here = self.list.group;
+        let items: Vec<&Item> = found.into_iter().filter(|item| here.has(item, downloads)).collect();
+        let looking = self.is_looking_for_files();
+        let sending = self.devices.sending.as_ref().and_then(|device| Some((device.name.clone(), device.place.clone()?)));
+        let act = if sending.is_some() { "Copy" } else { "Open" };
+        let mut chosen = None;
+        let wide = ui.available_width() >= 760.0 * look.scale;
+        if !wide {
+            let names = Group::ALL.map(|(group, _, name)| (name, group == here));
+            chosen = widgets::segments(ui, &look, Role::RadioButton, &names).map(|index| Group::ALL[index].0);
+        }
+        let tall = layout::room_left(ui, 20.0).max(280.0);
+        let panel = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui, f32)| {
+            let bottom = ui.cursor().top() + tall - 12.0;
+            Frame::new().fill(look.surface).stroke(look.edge()).corner_radius(14).inner_margin(Margin::same(10)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_min_height(tall - 22.0);
+                ui.spacing_mut().item_spacing.y = 4.0;
+                add(ui, bottom);
+            });
+        };
+        let page = &mut self.list_page;
+        let mut open = None;
+        let mut list = |ui: &mut Ui, bottom: f32| {
+            if items.is_empty() {
+                return widgets::ink(ui, &look, if looking { "Looking through your files…" } else { "There is nothing here." }, 20.0, true);
+            }
+            // As many as there is room for, and the rest on the next page.
+            let each = widgets::file_height(ui, &look) + 4.0;
+            let room = |foot: f32| ((bottom - ui.cursor().top() - foot) / each).floor().max(3.0) as usize;
+            let shown = if items.len() <= room(4.0) { items.len() } else { room(56.0 * look.scale.sqrt()) };
+            let pages = items.len().div_ceil(shown);
+            *page = (*page).min(pages - 1);
+            for item in items.iter().skip(*page * shown).take(shown) {
+                let about = format!("{}, {}", item.folder, day(item.changed));
+                if widgets::file(ui, &look, super::devices::kind_icon(Some(item.kind)), &item.name, &about, act).clicked() {
+                    open = Some((*item).clone());
+                }
+            }
+            if pages > 1 {
+                let words = format!("Page {} of {pages}", *page + 1);
+                widgets::at_foot(ui, "files", bottom, |ui| {
+                    ui.horizontal(|ui| {
+                        let room = ui.available_width() - layout::turner_width(ui, &look, &words) - 6.0;
+                        ui.add_space(room.max(0.0));
+                        match layout::turner(ui, &look, &words, *page > 0, *page + 1 < pages) {
+                            Some(true) => *page += 1,
+                            Some(false) => *page -= 1,
+                            None => {}
+                        }
+                    });
+                });
+            }
+        };
+        if wide {
+            let gap = ui.spacing().item_spacing.x;
+            let left = (260.0 * look.scale).min(ui.available_width() * 0.34).floor();
+            let right = ui.available_width() - left - gap;
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(left);
+                    panel(ui, &mut |ui, _| {
+                        for ((group, icon, name), count) in Group::ALL.into_iter().zip(counts) {
+                            if widgets::kind(ui, &look, icon, name, count, group == here).clicked() {
+                                chosen = Some(group);
+                            }
+                        }
+                    });
+                });
+                ui.vertical(|ui| {
+                    ui.set_width(right);
+                    panel(ui, &mut list);
+                });
+            });
+        } else {
+            panel(ui, &mut list);
+        }
+        if let Some(group) = chosen {
+            self.list.group = group;
+            self.list_page = 0;
+        }
+        if let Some(item) = open {
+            match sending {
+                Some((name, place)) => self.copy_files(vec![item.path.clone()], place, format!("Copying “{}”", item.name), format!("on “{name}”"), &ctx),
+                None => self.open_item(&item, &ctx),
+            }
+        }
     }
 
     pub fn documents_page(&mut self, ui: &mut Ui) {
@@ -103,7 +241,7 @@ impl App {
             }
         });
         self.document_kinds(ui);
-        self.file_rows(ui, Some(Kind::Document));
+        self.file_rows(ui, Kind::Document);
     }
 
     /// Letters, spreadsheets and slides are all kinds of document.
@@ -125,7 +263,7 @@ impl App {
         };
         widgets::header(ui, &look, title, "Open one you already have, or start a new one.", |ui| self.office_button(ui, app, Style::Main));
         self.document_kinds(ui);
-        self.file_rows(ui, Some(kind));
+        self.file_rows(ui, kind);
     }
 
     fn office_button(&mut self, ui: &mut Ui, app: OfficeApp, style: Style) {
@@ -158,10 +296,10 @@ impl App {
         }
     }
 
-    fn file_rows(&mut self, ui: &mut Ui, kind: Option<Kind>) {
+    fn file_rows(&mut self, ui: &mut Ui, kind: Kind) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        let found: Vec<Item> = self.files.iter().filter(|item| kind.is_none_or(|kind| kind == item.kind) && self.list.shows(item)).cloned().collect();
+        let found: Vec<Item> = self.files.iter().filter(|item| kind == item.kind && self.list.shows(item)).cloned().collect();
         if found.is_empty() {
             let text = if self.is_looking_for_files() { "Looking through your files…" } else { "There is nothing here yet." };
             widgets::subheading(ui, &look, text);

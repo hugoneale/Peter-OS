@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.15.0-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.15.1-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -38,8 +38,8 @@ so, and offers what may have been meant.
 With the keyboard, **F6** goes between the menu, the page and Companion, **F8**
 reads the page aloud, and **Escape** closes a pop-up.
 
-The AI companies' marks belong to those companies, and only show which tile is
-whose. They come from `@lobehub/icons-static-svg` (MIT).
+The AI companies are shown by name, first letter and a colour. Their logos are
+not used, because that needs each company's permission.
 
 ## SafeSerf
 
@@ -97,7 +97,15 @@ address, checks that both reading and sending work, and only then keeps it.
 | Work, club or family names | Looked up. If that fails, choose Google, Microsoft or type the settings |
 | Proton Mail, Tuta | Not possible. They only let their own programs in |
 
-- One press changes between addresses, or shows them all together.
+- The list is on the left and the email that is open is beside it. In a narrow window,
+  or with large writing, one is shown at a time.
+- One press changes between addresses, or shows them all together. **My addresses**,
+  under the list, changes or adds one.
+- An email from a name that does not go with its address says **May be a scam** in the
+  list, before it is opened. Only the name and address are looked at for this.
+- **Add to calendar** opens the calendar with what the email is about filled in. The day
+  and time are left for you to choose. **More choices** has the rest, such as sending it
+  on or moving it.
 - New email appears by itself, usually within a second or two of arriving.
 - Your emails stay with the email company. The newest ones are also kept here so that
   they open at once, always encrypted, up to 200 MB for each address. They are not in
@@ -115,12 +123,12 @@ To let people sign in on Google's and Microsoft's own pages, see
 
 ## My Money
 
-- **This month**: what came in, what went out, and what is free to spend after the
-  bills still to come.
+- **This month**: what is free to spend, what came in, what went out and the bills
+  still to come, with the budget, those bills and the newest things written down beneath.
 - **Regular payments**: Companion asks when each is due, or writes it down by itself.
 - **Budget** for the month and for each kind of thing. **Savings** with a goal.
 - **Looking back** over six months, with a printed copy of any month.
-- **My bank** opens the bank's own website beside the budget. Nothing passes between
+- **Open my bank** lists your banks, and opens the bank's own website beside the budget. Nothing passes between
   the two. Companion never signs in, never keeps the bank password and never moves
   money. Leaving My Money closes the bank.
 
@@ -276,6 +284,11 @@ PDFs, letters, spreadsheets, slides and pictures open inside Companion: as print
 or as words only, in stronger or dark colours, with wider spacing, or read aloud.
 **Print** opens Companion's own print window, which shows the paper first and can
 make a large print copy.
+
+## My Files
+
+The kinds are down the side, each with how many there are: everything, documents,
+pictures, music, films and downloads. Typing a word looks in all of them.
 
 ## Connected devices and backups
 

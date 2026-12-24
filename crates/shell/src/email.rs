@@ -144,6 +144,10 @@ pub struct Email {
     pub searching: bool,
     /// Which part of the fetched page is on the screen, when it does not all fit.
     pub part: usize,
+    /// Which page of how many was on the screen last, and whether there are newer and older ones.
+    pub pages: (usize, usize, bool, bool),
+    /// How many screens of what was fetched there are.
+    pub parts: usize,
     pub new_folder: String,
     pub show_drafts: bool,
     pub reading: Option<Reading>,
@@ -499,6 +503,45 @@ impl App {
         }
         self.show(format!("From {}: {}", glance.from.shown(), glance.subject));
         self.email.reading = Some(Reading { address: address.into(), glance, place, message: None, signs: Vec::new(), moving: false, earlier: false });
+    }
+
+    /// An address and emails that are made up, without asking any company for them.
+    #[cfg(test)]
+    pub fn pretend_to_have_email(&mut self, read: bool) {
+        use companion_mail::{Block, Span};
+        let server = || Server { host: "mail.test".into(), port: 993, safety: Safety::Always, user: "margaret".into() };
+        let account = Account { label: "Example".into(), address: "margaret@example.co.uk".into(), name: "Margaret".into(), ending: String::new(), incoming: server(), outgoing: server(), secret: Secret::Password("x".into()) };
+        let person = |name: &str, address: &str| Person { name: name.into(), address: address.into() };
+        let now = chrono::Utc::now().timestamp();
+        let place = Place { folder: INBOX.into(), stamp: 1 };
+        let all = [
+            ("Rose Smith", "rose@garden.test", "Sunday lunch", true),
+            ("Lloyds Bank", "help@parcel-pay.test", "Urgent: your account will close today", false),
+            ("Oakfield Surgery", "desk@surgery.test", "Your flu jab appointment", true),
+            ("Anna Smith", "anna@garden.test", "Photos from the garden", false),
+            ("Parish News", "news@parish.test", "Christmas services and events", false),
+            ("Water company", "bills@water.test", "Your bill is ready to view", false),
+            ("Tom", "tom@garden.test", "Your new kettle", false),
+            ("Library", "desk@library.test", "A book you asked for has come in", false),
+            ("George", "george@post.test", "Bins this week", false),
+        ];
+        let glances: Vec<_> = (0..20u32).map(|index| {
+            let (name, address, subject, new) = all[index as usize % all.len()];
+            Glance { uid: index + 1, from: person(name, address), to: person("Margaret", "margaret@example.co.uk"), subject: subject.into(), date: Some(now - i64::from(index) * 40_000), new: new && index < 9, answered: index == 3, files: index == 3 }
+        }).collect();
+        let post = Post::open(account.clone(), Apps::load(), None, || {});
+        let folder = |name: &str, kind| Folders { name: name.into(), label: name.into(), kind };
+        let folders = vec![Folders { label: "Inbox".into(), ..folder(INBOX, Folder::Inbox) }, folder("Sent", Folder::Sent), folder("Spam", Folder::Spam), folder("Bin", Folder::Bin)];
+        let list = Letters { place: place.clone(), search: None, number: 0, pages: 2, total: 33, glances: glances.clone(), remembered: false };
+        let saved = Saved { accounts: vec![account.clone()], people: vec![person("Rose Smith", "rose@garden.test")] };
+        self.email = Email { open: true, saved, folder: INBOX.into(), shown: Some(account.address.clone()), ..Email::default() };
+        self.email.boxes.push(Mailbox { account: account.clone(), post, folders, list: Some(list), new: 2, trouble: None, busy: false });
+        if read {
+            let words = |text: &str| Block { spans: vec![Span { text: text.into(), bold: false, link: None }], heading: false, quoted: false };
+            let blocks = ["Hello Margaret,", "Are you free for lunch on Sunday? Tom and Anna are coming too. I can collect you at 12 and bring you home after tea.", "Love, Rose"].map(words).to_vec();
+            let message = Message { from: person("Rose Smith", "rose@garden.test"), reply_to: None, to: vec![person("Margaret", "margaret@example.co.uk")], cc: Vec::new(), subject: "Sunday lunch".into(), date: Some(now), blocks, files: Vec::new(), id: "1".into(), references: Vec::new(), partly: false };
+            self.email.reading = Some(Reading { address: account.address, glance: glances[0].clone(), place, message: Some(Box::new(message)), signs: Vec::new(), moving: false, earlier: false });
+        }
     }
 
     pub fn finish_reading(&mut self) {

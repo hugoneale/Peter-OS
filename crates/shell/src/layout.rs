@@ -319,6 +319,37 @@ pub fn page_starts(ui: &Ui, height: f32) {
     ui.ctx().data_mut(|data| data.insert_temp(page_place(), place));
 }
 
+/// How wide the buttons for turning a page are.
+pub fn turner_width(ui: &Ui, look: &Look, words: &str) -> f32 {
+    let text = ui.painter().layout_no_wrap(words.to_owned(), look.text(18.0), look.ink).size().x;
+    widgets::small_width(ui, look, false, "‹ Newer") + widgets::small_width(ui, look, false, "Older ›") + text + 20.0
+}
+
+/// Newer and Older, with where this is between them. Both are always there, so
+/// that they never move. Returns which way to go.
+pub fn turner(ui: &mut Ui, look: &Look, words: &str, newer: bool, older: bool) -> Option<bool> {
+    let mut way = None;
+    ui.spacing_mut().item_spacing.x = 10.0;
+    let mut press = |ui: &mut Ui, on: bool, label: &str, name: &str, older: bool| {
+        let shown = ui
+            .scope(|ui| {
+                if !on {
+                    ui.disable();
+                }
+                widgets::small(ui, look, label, look.surface, look.ink)
+            })
+            .inner;
+        ui.ctx().accesskit_node_builder(shown.id, |node| node.set_label(name));
+        if shown.clicked() {
+            way = Some(older);
+        }
+    };
+    press(ui, newer, "‹ Newer", "Newer", false);
+    ui.label(egui::RichText::new(words).font(look.text(18.0)).color(look.ink));
+    press(ui, older, "Older ›", "Older", true);
+    way
+}
+
 /// Page 2 of 5, with a button each way. Nothing is shown when there is one page.
 pub fn page_turner(ui: &mut Ui, look: &Look, page: &mut usize, pages: usize) {
     *page = (*page).min(pages.max(1) - 1);

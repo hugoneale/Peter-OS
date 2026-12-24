@@ -7,33 +7,12 @@ use crate::{
 };
 use companion_ai::Service;
 use companion_platform as platform;
-use eframe::egui::{Align2, Color32, ColorImage, TextureFilter, TextureHandle, TextureOptions, CornerRadius, Context, Event, Rect, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, ViewportCommand, pos2, vec2};
+use eframe::egui::{Align2, Color32, CornerRadius, Context, Event, Rect, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, ViewportCommand, pos2, vec2};
 use std::time::{Duration, Instant};
 
-/// The company's own mark, only to show which company a tile is for. Services
-/// that a helper has added have none, and show the first letter of their name.
-fn mark(ctx: &Context, id: &str) -> Option<TextureHandle> {
-    let bytes: &[u8] = match id {
-        "groq" => include_bytes!("../../assets/companies/groq.png"),
-        "chatgpt" | "openai" => include_bytes!("../../assets/companies/openai.png"),
-        "claude" => include_bytes!("../../assets/companies/claude.png"),
-        "gemini" => include_bytes!("../../assets/companies/gemini.png"),
-        "openrouter" => include_bytes!("../../assets/companies/openrouter.png"),
-        "ollama" => include_bytes!("../../assets/companies/ollama.png"),
-        _ => return None,
-    };
-    let place = eframe::egui::Id::unique(("mark of", id));
-    if let Some(known) = ctx.data(|data| data.get_temp::<TextureHandle>(place)) {
-        return Some(known);
-    }
-    let picture = image::load_from_memory(bytes).ok()?.into_rgba8();
-    let picture = ColorImage::from_rgba_unmultiplied([picture.width() as usize, picture.height() as usize], &picture);
-    let texture = ctx.load_texture(format!("mark of {id}"), picture, TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear)));
-    ctx.data_mut(|data| data.insert_temp(place, texture.clone()));
-    Some(texture)
-}
-
-/// A colour that goes with each company.
+/// A colour that goes with each company. Their published rules ask others not to
+/// use their logos without permission, or do not say that they may, so a tile has
+/// the first letter of the name. Ask the company before putting a logo here.
 fn colour(id: &str) -> Color32 {
     match id {
         "groq" => Color32::from_rgb(240, 120, 80),
@@ -49,7 +28,6 @@ fn colour(id: &str) -> Color32 {
 
 /// What a company's tile says and offers.
 struct Company<'a> {
-    id: &'a str,
     name: &'a str,
     about: &'a str,
     colour: Color32,
@@ -81,11 +59,7 @@ impl Company<'_> {
         let badge = Rect::from_min_size(rect.min + vec2(16.0, 18.0), Vec2::splat(46.0));
         ui.painter().rect_filled(badge, 11.0, Color32::WHITE.lerp_to_gamma(self.colour, 0.72));
         let ink = Color32::from_rgb(20, 29, 43);
-        if let Some(mark) = mark(ui.ctx(), self.id) {
-            ui.painter().image(mark.id(), badge.shrink(9.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), ink);
-        } else {
-            ui.painter().text(badge.center(), Align2::CENTER_CENTER, self.name.chars().next().unwrap_or('?'), eframe::egui::FontId::new(28.0, look.bold(1.0).family), ink);
-        }
+        ui.painter().text(badge.center(), Align2::CENTER_CENTER, self.name.chars().next().unwrap_or('?'), eframe::egui::FontId::new(28.0, look.bold(1.0).family), ink);
         let left = badge.right() + 14.0;
         let room = rect.right() - left - 14.0;
         let name = ui.painter().layout(self.name.to_owned(), look.bold(21.0), look.ink, room);
@@ -193,7 +167,6 @@ impl App {
             .zip(&buttons)
             .zip(&states)
             .map(|((service, buttons), (chosen, connected))| Company {
-                id: &service.id,
                 name: &service.name,
                 about: service.about(),
                 colour: colour(&service.id),
@@ -206,8 +179,8 @@ impl App {
                 buttons,
             })
             .collect();
-        list.push(Company { id: "", name: "No AI", about: "Simple built-in answers only", colour: Color32::from_rgb(160, 160, 160), state: "Always ready", connected: true, chosen: !on, buttons: if on { &none } else { &[] } });
-        list.push(Company { id: "", name: "Another AI", about: "For a helper to add", colour: colour(""), state: "Not added", connected: false, chosen: false, buttons: &add });
+        list.push(Company { name: "No AI", about: "Simple built-in answers only", colour: Color32::from_rgb(160, 160, 160), state: "Always ready", connected: true, chosen: !on, buttons: if on { &none } else { &[] } });
+        list.push(Company { name: "Another AI", about: "For a helper to add", colour: colour(""), state: "Not added", connected: false, chosen: false, buttons: &add });
         let mut pressed = None;
         let gap = ui.spacing().item_spacing.x;
         let columns = layout::columns(ui.available_width(), 285.0 * look.scale, gap, list.len(), 5);
