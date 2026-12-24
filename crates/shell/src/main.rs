@@ -15,6 +15,7 @@ mod email;
 mod layout;
 mod links;
 mod needs;
+mod office;
 mod pages;
 mod paper;
 mod reader;

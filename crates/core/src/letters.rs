@@ -17,17 +17,22 @@ pub fn template(name: &str, today: NaiveDate) -> String {
 
 /// A file name that is safe on Windows and does not replace an existing letter.
 pub fn new_path(folder: &Path, title: &str, today: NaiveDate) -> PathBuf {
-    let mut clean: String = title
-        .chars()
-        .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { ' ' } else { c })
-        .take(60)
-        .collect();
-    clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
-    let clean = clean.trim_matches(['.', ' ']);
-    let base = if clean.is_empty() { "Letter" } else { clean };
-    let base = format!("{base} {}", today.format("%-d %B %Y"));
+    let title = clean(title);
+    let title = if title.is_empty() { "Letter" } else { &title };
+    unused(folder, &format!("{title} {}", today.format("%-d %B %Y")), "txt")
+}
+
+/// What was typed, without what a file's name can't have.
+pub fn clean(title: &str) -> String {
+    let clean: String = title.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { ' ' } else { c }).take(60).collect();
+    let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    clean.trim_matches(['.', ' ']).to_owned()
+}
+
+/// A path that nothing has yet.
+pub fn unused(folder: &Path, name: &str, ending: &str) -> PathBuf {
     (1..)
-        .map(|n| if n == 1 { format!("{base}.txt") } else { format!("{base} ({n}).txt") })
+        .map(|n| if n == 1 { format!("{name}.{ending}") } else { format!("{name} ({n}).{ending}") })
         .map(|name| folder.join(name))
         .find(|path| !path.exists())
         .expect("an unused name always exists")

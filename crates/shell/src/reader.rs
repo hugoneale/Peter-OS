@@ -361,7 +361,11 @@ impl App {
                     self.print(Icon::Document, "the document viewer", &title, source, &ctx);
                 }
             }
-            Some(Press::Change) => self.open_elsewhere(&path),
+            Some(Press::Change) => {
+                if !self.work_on(&path, &ctx) {
+                    self.open_elsewhere(&path);
+                }
+            }
         }
     }
 

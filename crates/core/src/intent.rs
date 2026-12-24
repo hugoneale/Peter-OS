@@ -42,6 +42,8 @@ pub enum Intent {
     Go(Page),
     Find(Search),
     NewLetter,
+    /// A new spreadsheet or slides.
+    NewWork(crate::office::Sort),
     /// Something for the calendar, as it was understood.
     Remember(Box<crate::calendar::Event>),
     SearchWeb(String),
@@ -116,6 +118,12 @@ pub fn understand(text: &str, today: NaiveDate) -> Intent {
         return Intent::Bank;
     }
 
+    // "Dentist on Tuesday at 3" is for the calendar when it says what and when.
+    if has(&["appointment", "birthday"]) && !has(&["find", "show", "when", "photo", "photos", "what"])
+        && let Some(event) = crate::calendar::read(text, today)
+    {
+        return Intent::Remember(Box::new(event));
+    }
     let kind = if has(&["photo", "photos", "photograph", "photographs", "picture", "pictures"]) {
         Some(Kind::Photo)
     } else if has(&["spreadsheet", "spreadsheets", "excel"]) {
@@ -141,6 +149,13 @@ pub fn understand(text: &str, today: NaiveDate) -> Intent {
     let writing = has(&["write", "type", "start", "new", "make", "create"]);
     if writing && matches!(kind, Some(Kind::Document)) || words[0] == "write" {
         return Intent::NewLetter;
+    }
+    if writing && !looking {
+        match kind {
+            Some(Kind::Spreadsheet) => return Intent::NewWork(crate::office::Sort::Sheet),
+            Some(Kind::Presentation) => return Intent::NewWork(crate::office::Sort::Slides),
+            _ => {}
+        }
     }
     let when = when(&words, today);
     if looking || kind.is_some() && when.is_some() {
@@ -260,6 +275,9 @@ mod tests {
         assert_eq!(ask("I want to look at my bank accounts."), Intent::Bank);
         assert_eq!(ask("Find me that photograph of my grandchildren."), find("grandchildren", Some(Kind::Photo)));
         assert_eq!(ask("Write a letter to the council."), Intent::NewLetter);
+        assert!(matches!(ask("Appointment at the dentist on Monday at 3pm"), Intent::Remember(_)));
+        assert_eq!(ask("Make a new spreadsheet"), Intent::NewWork(crate::office::Sort::Sheet));
+        assert!(matches!(ask("Find my new spreadsheet"), Intent::Find(_) | Intent::Go(_)));
         assert_eq!(
             ask("Find a safe website where I can buy a replacement washing machine."),
             Intent::SearchWeb("buy replacement washing machine".into())

@@ -7,12 +7,13 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.7.1-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.8.0-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
 
-LibreOffice opens documents and spreadsheets, if it is installed:
+LibreOffice's engine draws letters, spreadsheets and slides. Fedora usually adds
+it by itself. If it is not there:
 
     sudo dnf install libreoffice-writer libreoffice-calc libreoffice-impress
 
@@ -44,6 +45,22 @@ window of its own, so a bad page cannot take the desktop down with it.
   Settings, and need a yes each time.
 - If a page stops it, it starts again by itself and brings the pages back. If that
   happens three times in five minutes, it closes them so you can carry on.
+
+## Letters, spreadsheets and slides
+
+Documents opens and makes Word, Excel and PowerPoint files, and LibreOffice's own,
+inside Companion. The engine is LibreOffice, run as a separate program with none
+of its windows, so the buttons and pop-ups are all Companion's.
+
+- Everything saves by itself in **Companion Documents**, two seconds after the
+  last change. A file is only written over when the new one is complete.
+- The first time an older document is changed, a copy is kept as it was. **More**
+  has "Put it back as it was when I opened it". The last 20 copies are kept.
+- Nothing hidden inside a document can run, and nothing is fetched for it from
+  the internet. Documents with macros in them open for reading only.
+- Words are offered while typing, and **Spelling** goes through the ones nobody
+  knows. Both use your own dictionary.
+- Documents with a password can be read, but not changed here yet.
 
 ## Email
 

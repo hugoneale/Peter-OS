@@ -417,7 +417,7 @@ pub const INSIDE: &str = "In the writing above";
 
 /// The name the X Window System has for a key. Letters arrive as words that were
 /// typed, unless Ctrl or Alt is held.
-fn key_name(key: egui::Key, held: bool) -> Option<String> {
+pub fn key_name(key: egui::Key, held: bool) -> Option<String> {
     use egui::Key as K;
     let name = match key {
         K::ArrowUp => "Up",

@@ -11,6 +11,7 @@ pub mod files;
 pub mod intent;
 pub mod letters;
 pub mod money;
+pub mod office;
 pub mod safety;
 pub mod scam;
 pub mod settings;

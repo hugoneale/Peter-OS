@@ -61,7 +61,7 @@ impl App {
         if self.letter.is_some() {
             parts.push(LETTER);
         }
-        if self.reader.as_ref().is_some_and(|reader| reader.text().is_some()) {
+        if self.reader.as_ref().is_some_and(|reader| reader.text().is_some()) || self.reader.is_none() && self.desk.work.as_ref().is_some_and(|work| !work.words.is_empty()) {
             parts.push(DOCUMENT);
         }
         if self.page == Page::Email && self.open_email_words().is_some() {
@@ -120,6 +120,7 @@ impl App {
         let mut facts = vec![format!("Today is {}.", chrono::Local::now().format("%A %-d %B %Y, %-I:%M %p")), format!("The open screen is {}.", page_name(self.page))];
         let more = match self.page {
             _ if self.reader.is_some() => "The user is reading a document.",
+            _ if self.desk.work.is_some() => "The user is working on a document.",
             _ if self.letter.is_some() => "The user is writing a letter.",
             Page::Money if self.money_is_open() => "It shows their household records.",
             Page::Money => "It is locked and waiting for their PIN.",
@@ -173,7 +174,10 @@ impl App {
                 .to_owned(),
             "letter" => self.letter.as_ref()?.text().to_owned(),
             "email" => self.open_email_words()?,
-            "document" => self.reader.as_ref()?.text()?,
+            "document" => match &self.reader {
+                Some(reader) => reader.text()?,
+                None => self.desk.work.as_ref()?.words.clone(),
+            },
             "money" => {
                 let month = self.ledger.month(today());
                 let budget = self.ledger.monthly_budget.map_or("not set".to_owned(), pounds);

@@ -16,7 +16,7 @@ Small releases, each usable on its own.
 | 0.6.4 (done) | Typing help that works everywhere, from the address bar to letters. Pressing any text box opens it in full, in very large type, on top of everything, with big Enter and Close buttons. Suggested words, a list of suggestions under every search, and Tab to accept one. One dictionary for the whole app |
 | 0.7 (done) | Weather from the Met Office and a weather journal that can be printed. News from four outlets. Both shown on Home |
 | 0.7.1 (done) | Calendar and reminders, typed in ordinary words, with what is coming up shown on Home. Simple photo editor |
-| 0.8 | Letters, spreadsheets and slides, on LibreOffice's engine behind our own simple screens |
+| 0.8 (done) | Letters, spreadsheets and slides, on LibreOffice's engine behind our own simple screens |
 | 0.9 | Trusted helper, video calls, and simple controls for Wi-Fi and volume |
 | 0.10 | Add-on store with the first four guides |
 | 0.11 | Pictures again: numbered pages, sections, folders, drag and drop |

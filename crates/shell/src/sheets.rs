@@ -46,6 +46,10 @@ pub enum Sheet {
     Event,
     /// The id of what it is about, and the day.
     Reminder(u64, chrono::NaiveDate),
+    /// The name of a new document.
+    NewWork(companion_core::office::Sort),
+    /// More that can be done to the document that is open.
+    Work(crate::pages::office::Tools),
 }
 
 impl Sheet {
@@ -100,6 +104,8 @@ impl App {
             Sheet::Event => (self.event_title().into(), 1000.0),
             Sheet::Reminder(..) => ("A reminder for you".into(), 760.0),
             Sheet::Story => ("News".into(), 860.0),
+            Sheet::NewWork(_) => ("What will you call it?".into(), 700.0),
+            Sheet::Work(tools) => (tools.title().into(), 860.0),
             Sheet::EmailFolders => ("All your folders".into(), 900.0),
         }
     }
@@ -179,6 +185,8 @@ impl App {
             Sheet::Outlets => self.outlets_sheet(ui),
             Sheet::Story => self.story_sheet(ui),
             Sheet::Event => self.event_sheet(ui),
+            Sheet::NewWork(sort) => self.new_work_sheet(ui, sort),
+            Sheet::Work(tools) => self.work_sheet(ui, tools),
             Sheet::Reminder(id, date) => self.reminder_sheet(ui, id, date),
         }
     }

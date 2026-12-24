@@ -112,7 +112,7 @@ impl Photos {
         self.album = album;
     }
 
-    fn receive(&mut self, ctx: &Context) {
+    pub fn receive(&mut self, ctx: &Context) {
         while let Ok((key, image)) = self.loaded.try_recv() {
             // Moved on already? Then it is not kept.
             if let Some(slot) = self.pictures.get_mut(&key) {
@@ -290,7 +290,7 @@ impl App {
         }
     }
 
-    fn thumbnail(&mut self, ui: &mut Ui, item: &Item, name: &str, size: Vec2, ticked: Option<bool>) -> egui::Response {
+    pub fn thumbnail(&mut self, ui: &mut Ui, item: &Item, name: &str, size: Vec2, ticked: Option<bool>) -> egui::Response {
         let look = self.look;
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         response.widget_info(|| match ticked {

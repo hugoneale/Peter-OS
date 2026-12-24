@@ -11,6 +11,7 @@ use companion_core::{
     intent::Page,
     files::{Item, Kind, Search},
     letters,
+    office::Sort,
 };
 use companion_platform::{OfficeApp, has_office};
 use eframe::egui::Ui;
@@ -138,6 +139,18 @@ impl App {
 
     fn office_button(&mut self, ui: &mut Ui, app: OfficeApp, style: Style) {
         let look = self.look;
+        if self.desk.is_possible() {
+            let (name, sort) = match app {
+                OfficeApp::Word => ("New document", Sort::Words),
+                OfficeApp::Excel => ("New spreadsheet", Sort::Sheet),
+                OfficeApp::PowerPoint => ("New slides", Sort::Slides),
+            };
+            if widgets::button(ui, &look, Some(crate::office::icon_of(sort)), name, style).clicked() {
+                let ctx = ui.ctx().clone();
+                self.ask_for_name(sort, &ctx);
+            }
+            return;
+        }
         // Checked once a minute at most, because it asks Windows each time.
         let key = eframe::egui::Id::unique(("office", app.name(), ui.input(|i| i.time) as u64 / 60));
         let installed = ui.data(|data| data.get_temp(key)).unwrap_or_else(|| {
@@ -197,7 +210,9 @@ impl App {
                 return;
             }
         }
-        self.open(&item.path, ctx);
+        if !self.work_on(&item.path, ctx) {
+            self.open(&item.path, ctx);
+        }
     }
 }
 

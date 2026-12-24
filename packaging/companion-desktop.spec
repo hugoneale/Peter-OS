@@ -20,7 +20,8 @@ Recommends:     cups-client
 # Phones, cameras, USB sticks and wireless devices.
 Recommends:     udisks2 bluez gvfs-client gvfs-mtp gvfs-gphoto2 gvfs-afc
 Recommends:     (xorg-x11-server-Xwayland if gnome-shell)
-Suggests:       libreoffice-writer libreoffice-calc libreoffice-impress
+# Letters, spreadsheets and slides are drawn by LibreOffice's own engine.
+Recommends:     libreoffice-writer libreoffice-calc libreoffice-impress hunspell-en-GB
 
 %description
 Companion Desktop opens full screen over the normal desktop with large, plainly
@@ -29,6 +30,7 @@ named buttons that never move. The normal desktop is always one button away.
 %install
 install -Dm755 %{companion_source}/target/release/CompanionDesktop %{buildroot}%{_bindir}/companion-desktop
 install -Dm755 %{companion_source}/target/release/companion-safeserf %{buildroot}%{_libexecdir}/companion-desktop/companion-safeserf
+install -Dm755 %{companion_source}/target/release/companion-office %{buildroot}%{_libexecdir}/companion-desktop/companion-office
 install -Dm644 %{companion_source}/packaging/companion-desktop.desktop %{buildroot}%{_datadir}/applications/companion-desktop.desktop
 install -Dm644 %{companion_source}/assets/icon.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/companion-desktop.png
 install -Dm644 %{companion_source}/crates/core/data/ABOUT.md %{buildroot}%{_datadir}/licenses/companion-desktop/words.md

@@ -120,6 +120,8 @@ pub struct App {
     pub touch: Option<crate::pages::touch::Touch>,
     pub devices: Devices,
     pub letter: Option<Letter>,
+    /// Letters, spreadsheets and slides, by LibreOffice's engine.
+    pub desk: crate::office::Desk,
     /// A document that is open to be read, on top of the page it came from.
     pub reader: Option<Reader>,
     pub wait_to_read: bool,
@@ -157,7 +159,7 @@ pub struct App {
     pub talk: Option<Talk>,
     pub listener: Option<Listener>,
     scan: Option<Receiver<Vec<Item>>>,
-    scanned_at: Option<Instant>,
+    pub scanned_at: Option<Instant>,
     battery: Option<Battery>,
     battery_at: Option<Instant>,
     home_pressed: Arc<AtomicBool>,
@@ -221,6 +223,7 @@ impl App {
             scratch: fresh_scratch(data),
             devices: Devices::new(ctx, store.load("backup").0),
             letter: None,
+            desk: crate::office::Desk::new(data.join("office"), web),
             lesson: None,
             scam: Default::default(),
             setup_step: 0,
@@ -351,6 +354,7 @@ impl App {
                 self.say("Please check that I have this right, then press Save.");
             }
             Intent::NewLetter => self.new_letter(ctx),
+            Intent::NewWork(sort) => self.ask_for_name(sort, ctx),
             Intent::SearchWeb(topic) => {
                 if self.page != Page::Internet {
                     self.go(Page::Internet, ctx);
@@ -395,6 +399,7 @@ impl App {
             self.stop_reading();
         }
         self.save_letter();
+        self.close_work();
         self.close_reader();
         if page == Page::Documents || page == Page::Files {
             self.letter = None;
@@ -691,6 +696,7 @@ impl App {
 
     fn leave(&mut self, ctx: &egui::Context) {
         self.save_letter();
+        self.save_work();
         self.save_draft();
         self.stop_reading();
         self.leaving = true;
@@ -708,6 +714,7 @@ impl App {
         self.weather_work(ctx);
         self.calendar_work(ctx);
         self.reader_work(ctx);
+        self.work_work(ctx);
         self.email_work(ctx);
         self.lock_when_idle(ctx);
         if let Some(files) = self.scan.as_ref().and_then(|scan| scan.try_recv().ok()) {
@@ -885,6 +892,9 @@ impl App {
             if self.reader.is_some() {
                 return self.reader_page(ui);
             }
+            if self.desk.work.is_some() {
+                return self.work_page(ui);
+            }
             if self.page == Page::Money && self.money_is_open() && self.web.bank.is_some() {
                 return self.money_beside_bank(ui);
             }
@@ -919,6 +929,7 @@ impl App {
                 ui.add_space(16.0);
             });
         });
+        self.show_slides(&ctx);
         self.print_window(&ctx);
         if self.dialog.is_none() {
             if self.web.popup.is_some() {
@@ -1251,6 +1262,7 @@ impl App {
             }
             Dialog::TurnOff => {
                 self.save_letter();
+                self.save_work();
                 self.save_draft();
                 let action = if picked == 0 { Power::TurnOff } else { Power::Restart };
                 match platform::power(action) {
@@ -1306,6 +1318,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.save_letter();
+        self.save_work();
         self.save_draft();
     }
 }

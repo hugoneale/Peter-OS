@@ -124,6 +124,7 @@ impl App {
             Page::Home => ("This is the main screen.", "Press one of the large buttons, or type what you need and press Search."),
             Page::Internet => ("You can look things up on the internet.", "Type what you are looking for, then press Search the internet."),
             Page::Money => ("These are your money records.", "Press Add money spent to write something down."),
+            _ if self.desk.work.is_some() => ("We are working on your document.", "Press on it and type. It saves by itself. Press Finish when you are done."),
             Page::Documents if self.letter.is_some() => ("We are writing your letter.", "Press on the page and type. Press Finish when you are done."),
             Page::Documents => ("These are your letters and documents.", "Press Write a letter, or press Open beside one."),
             Page::Spreadsheets | Page::Presentations => ("These are the ones saved on this computer.", "Press Open beside the one you want."),

@@ -1,0 +1,15 @@
+[package]
+name = "companion_office"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "companion-office"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+companion_core.workspace = true
+libc = "0.2"
+serde_json.workspace = true

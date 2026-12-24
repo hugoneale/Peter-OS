@@ -1155,7 +1155,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         app.ask = "Write a let".into();
         crate::typing::open(ctx, "Search your files and the internet, or tell me what to do");
     })));
-    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today())] {
+    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words)] {
         all.push((format!("Sheet-{sheet:?}").replace(['(', ')'], ""), Box::new(move |app, ctx| {
             app.go(Page::Settings, ctx);
             app.open_sheet(sheet);
@@ -1859,4 +1859,191 @@ fn a_picture_is_changed_and_saved_beside_the_first() {
     let new = image::open(folder.join("Garden (changed).png")).unwrap();
     assert_eq!((new.width(), new.height()), (400, 480));
     assert_eq!(fs::read(folder.join("Garden.png")).unwrap(), before);
+}
+
+/// Waits for LibreOffice's engine, which is another program.
+fn until(h: &mut Harness<'_, App>, what: &str, done: impl Fn(&App) -> bool) {
+    let start = std::time::Instant::now();
+    while !done(h.state()) {
+        assert!(start.elapsed().as_secs() < 25, "waited too long: {what}");
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        h.step();
+    }
+    h.run_steps(3);
+}
+
+fn rest(h: &mut Harness<'_, App>, milliseconds: u64) {
+    let start = std::time::Instant::now();
+    while start.elapsed().as_millis() < u128::from(milliseconds) {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        h.step();
+    }
+}
+
+/// Opens the real engine, or says that this computer has none.
+fn with_engine(computer: &Computer) -> Option<Harness<'static, App>> {
+    let mut h = computer.open();
+    h.state_mut().desk.possible = true;
+    if h.state().desk.is_possible() {
+        return Some(h);
+    }
+    eprintln!("LibreOffice is not here, so this was not tested");
+    None
+}
+
+fn begin(h: &mut Harness<'_, App>, sort: companion_core::office::Sort, name: &str) {
+    let ctx = h.ctx.clone();
+    h.state_mut().ask_for_name(sort, &ctx);
+    h.state_mut().desk.name = name.into();
+    h.run_steps(4);
+    press(h, "Start");
+    until(h, "a new one", |app| app.desk.work.as_ref().is_some_and(|work| work.opened) && app.desk.picture.is_some());
+    rest(h, 300);
+}
+
+fn types(h: &mut Harness<'_, App>, text: &str) {
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            h.key_press(egui::Key::Enter);
+        }
+        h.event(egui::Event::Text(line.to_owned()));
+        h.run_steps(2);
+    }
+    rest(h, 250);
+}
+
+fn saved(h: &mut Harness<'_, App>) -> std::path::PathBuf {
+    until(h, "saving", |app| app.desk.work.as_ref().is_some_and(|work| work.changed.is_none() && !work.saving && work.path.exists() && (!work.words.is_empty() || work.sort == companion_core::office::Sort::Slides)));
+    h.state().desk.work.as_ref().unwrap().path.clone()
+}
+
+#[test]
+fn a_document_is_written_changed_and_put_back() {
+    let computer = Computer::new(ready());
+    let Some(mut h) = with_engine(&computer) else { return };
+    begin(&mut h, companion_core::office::Sort::Words, "Garden club");
+    press(&mut h, "Letters…");
+    press(&mut h, "Title");
+    types(&mut h, "Garden club\nWe meet on Tuesday in the vilage hall.\nPlease bring your own ga");
+    until(&mut h, "the line", |app| app.desk.work.as_ref().is_some_and(|work| work.line.0.ends_with("own ga")));
+    let offered = h.query_all_by_role(egui::accesskit::Role::Button).filter_map(|node| node.accesskit_node().label()).any(|name| name.starts_with("Put in ga"));
+    assert!(offered, "words are offered: {:?}", h.state().desk.work.as_ref().unwrap().line);
+    keep(&mut h, "Work-Words");
+    h.key_press(egui::Key::Tab);
+    rest(&mut h, 200);
+    press(&mut h, "Add…");
+    keep(&mut h, "Work-Add");
+    press(&mut h, "A table");
+    press(&mut h, "2 across, 3 down");
+    types(&mut h, "Tools");
+    let path = saved(&mut h);
+    assert!(path.ends_with("Companion Documents/Garden club.docx"), "{path:?}");
+    let words = h.state().desk.work.as_ref().unwrap().words.clone();
+    assert!(words.contains("We meet on Tuesday") && words.contains("Tools") && !words.contains("own ga\n"), "{words}");
+    press(&mut h, "Print");
+    until(&mut h, "the print window", |app| app.printing.is_some());
+    h.state_mut().printing = None;
+    h.run_steps(3);
+    press(&mut h, "Read it to me");
+    until(&mut h, "reading", |app| app.reader.as_ref().is_some_and(|reader| reader.text().is_some_and(|text| text.contains("Garden club"))));
+    h.state_mut().close_reader();
+    h.run_steps(3);
+    // A word is put right from the list.
+    press(&mut h, "Spelling…");
+    until(&mut h, "ready to check", |app| app.desk.work.as_ref().is_some_and(|work| !work.saving));
+    keep(&mut h, "Work-Spelling");
+    press(&mut h, "village");
+    until(&mut h, "put right", |app| app.desk.work.as_ref().is_some_and(|work| work.words.contains("the village hall")));
+    press(&mut h, "Close");
+    press(&mut h, "Finish");
+    until(&mut h, "found", |app| app.files.iter().any(|item| item.path == path));
+
+    // Opened again, changed, and put back.
+    let item = h.state().files.iter().find(|item| item.path == path).unwrap().clone();
+    let ctx = h.ctx.clone();
+    let before = fs::read(&path).unwrap();
+    h.state_mut().open_item(&item, &ctx);
+    until(&mut h, "opened again", |app| app.desk.work.as_ref().is_some_and(|work| work.opened) && app.desk.picture.is_some());
+    rest(&mut h, 300);
+    assert!(!h.state().desk.work.as_ref().unwrap().can("Undo"));
+    rest(&mut h, 2300);
+    assert_eq!(fs::read(&path).unwrap(), before, "only looking at it changes nothing");
+    types(&mut h, "Oops ");
+    saved(&mut h);
+    until(&mut h, "the change", |app| app.desk.work.as_ref().is_some_and(|work| work.words.contains("Oops")));
+    press(&mut h, "More…");
+    press(&mut h, "Put it back as it was when I opened it");
+    until(&mut h, "put back", |app| app.desk.work.as_ref().is_some_and(|work| work.opened));
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn a_spreadsheet_adds_up() {
+    let computer = Computer::new(ready());
+    let Some(mut h) = with_engine(&computer) else { return };
+    begin(&mut h, companion_core::office::Sort::Sheet, "");
+    for (name, amount) in [("Gas", "40"), ("Food", "62.50"), ("Bus", "9")] {
+        types(&mut h, name);
+        h.key_press(egui::Key::Tab);
+        h.event(egui::Event::Text(amount.into()));
+        h.key_press(egui::Key::Enter);
+        rest(&mut h, 150);
+    }
+    types(&mut h, "Total");
+    h.key_press(egui::Key::ArrowRight);
+    rest(&mut h, 200);
+    press(&mut h, "Add up");
+    rest(&mut h, 300);
+    press(&mut h, "Column B");
+    rest(&mut h, 200);
+    press(&mut h, "Pounds £");
+    rest(&mut h, 600);
+    keep(&mut h, "Work-Sheet");
+    let path = saved(&mut h);
+    until(&mut h, "the sum", |app| app.desk.work.as_ref().is_some_and(|work| work.words.contains("Total,111.5")));
+    assert!(path.extension().is_some_and(|ending| ending == "xlsx") && path.to_string_lossy().contains("My spreadsheet"));
+    for sheet in ["Rows…", "Numbers…", "Letters…"] {
+        press(&mut h, sheet);
+        keep(&mut h, &format!("Work-Sheet-{}", sheet.trim_end_matches('…')));
+        press(&mut h, "Close");
+    }
+}
+
+#[test]
+fn slides_are_made_and_shown() {
+    let computer = Computer::new(ready());
+    let Some(mut h) = with_engine(&computer) else { return };
+    begin(&mut h, companion_core::office::Sort::Slides, "Holiday");
+    let at = h.get_by_label("Your document").rect();
+    let title = at.min + egui::vec2(at.width() * 0.5, at.height() * 0.12);
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerMoved(title));
+            h.event(egui::Event::PointerButton { pos: title, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+            h.run_steps(1);
+        }
+    }
+    rest(&mut h, 400);
+    types(&mut h, "Our holiday");
+    press(&mut h, "New slide");
+    until(&mut h, "two slides", |app| app.desk.work.as_ref().is_some_and(|work| work.parts.len() == 2));
+    press(&mut h, "Picture…");
+    rest(&mut h, 300);
+    keep(&mut h, "Work-Picture");
+    press(&mut h, "Beach");
+    rest(&mut h, 900);
+    keep(&mut h, "Work-Slides");
+    press(&mut h, "This slide…");
+    press(&mut h, "Move it earlier");
+    until(&mut h, "moved", |app| app.desk.work.as_ref().is_some_and(|work| work.part == 0));
+    press(&mut h, "Show them large");
+    until(&mut h, "the show", |app| app.desk.show.is_some());
+    rest(&mut h, 900);
+    press(&mut h, "Next ›");
+    rest(&mut h, 600);
+    keep(&mut h, "Work-Show");
+    press(&mut h, "Stop showing");
+    assert!(h.state().desk.show.is_none());
+    let path = saved(&mut h);
+    assert!(path.ends_with("Companion Documents/Holiday.pptx"));
 }

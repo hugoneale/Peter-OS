@@ -151,7 +151,7 @@ fn put_in(text: &mut String, range: Range<usize>, word: &str, space: bool) -> us
 }
 
 /// The words that fit at this place, which are only worked out when it changes.
-fn offered(ctx: &Context, before: &str) -> Arc<Vec<String>> {
+pub fn offered(ctx: &Context, before: &str) -> Arc<Vec<String>> {
     let (own, known) = typist(ctx, |typist| (typist.own.clone(), typist.offered.clone()));
     let mark = sum((before, own.0.len()));
     if let Some((_, words)) = known.filter(|known| known.0 == mark) {
@@ -424,7 +424,7 @@ fn word_row(ui: &mut Ui, look: &Look, words: &[String]) -> Option<usize> {
     pressed
 }
 
-fn chip(ui: &mut Ui, look: &Look, word: &str, tab: bool) -> Response {
+pub fn chip(ui: &mut Ui, look: &Look, word: &str, tab: bool) -> Response {
     let shown = if tab { format!("{word}  (Tab)") } else { word.to_owned() };
     let shown = widgets::small(ui, look, &shown, if tab { look.accent } else { look.surface }, look.ink);
     shown.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, format!("Put in {word}")));
@@ -642,6 +642,28 @@ fn corrections(ctx: &Context, word: &str, own: &Dictionary) -> Vec<String> {
     let found = words::correct(word, own);
     ctx.data_mut(|data| data.insert_temp(id, found.clone()));
     found
+}
+
+/// The words in some writing that nobody knows, once each.
+pub fn unknown_words(ctx: &Context, text: &str) -> Vec<String> {
+    let own = typist(ctx, |typist| typist.own.clone());
+    let mut found: Vec<String> = Vec::new();
+    for range in mistakes(ctx, text, &own).iter() {
+        if !found.iter().any(|word| word == &text[range.clone()]) {
+            found.push(text[range.clone()].to_owned());
+        }
+    }
+    found
+}
+
+/// Offers the right spelling of a word, for writing that is not in one of our boxes.
+pub fn corrected(ctx: &Context, word: &str) -> Vec<String> {
+    let own = typist(ctx, |typist| typist.own.clone());
+    corrections(ctx, word, &own)
+}
+
+pub fn add_word(ctx: &Context, word: &str) {
+    typist(ctx, |typist| typist.added = Some(word.to_owned()));
 }
 
 /// Moves to the next word that may be wrong. Returns whether there is one.

@@ -549,6 +549,7 @@ impl App {
             return self.say(if name.is_empty() { "Please choose a drive for backups first.".to_owned() } else { format!("Please plug in “{name}” first.") });
         };
         self.save_letter();
+        self.save_work();
         self.devices.tried = Some(Instant::now());
         let progress = Arc::new(Progress::default());
         self.devices.backing = Some(progress.clone());
