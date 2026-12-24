@@ -547,7 +547,7 @@ impl App {
             }
         }
         if open {
-            self.open(&item.path);
+            self.open(&item.path, &ui.ctx().clone());
         }
         if let Some(next) = go_to {
             self.photos.showing = Some(photos[next].path.clone());

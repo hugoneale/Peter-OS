@@ -511,7 +511,7 @@ impl App {
                 self.look_for_files(ctx);
             }
             Event::Question { kind, text, start } => self.web.question = Some((kind, text, start)),
-            Event::PdfSaved { path, ok, .. } => self.print_page(&path, ok),
+            Event::PdfSaved { path, ok, .. } => self.print_page(&path, ok, ctx),
             Event::Copied(text) => {
                 let shape = |text: &str| text.len() >= 20 && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
                 if let Some(popup) = self.web.popup.as_mut().filter(|popup| popup.wants_key && shape(text.trim())) {
@@ -760,18 +760,17 @@ impl App {
 
     /// Asks for the page as it would be printed.
     pub fn print_web(&mut self, tab: Tab) {
-        let path = self.web.folder.join("to print.pdf");
+        let path = self.scratch.join("web page.pdf");
         self.web.tell(&Command::SavePdf { tab, path });
         self.say("I am getting the page ready to print.");
     }
 
-    fn print_page(&mut self, path: &std::path::Path, ok: bool) {
-        match companion_platform::print_file(path) {
-            Ok(()) if ok => self.say("I have sent the page to the printer."),
-            _ if !ok => self.say("I could not get this page ready to print."),
-            Ok(()) => {}
-            Err(why) => self.say(why),
+    fn print_page(&mut self, path: &std::path::Path, ok: bool, ctx: &Context) {
+        if !ok {
+            return self.say("I could not get this page ready to print.");
         }
+        let (title, site) = self.web.page().map(|page| (page.title.clone(), host(&page.address).unwrap_or_default().to_owned())).unwrap_or_default();
+        self.print(crate::widgets::Icon::Globe, format!("SafeSerf, {site}"), &title, companion_paper::Source::Pdf(path.into()), ctx);
     }
 
     // ---- Passwords --------------------------------------------------------

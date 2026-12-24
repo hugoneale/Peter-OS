@@ -10,6 +10,8 @@ mod assistant;
 mod context;
 mod devices;
 mod pages;
+mod paper;
+mod reader;
 mod theme;
 mod web;
 mod widgets;

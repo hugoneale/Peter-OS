@@ -255,7 +255,7 @@ impl App {
                     ui.scope(|ui| {
                         ui.set_max_width(width);
                         if widgets::row(ui, &look, kind_icon(Some(kind)), &entry.name, kind.name(), "Open").clicked() {
-                            self.open(&entry.path);
+                            self.open(&entry.path, &ctx);
                         }
                     });
                     let copy = widgets::small(ui, &look, "Copy", look.navigation, look.on_dark);

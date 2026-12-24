@@ -115,7 +115,7 @@ mod engine {
     }
 
     pub fn pages(path: &Path) -> Result<usize, Trouble> {
-        let (ok, out, complaint) = run("pdfinfo", b"", |tool| drop(tool.arg(full(path))))?;
+        let (ok, out, complaint) = run("pdfinfo", b"", |tool| { tool.arg(full(path)); })?;
         if complaint.contains("Incorrect password") {
             return Err(Trouble::Locked);
         }
@@ -126,7 +126,7 @@ mod engine {
 
     /// The password goes through a pipe, where other programs can't see it.
     pub fn unlock(path: &Path, password: &str, to: &Path) -> Result<(), Trouble> {
-        let (_, _, complaint) = run("qpdf", password.as_bytes(), |tool| drop(tool.arg("--password-file=-").arg("--decrypt").arg(full(path)).arg(to)))?;
+        let (_, _, complaint) = run("qpdf", password.as_bytes(), |tool| { tool.arg("--password-file=-").arg("--decrypt").arg(full(path)).arg(to); })?;
         if complaint.contains("invalid password") { Err(Trouble::Locked) } else { Ok(()) }
     }
 
@@ -141,7 +141,7 @@ mod engine {
 
     pub fn words(path: &Path, page: usize) -> Vec<Paragraph> {
         let number = (page + 1).to_string();
-        let found = run("pdftotext", b"", |tool| drop(tool.args(["-f", &number, "-l", &number, "-bbox-layout"]).arg(full(path)).arg("-")));
+        let found = run("pdftotext", b"", |tool| { tool.args(["-f", &number, "-l", &number, "-bbox-layout"]).arg(full(path)).arg("-"); });
         found.map(|(_, out, _)| super::layout::paragraphs(&String::from_utf8_lossy(&out))).unwrap_or_default()
     }
 }

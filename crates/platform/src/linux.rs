@@ -2,7 +2,9 @@
 //! started by name with fixed arguments and never through a shell.
 
 mod devices;
+mod printers;
 pub use devices::*;
+pub use printers::*;
 
 use crate::{Battery, Folders, Heard, OfficeApp, Power, Result, allow, is_safe_address};
 use std::{
@@ -291,13 +293,6 @@ pub fn open_file(path: &Path) -> Result<()> {
     if launch(open) { Ok(()) } else { Err("I could not find an app that opens this file.".into()) }
 }
 
-pub fn print_file(path: &Path) -> Result<()> {
-    allow(path)?;
-    let mut print = command("lp");
-    print.arg("--").arg(path);
-    if launch(print) { Ok(()) } else { Err("I could not print. Please check that a printer is set up.".into()) }
-}
-
 pub fn open_web(address: &str) -> Result<()> {
     if !is_safe_address(address) {
         return Err("That web address does not look right, so I have not opened it.".into());
@@ -321,6 +316,35 @@ fn has_flatpak_office() -> bool {
 
 pub fn has_office(_: OfficeApp) -> bool {
     on_path("libreoffice") || has_flatpak_office()
+}
+
+/// Whether letters and spreadsheets can be turned into pages to look at.
+pub fn can_make_pdf() -> bool {
+    on_path("soffice") || on_path("libreoffice")
+}
+
+/// Turns a letter, spreadsheet or slides into a PDF inside `folder`, without
+/// showing anything. This can take half a minute the first time.
+pub fn to_pdf(path: &Path, folder: &Path) -> Option<PathBuf> {
+    allow(path).ok()?;
+    let own = folder.join("office");
+    let mut make = command(if on_path("soffice") { "soffice" } else { "libreoffice" });
+    // Its own settings folder, so an open LibreOffice does not get in the way.
+    // Nothing in the document may run.
+    make.arg(format!("-env:UserInstallation=file://{}", own.to_str()?.replace(' ', "%20")));
+    make.args(["--headless", "--norestore", "--nolockcheck", "--convert-to", "pdf", "--outdir"]).arg(folder);
+    let mut child = make.arg(std::path::absolute(path).ok()?).spawn().ok()?;
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while child.try_wait().ok()?.is_none() {
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let made = folder.join(path.file_stem()?).with_extension("pdf");
+    made.exists().then_some(made)
 }
 
 pub fn open_office(app: OfficeApp) -> Result<()> {

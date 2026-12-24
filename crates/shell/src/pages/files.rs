@@ -204,7 +204,7 @@ impl App {
                 return;
             }
         }
-        self.open(&item.path);
+        self.open(&item.path, ctx);
     }
 }
 

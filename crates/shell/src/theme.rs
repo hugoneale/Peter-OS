@@ -139,10 +139,11 @@ impl Look {
     }
 }
 
-pub fn install_fonts(ctx: &egui::Context, lettering: Lettering) {
-    let mut fonts = FontDefinitions::default();
+/// The files of one kind of letters, ordinary and bold, and how much smaller
+/// they are drawn to look the same size as the others.
+pub fn letters(lettering: Lettering) -> (&'static [u8], &'static [u8], f32) {
     // The dyslexia letters are drawn much larger than the others at the same size.
-    let (regular, bold, scale): (&'static [u8], &'static [u8], f32) = match lettering {
+    match lettering {
         Lettering::Clear => (
             include_bytes!("../../../assets/AtkinsonHyperlegible-Regular.ttf"),
             include_bytes!("../../../assets/AtkinsonHyperlegible-Bold.ttf"),
@@ -158,7 +159,12 @@ pub fn install_fonts(ctx: &egui::Context, lettering: Lettering) {
             include_bytes!("../../../assets/OpenDyslexic-Bold.otf"),
             0.8,
         ),
-    };
+    }
+}
+
+pub fn install_fonts(ctx: &egui::Context, lettering: Lettering) {
+    let mut fonts = FontDefinitions::default();
+    let (regular, bold, scale) = letters(lettering);
     for (name, data) in [("regular", regular), ("bold", bold)] {
         let tweak = egui::FontTweak { scale, ..Default::default() };
         fonts.font_data.insert(name.into(), Arc::new(FontData::from_static(data).tweak(tweak)));

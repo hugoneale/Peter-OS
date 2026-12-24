@@ -1,6 +1,8 @@
 use crate::{
     assistant::{Brain, Talk},
     devices::{self, Devices},
+    paper::{Printers, Printing},
+    reader::{self, Reader},
     pages::{files::FileList, letter::Letter, money::MoneyForm, photos::{self, Photos}, privacy::PinForm, settings::Part},
     theme::{Look, install_fonts},
     web::{View, Web},
@@ -94,6 +96,13 @@ pub struct App {
     pub photos: Photos,
     pub devices: Devices,
     pub letter: Option<Letter>,
+    /// A document that is open to be read, on top of the page it came from.
+    pub reader: Option<Reader>,
+    pub wait_to_read: bool,
+    pub printing: Option<Printing>,
+    pub printers: Printers,
+    /// A private folder for pages being prepared, emptied each time.
+    pub scratch: PathBuf,
     /// The lesson being shown and the step it has reached.
     pub lesson: Option<(usize, usize)>,
     pub setup_step: usize,
@@ -125,6 +134,19 @@ pub struct App {
     leaving: bool,
 }
 
+/// Emptied every time, because what was being printed or read may be private.
+fn fresh_scratch(data: &Path) -> PathBuf {
+    let folder = data.join("scratch");
+    let _ = std::fs::remove_dir_all(&folder);
+    let _ = std::fs::create_dir_all(&folder);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700));
+    }
+    folder
+}
+
 impl App {
     pub fn new(ctx: &egui::Context, data: &Path, folders: Folders, web: bool) -> Self {
         let store = Store::new(data);
@@ -154,6 +176,11 @@ impl App {
             money: MoneyForm::default(),
             list: FileList::default(),
             photos: Photos::new(ctx),
+            reader: None,
+            wait_to_read: false,
+            printing: None,
+            printers: Printers::default(),
+            scratch: fresh_scratch(data),
             devices: Devices::new(ctx, store.load("backup").0),
             letter: None,
             lesson: None,
@@ -316,6 +343,7 @@ impl App {
 
     pub fn go(&mut self, page: Page, ctx: &egui::Context) {
         self.save_letter();
+        self.close_reader();
         if page == Page::Documents || page == Page::Files {
             self.letter = None;
         }
@@ -366,7 +394,15 @@ impl App {
         self.scan = Some(receive);
     }
 
-    pub fn open(&mut self, path: &Path) {
+    /// Opens a file here if it can be, and only otherwise in another program.
+    pub fn open(&mut self, path: &Path, ctx: &egui::Context) {
+        if !path.exists() {
+            return self.say("I can't find that file any more. It may have been moved or deleted.");
+        }
+        if reader::can_show(path) { self.read_file(path, ctx) } else { self.open_elsewhere(path) }
+    }
+
+    pub fn open_elsewhere(&mut self, path: &Path) {
         let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         match platform::open_file(path) {
             Ok(()) => {
@@ -507,7 +543,7 @@ impl App {
 
     // ---- Saving -----------------------------------------------------------
 
-    fn note(&mut self, task: Task, doing: String) {
+    pub fn note(&mut self, task: Task, doing: String) {
         self.recent.note(task, doing);
         let _ = self.store.save("recent", &self.recent);
     }
@@ -563,6 +599,8 @@ impl App {
         self.assistant_work(ctx);
         self.web_work(ctx);
         self.device_work(ctx);
+        self.print_work(ctx);
+        self.reader_work(ctx);
         self.lock_when_idle(ctx);
         if let Some(files) = self.scan.as_ref().and_then(|scan| scan.try_recv().ok()) {
             self.files = files;
@@ -716,6 +754,9 @@ impl App {
                 .frame(Frame::new().fill(look.navigation.gamma_multiply(look.panel_strength)).inner_margin(Margin::symmetric(36, 12)))
                 .show(ui, |ui| self.setup_bar(ui));
         }
+        if self.is_printing() {
+            Panel::top("printing").show_separator_line(false).frame(Frame::new().inner_margin(Margin { left: 14, right: 12, top: 10, bottom: 0 })).show(ui, |ui| self.print_banner(ui));
+        }
         if web {
             let margin = Margin { left: 14, right: 12, top: 10, bottom: 6 };
             egui::CentralPanel::default().frame(Frame::new().inner_margin(margin)).show(ui, |ui| self.internet_page(ui));
@@ -723,6 +764,9 @@ impl App {
         egui::CentralPanel::default().frame(Frame::new().inner_margin(Margin { left: 36, right: 12, top: 24, bottom: 8 })).show(ui, |ui| {
             if web {
                 return;
+            }
+            if self.reader.is_some() {
+                return self.reader_page(ui);
             }
             // Each page keeps its own scroll position, starting at the top.
             ScrollArea::vertical().id_salt((self.page as u8, self.setup_step, self.settings_part, self.devices.screen as u8, self.photos.album.clone())).auto_shrink(false).show(ui, |ui| {
@@ -749,6 +793,7 @@ impl App {
                 ui.add_space(16.0);
             });
         });
+        self.print_window(&ctx);
         if self.dialog.is_none() {
             self.popup(&ctx);
         }

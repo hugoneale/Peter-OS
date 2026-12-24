@@ -3,7 +3,6 @@ use crate::{
     widgets::{self, Icon, Style},
 };
 use companion_core::vault::{Unlock, Vault};
-use companion_platform as platform;
 use eframe::egui::{Event, Sense, Stroke, Ui, vec2};
 
 #[derive(Default)]
@@ -193,7 +192,8 @@ impl App {
         });
         ui.horizontal_wrapped(|ui| {
             if widgets::button(ui, &look, None, "Print it", Style::Plain).clicked() {
-                self.print_code(code);
+                let ctx = ui.ctx().clone();
+                self.print_code(code, &ctx);
             }
             if widgets::button(ui, &look, None, "I have it safely", Style::Main).clicked() {
                 self.pin = PinForm::default();
@@ -202,20 +202,8 @@ impl App {
         });
     }
 
-    fn print_code(&mut self, code: &str) {
-        let path = self.store.dir().join("recovery code.txt");
-        let text = format!("Companion Desktop recovery code\n\n{code}\n\nKeep this somewhere safe. It opens your private records if you forget your PIN.\n");
-        if std::fs::write(&path, text).is_err() {
-            return self.say("I could not print it. Please write it down instead.");
-        }
-        match platform::print_file(&path) {
-            Ok(()) => self.say("I have sent it to the printer. Please check it has come out before you carry on."),
-            Err(why) => self.say(why),
-        }
-        // The printer needs a moment to take its own copy.
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(20));
-            let _ = std::fs::remove_file(path);
-        });
+    fn print_code(&mut self, code: &str, ctx: &eframe::egui::Context) {
+        let text = format!("\n{code}\n\nKeep this somewhere safe. It opens your private records if you forget your PIN.");
+        self.print_words(widgets::Icon::Lock, "Privacy and PIN", "Companion recovery code", true, &text, ctx);
     }
 }

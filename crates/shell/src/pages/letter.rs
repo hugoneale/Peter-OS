@@ -1,9 +1,8 @@
 use crate::{
     app::App,
-    widgets::{self, Style},
+    widgets::{self, Icon, Style},
 };
 use companion_core::{intent::today, letters};
-use companion_platform as platform;
 use eframe::egui::{Margin, TextEdit, Ui};
 use std::{
     io,
@@ -108,16 +107,10 @@ impl App {
                 self.read_aloud(&text);
             }
             if widgets::button(ui, &look, None, "Print", Style::Plain).clicked() {
-                if let Some(letter) = self.letter.as_mut().filter(|letter| letter.path.is_none()) {
-                    letter.changed = Some(Instant::now());
-                }
                 self.save_letter();
-                if let Some(path) = self.letter.as_ref().and_then(|letter| letter.path.clone()) {
-                    match platform::print_file(&path) {
-                        Ok(()) => self.say("I have sent your letter to the printer."),
-                        Err(why) => self.say(why),
-                    }
-                }
+                let ctx = ui.ctx().clone();
+                let title = self.letter.as_ref().map(|letter| letter.title().to_owned()).unwrap_or_default();
+                self.print_words(Icon::Document, "Documents", &title, false, &text, &ctx);
             }
             if widgets::button(ui, &look, None, "Finish", Style::Main).clicked() {
                 self.save_letter();

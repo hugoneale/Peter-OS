@@ -1,9 +1,11 @@
 mod devices;
+mod printers;
 mod registry;
 mod setup;
 mod speech;
 
 pub use devices::*;
+pub use printers::*;
 pub use setup::*;
 pub use speech::{Listener, Voice};
 
@@ -141,15 +143,6 @@ pub fn open_file(path: &Path) -> Result<()> {
     Err("Windows could not find an app that opens this file.".into())
 }
 
-pub fn print_file(path: &Path) -> Result<()> {
-    allow(path)?;
-    if shell_open(w!("print"), &HSTRING::from(path), None) {
-        Ok(())
-    } else {
-        Err("Windows could not start printing. Please check that a printer is set up.".into())
-    }
-}
-
 /// Opens a secure web address in Microsoft Edge, or the usual browser.
 pub fn open_web(address: &str) -> Result<()> {
     if !is_safe_address(address) {
@@ -175,6 +168,15 @@ fn office_exe(app: OfficeApp) -> &'static str {
 pub fn has_office(app: OfficeApp) -> bool {
     let key = format!("Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{}", office_exe(app));
     registry::exists_anywhere(&key)
+}
+
+/// Microsoft Office has no safe way to do this without opening its own window.
+pub fn can_make_pdf() -> bool {
+    false
+}
+
+pub fn to_pdf(_: &Path, _: &Path) -> Option<PathBuf> {
+    None
 }
 
 pub fn open_office(app: OfficeApp) -> Result<()> {

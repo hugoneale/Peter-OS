@@ -16,6 +16,7 @@ pub struct Part {
 
 const SCREENS: Part = Part { id: "screens", name: "the list of screens", about: "What each screen of this desktop is for", private: false };
 const LETTER: Part = Part { id: "letter", name: "the letter you have open", about: "The words of the letter that is open now", private: true };
+const DOCUMENT: Part = Part { id: "document", name: "this page of the document", about: "The words on the page of the document that is open now", private: true };
 const MONEY: Part = Part { id: "money", name: "this month's money totals", about: "Totals and budget for this month, not single entries", private: true };
 const FILES: Part = Part { id: "files", name: "the names of your newest files", about: "Names of the newest files, not what is in them", private: true };
 const RECENT: Part = Part { id: "recent", name: "what you were last doing", about: "The last thing the user was working on", private: true };
@@ -47,6 +48,9 @@ impl App {
         let mut parts = vec![SCREENS];
         if self.letter.is_some() {
             parts.push(LETTER);
+        }
+        if self.reader.as_ref().is_some_and(|reader| reader.text().is_some()) {
+            parts.push(DOCUMENT);
         }
         if self.page == Page::Money && self.money_is_open() {
             parts.push(MONEY);
@@ -91,6 +95,7 @@ impl App {
     pub fn instructions(&self) -> String {
         let mut text = format!("{INSTRUCTIONS}\n\nToday is {}.\nThe open screen is {}.", chrono::Local::now().format("%A %-d %B %Y, %-I:%M %p"), page_name(self.page));
         text += match self.page {
+            _ if self.reader.is_some() => " The user is reading a document. To answer about it, read document.",
             _ if self.letter.is_some() => " The user is writing a letter.",
             Page::Money if self.money_is_open() => " It shows their household records.",
             Page::Money => " It is locked and waiting for their PIN.",
@@ -120,6 +125,7 @@ impl App {
                 Turn off: turns the computer off, after asking. Normal Desktop: leaves this program, after asking."
                 .to_owned(),
             "letter" => self.letter.as_ref()?.text().to_owned(),
+            "document" => self.reader.as_ref()?.text()?,
             "money" => {
                 let month = self.ledger.month(today());
                 let budget = self.ledger.monthly_budget.map_or("not set".to_owned(), pounds);

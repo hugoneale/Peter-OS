@@ -15,6 +15,7 @@ companion_core.workspace = true
 companion_platform.workspace = true
 companion_ai.workspace = true
 companion_voice.workspace = true
+companion_paper.workspace = true
 chrono.workspace = true
 serde_json.workspace = true
 tempfile = "3"

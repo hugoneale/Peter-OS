@@ -154,6 +154,38 @@ pub enum JoinStep {
     SameCode(String),
 }
 
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Printer {
+    /// Only means something to this crate.
+    pub id: String,
+    pub name: String,
+    /// The make and model, if it says.
+    pub make: String,
+    pub usual: bool,
+    pub ready: bool,
+    /// How it is, in plain words.
+    pub note: String,
+    pub colour: bool,
+    pub both_sides: bool,
+}
+
+pub struct PrintJob {
+    pub printer: String,
+    pub title: String,
+    pub copies: u32,
+    pub both_sides: bool,
+    pub colour: bool,
+}
+
+/// The same pages twice: as a PDF file, and as pictures for computers that
+/// can't print a PDF by themselves.
+pub struct Paper<'a> {
+    pub file: &'a std::path::Path,
+    pub pages: usize,
+    /// Draws one page this many dots across: its width, height and colours.
+    pub draw: &'a dyn Fn(usize, u32) -> Option<(u32, u32, Vec<u8>)>,
+}
+
 /// What the microphone heard.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Heard {

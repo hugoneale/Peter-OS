@@ -81,6 +81,32 @@ pub enum MenuColours {
     Plain,
 }
 
+/// The colours of a document while it is being read.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Tint {
+    #[default]
+    Printed,
+    Stronger,
+    Dark,
+}
+
+/// How documents are shown. Kept, so it only has to be chosen once.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(default)]
+pub struct Reading {
+    /// Only the words, set out again.
+    pub words: bool,
+    pub size: f32,
+    pub tint: Tint,
+    pub spaced: bool,
+}
+
+impl Default for Reading {
+    fn default() -> Self {
+        Self { words: false, size: 26.0, tint: Tint::Printed, spaced: false }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Settings {
@@ -112,6 +138,7 @@ pub struct Settings {
     /// Websites the user has signed in to. The AI must ask before it reads them.
     pub signed_in: Vec<String>,
     pub start_mode: StartMode,
+    pub reading: Reading,
 }
 
 impl Default for Settings {
@@ -137,6 +164,7 @@ impl Default for Settings {
             web_size: 1.0,
             signed_in: Vec::new(),
             start_mode: StartMode::OverWindows,
+            reading: Reading::default(),
         }
     }
 }
@@ -194,6 +222,7 @@ impl Settings {
             1.0
         };
         self.web_size = if self.web_size.is_finite() { self.web_size.clamp(0.5, 3.0) } else { 1.0 };
+        self.reading.size = if self.reading.size.is_finite() { self.reading.size.clamp(18.0, 70.0) } else { 26.0 };
         self.speech_rate = self.speech_rate.clamp(-10, 10);
         self
     }

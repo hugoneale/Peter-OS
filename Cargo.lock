@@ -1029,6 +1029,7 @@ dependencies = [
  "chrono",
  "companion_ai",
  "companion_core",
+ "companion_paper",
  "companion_platform",
  "companion_voice",
  "eframe",
