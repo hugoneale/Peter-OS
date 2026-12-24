@@ -7,16 +7,33 @@ use crate::{
     sign_in,
     write::{self, Draft},
 };
-use imap::types::Flag;
-use serde::{Deserialize, Serialize};
+use companion_core::vault::Drawer;
+use imap::{
+    extensions::idle::{WaitOutcome, stop_on_any},
+    types::Flag,
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
-    sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
-    time::{Duration, Instant},
+    collections::HashMap,
+    net::{Shutdown, TcpStream},
+    sync::{
+        Arc,
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+    },
+    thread::JoinHandle,
+    time::{Duration, Instant, SystemTime},
 };
 
 pub const PAGE: u32 = 20;
 /// Larger than any company allows, so nothing real is refused.
 const MOST: u32 = 60_000_000;
+/// Enough for the words of almost any email.
+const FIRST: u32 = 256_000;
+const CHUNK: u32 = 4_000_000;
+/// The largest that is kept on this computer.
+const KEPT: usize = 10_000_000;
+/// All that is kept for one account.
+const DRAWER: u64 = 200_000_000;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Folder {
@@ -31,13 +48,13 @@ pub enum Folder {
 
 /// A folder as the company names it, and the number that says its emails are
 /// still the ones we were told about.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Hash, Debug, Default)]
 pub struct Place {
     pub folder: String,
     pub stamp: u32,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 pub struct Folders {
     pub kind: Folder,
     /// The company's own name for it, used to open it.
@@ -46,7 +63,7 @@ pub struct Folders {
 }
 
 /// One line in a list of emails.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 pub struct Glance {
     pub uid: u32,
     pub from: Person,
@@ -58,7 +75,7 @@ pub struct Glance {
     pub files: bool,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
 pub struct Page {
     pub place: Place,
     pub search: Option<String>,
@@ -67,12 +84,19 @@ pub struct Page {
     pub pages: u32,
     pub total: u32,
     pub glances: Vec<Glance>,
+    /// As it was last time. The real one is on its way.
+    #[serde(default)]
+    pub remembered: bool,
 }
 
 pub enum Ask {
     Folders,
     List { folder: String, page: u32, search: Option<String> },
     Read { place: Place, uid: u32 },
+    /// It was opened from the ones kept here, so the company is told.
+    Seen { place: Place, uid: u32 },
+    /// Something has arrived or changed.
+    Look,
     Mark { place: Place, uid: u32, new: bool },
     Move { place: Place, uid: u32, to: String },
     /// Finds an email that was moved and brings it back.
@@ -80,6 +104,7 @@ pub enum Ask {
     Erase { place: Place, uid: u32 },
     Make(String),
     Send(Box<Draft>),
+    Close,
 }
 
 pub enum Answer {
@@ -89,8 +114,9 @@ pub enum Answer {
     /// Something in this folder has changed, so its list is out of date.
     Changed,
     Sent,
-    /// How many new emails are in the inbox.
-    New(u32),
+    /// How many new emails are in the inbox, whether its list is out of date,
+    /// and whether something has just arrived.
+    New { count: u32, look: bool, arrived: bool },
     /// A new token to keep instead of the old one.
     Token(String),
     NotSent(Trouble),
@@ -101,20 +127,72 @@ pub enum Answer {
 pub struct Post {
     ask: Sender<Ask>,
     answers: Receiver<Answer>,
+    tell: Sender<Answer>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+    drawer: Option<Drawer>,
 }
 
 impl Post {
-    pub fn open(account: Account, apps: Apps, wake: impl Fn() + Send + 'static) -> Self {
+    /// What has been fetched is kept in the drawer, and shown from there at once
+    /// while the company is asked for the newest.
+    pub fn open(account: Account, apps: Apps, drawer: Option<Drawer>, wake: impl Fn() + Send + Sync + 'static) -> Self {
         let (ask, asked) = channel();
-        let (send, answers) = channel();
-        std::thread::spawn(move || {
-            let mut office = Office { account, apps, session: None, here: None, pass: None, folders: Vec::new(), answers: send, wake: Box::new(wake), seen: None };
-            office.work(&asked);
-        });
-        Self { ask, answers }
+        let (tell, answers) = channel();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
+        let mut office = Office {
+            account,
+            apps,
+            session: None,
+            here: None,
+            pass: None,
+            folders: Vec::new(),
+            answers: tell.clone(),
+            wake: wake.clone(),
+            seen: None,
+            ask: ask.clone(),
+            drawer: drawer.clone(),
+            known: HashMap::new(),
+            ahead: Vec::new(),
+            can: HashMap::new(),
+            watch: None,
+        };
+        std::thread::spawn(move || office.work(&asked));
+        Self { ask, answers, tell, wake, drawer }
     }
 
     pub fn ask(&self, ask: Ask) {
+        match (&ask, &self.drawer) {
+            (Ask::Folders, Some(drawer)) => {
+                if let Some(folders) = remembered(drawer, "folders") {
+                    let _ = self.tell.send(Answer::Folders(folders));
+                }
+            }
+            (Ask::List { folder, page: 0, search: None }, Some(drawer)) => {
+                if let Some(page) = remembered::<Page>(drawer, &list_name(folder)) {
+                    let _ = self.tell.send(Answer::List(Page { remembered: true, ..page }));
+                }
+            }
+            (Ask::Read { place, uid }, Some(drawer)) if drawer.has(&letter_name(place, *uid)) => {
+                // Not on the screen's own thread, because it may be large.
+                let (drawer, place, uid) = (drawer.clone(), place.clone(), *uid);
+                let (tell, wake, office) = (self.tell.clone(), self.wake.clone(), self.ask.clone());
+                std::thread::spawn(move || {
+                    match drawer.get(&letter_name(&place, uid)).and_then(|bytes| read::read(&bytes)) {
+                        Some(message) => {
+                            let _ = tell.send(Answer::Message { place: place.clone(), uid, message: Box::new(message) });
+                            wake();
+                            let _ = office.send(Ask::Seen { place, uid });
+                        }
+                        None => {
+                            drawer.remove(&letter_name(&place, uid));
+                            let _ = office.send(Ask::Read { place, uid });
+                        }
+                    }
+                });
+                return;
+            }
+            _ => {}
+        }
         let _ = self.ask.send(ask);
     }
 
@@ -123,7 +201,62 @@ impl Post {
     }
 }
 
+impl Drop for Post {
+    fn drop(&mut self) {
+        let _ = self.ask.send(Ask::Close);
+    }
+}
+
 type Session = imap::Session<Line>;
+
+fn letter_name(place: &Place, uid: u32) -> String {
+    format!("letter {} {uid} {}", place.stamp, place.folder)
+}
+
+fn list_name(folder: &str) -> String {
+    format!("list {folder}")
+}
+
+fn remembered<T: DeserializeOwned>(drawer: &Drawer, name: &str) -> Option<T> {
+    serde_json::from_slice(&drawer.get(name)?).ok()
+}
+
+/// A second connection that only waits to be told that something has arrived.
+struct Watch {
+    plug: TcpStream,
+    thread: JoinHandle<()>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        let _ = self.plug.shutdown(Shutdown::Both);
+    }
+}
+
+fn watch(account: &Account, pass: Option<&str>, office: Sender<Ask>) -> Option<Watch> {
+    let mut plug = None;
+    let mut session = sign_in_to(account, pass, &mut plug).ok()?;
+    if !session.capabilities().is_ok_and(|can| can.has_str("IDLE")) || session.examine("INBOX").is_err() {
+        return None;
+    }
+    let thread = std::thread::spawn(move || {
+        loop {
+            // Started again every few minutes, because home routers forget
+            // connections that are quiet for long.
+            let waited = session.idle().timeout(Duration::from_secs(240)).keepalive(false).wait_while(stop_on_any);
+            match waited {
+                Ok(WaitOutcome::TimedOut) => {}
+                Ok(WaitOutcome::MailboxChanged) => {
+                    if office.send(Ask::Look).is_err() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    Some(Watch { plug: plug?, thread })
+}
 
 struct Office {
     account: Account,
@@ -134,9 +267,17 @@ struct Office {
     pass: Option<(String, Instant)>,
     folders: Vec<Folders>,
     answers: Sender<Answer>,
-    wake: Box<dyn Fn() + Send>,
+    wake: Arc<dyn Fn() + Send + Sync>,
     /// How the inbox was when it was last counted.
     seen: Option<(u32, u32)>,
+    ask: Sender<Ask>,
+    drawer: Option<Drawer>,
+    /// The top lines never change, so each is fetched only once.
+    known: HashMap<(Place, u32), Glance>,
+    /// Emails to fetch while nothing else is wanted, so that they open at once.
+    ahead: Vec<(Place, u32)>,
+    can: HashMap<&'static str, bool>,
+    watch: Option<Watch>,
 }
 
 struct Bearer {
@@ -167,13 +308,40 @@ fn trouble(error: imap::Error, account: &Account) -> Trouble {
 
 impl Office {
     fn work(&mut self, asked: &Receiver<Ask>) {
+        let mut awake = SystemTime::now();
+        let mut kept = 0;
         loop {
-            match asked.recv_timeout(Duration::from_secs(60)) {
-                Ok(ask) => self.answer(ask),
-                Err(RecvTimeoutError::Timeout) => self.count(),
-                Err(RecvTimeoutError::Disconnected) => break,
+            let wait = if self.ahead.is_empty() || self.session.is_none() { Duration::from_secs(45) } else { Duration::ZERO };
+            let next = asked.recv_timeout(wait);
+            // The computer has been asleep, so the old connection is no use, and
+            // finding that out by using it would take a long time.
+            if awake.elapsed().is_ok_and(|gap| gap > Duration::from_secs(110)) {
+                self.hang_up();
             }
+            awake = SystemTime::now();
+            match next {
+                Ok(Ask::Close) | Err(RecvTimeoutError::Disconnected) => break,
+                Ok(ask) => self.answer(ask),
+                Err(RecvTimeoutError::Timeout) if self.ahead.is_empty() => {
+                    self.look();
+                    self.keep_watch();
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    kept += u32::from(self.fetch_ahead());
+                    if self.ahead.is_empty() {
+                        self.keep_watch();
+                    }
+                    if kept >= 20 {
+                        kept = 0;
+                        if let Some(drawer) = &self.drawer {
+                            drawer.tidy(DRAWER);
+                        }
+                    }
+                }
+            }
+            awake = awake.max(SystemTime::now());
         }
+        self.watch = None;
         if let Some(mut session) = self.session.take() {
             let _ = session.logout();
         }
@@ -184,19 +352,85 @@ impl Office {
         (self.wake)();
     }
 
-    /// Nothing is said when this fails, because the user did not ask for it.
-    fn count(&mut self) {
-        if self.session.is_none() {
+    fn hang_up(&mut self) {
+        self.session = None;
+        self.here = None;
+        self.watch = None;
+    }
+
+    fn keep(&self, name: &str, data: &[u8]) {
+        if let Some(drawer) = &self.drawer {
+            let _ = drawer.put(name, data);
+        }
+    }
+
+    fn keep_watch(&mut self) {
+        if self.session.is_none() || self.watch.as_ref().is_some_and(|watch| !watch.thread.is_finished()) || self.can.get("no watch").is_some() {
             return;
         }
-        match self.session().and_then(|session| Ok(session.status("INBOX", "(MESSAGES UNSEEN)"))) {
+        let Ok(pass) = self.pass() else { return };
+        self.watch = watch(&self.account, pass.as_deref(), self.ask.clone());
+        if self.watch.is_none() {
+            // Not every company offers it, and asking every so often still works.
+            self.can.insert("no watch", true);
+        }
+    }
+
+    /// Whether anything has changed since the last time.
+    fn look(&mut self) {
+        // Asking again and again with a wrong password could lock the account.
+        if self.can.contains_key("refused") {
+            return;
+        }
+        let lost = self.session.is_none();
+        self.count(true);
+        if lost && self.session.is_some() {
+            self.tell(Answer::Changed);
+        }
+    }
+
+    /// Nothing is said when this fails, because the user did not ask for it.
+    fn count(&mut self, look: bool) {
+        // Without the first step, some companies answer with what they said before.
+        let counted = self.session().and_then(|session| Ok(session.noop().and_then(|()| session.status("INBOX", "(MESSAGES UNSEEN)"))));
+        match counted {
             Ok(Ok(inbox)) => {
                 let now = (inbox.exists, inbox.unseen.unwrap_or(0));
-                if self.seen.replace(now) != Some(now) {
-                    self.tell(Answer::New(now.1));
+                let before = self.seen.replace(now);
+                if before != Some(now) {
+                    let arrived = before.is_some_and(|before| now.0 > before.0);
+                    self.tell(Answer::New { count: now.1, look: look && before.is_some(), arrived });
                 }
             }
-            _ => self.session = None,
+            failed => {
+                if matches!(failed, Err(Trouble::Refused | Trouble::SignInAgain(_))) {
+                    self.can.insert("refused", true);
+                }
+                self.session = None;
+                self.here = None;
+            }
+        }
+    }
+
+    /// Fetches one email that is likely to be opened. Gives back whether it did.
+    fn fetch_ahead(&mut self) -> bool {
+        let Some((place, uid)) = self.ahead.pop() else { return false };
+        let name = letter_name(&place, uid);
+        if self.drawer.as_ref().is_none_or(|drawer| drawer.has(&name)) {
+            return false;
+        }
+        let whole = self.open(&place).and_then(|()| self.part(uid, 0, FIRST));
+        match whole {
+            Ok((bytes, size)) if bytes.len() as u32 >= size => {
+                self.keep(&name, &bytes);
+                true
+            }
+            // Too large to fetch before it is wanted.
+            Ok(_) => false,
+            Err(_) => {
+                self.ahead.clear();
+                false
+            }
         }
     }
 
@@ -204,19 +438,35 @@ impl Office {
         if let Ask::Send(draft) = ask {
             return self.send(&draft);
         }
+        if matches!(ask, Ask::Look) {
+            return self.look();
+        }
+        if let Ask::Seen { place, uid } = ask {
+            self.ahead.retain(|other| *other != (place.clone(), uid));
+            let told = self.open(&place).and_then(|()| self.with(|session| session.uid_store(uid.to_string(), "+FLAGS.SILENT (\\Seen)")).map(|_| ()));
+            if told.is_ok() {
+                self.count(false);
+            }
+            return;
+        }
         let mut result = self.do_it(&ask);
         // A connection left alone for a while may have been closed.
         if let Err(Trouble::Offline(_)) = result {
-            self.session = None;
-            self.here = None;
+            self.hang_up();
             result = self.do_it(&ask);
         }
         match result {
             Ok(answer) => {
-                let list = matches!(answer, Answer::List(_) | Answer::Changed | Answer::Message { .. });
+                let count = matches!(answer, Answer::List(_) | Answer::Changed | Answer::Message { .. });
+                let read = if let Answer::Message { uid, .. } = &answer { Some(*uid) } else { None };
                 self.tell(answer);
-                if list {
-                    self.count();
+                if let Some(uid) = read {
+                    // Marked as read on a best effort: some folders can't be
+                    // changed. The user already has it on the screen.
+                    let _ = self.with(|session| session.uid_store(uid.to_string(), "+FLAGS.SILENT (\\Seen)"));
+                }
+                if count {
+                    self.count(false);
                 }
             }
             Err(trouble) => {
@@ -250,7 +500,7 @@ impl Office {
         if self.session.is_none() {
             let pass = self.pass()?;
             self.here = None;
-            self.session = Some(sign_in_to(&self.account, pass.as_deref())?);
+            self.session = Some(sign_in_to(&self.account, pass.as_deref(), &mut None)?);
         }
         self.session.as_mut().ok_or(Trouble::Gone)
     }
@@ -282,14 +532,13 @@ impl Office {
         match ask {
             Ask::Folders => {
                 self.folders = self.find_folders()?;
+                self.keep("folders", &serde_json::to_vec(&self.folders).unwrap_or_default());
                 Ok(Answer::Folders(self.folders.clone()))
             }
             Ask::List { folder, page, search } => self.list(folder, *page, search.as_deref()).map(Answer::List),
             Ask::Read { place, uid } => {
                 self.open(place)?;
-                let message = self.read(*uid)?;
-                // Marked as read on a best effort: some folders can't be changed.
-                let _ = self.with(|session| session.uid_store(uid.to_string(), "+FLAGS.SILENT (\\Seen)"));
+                let message = self.read(place, *uid)?;
                 Ok(Answer::Message { place: place.clone(), uid: *uid, message: Box::new(message) })
             }
             Ask::Mark { place, uid, new } => {
@@ -322,7 +571,7 @@ impl Office {
                 self.folders = self.find_folders()?;
                 Ok(Answer::Folders(self.folders.clone()))
             }
-            Ask::Send(_) => Err(Trouble::Gone),
+            Ask::Send(_) | Ask::Seen { .. } | Ask::Look | Ask::Close => Err(Trouble::Gone),
         }
     }
 
@@ -391,10 +640,13 @@ impl Office {
     }
 
     fn list(&mut self, folder: &str, page: u32, search: Option<&str>) -> Result<Page, Trouble> {
-        const WHAT: &str = "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE CONTENT-TYPE)])";
         let (place, exists) = self.select(folder)?;
+        if self.known.is_empty() {
+            let last: Option<Page> = self.drawer.as_ref().and_then(|drawer| remembered(drawer, &list_name(folder)));
+            self.know(last.into_iter().filter(|page| page.place == place).flat_map(|page| page.glances));
+        }
         let empty = Page { place: place.clone(), search: search.map(str::to_owned), ..Page::default() };
-        let (total, number, fetched) = match search {
+        let (total, number, glances) = match search {
             None => {
                 if exists == 0 {
                     return Ok(Page { pages: 1, ..empty });
@@ -402,7 +654,7 @@ impl Office {
                 let number = page.min((exists - 1) / PAGE);
                 let last = exists - number * PAGE;
                 let first = last.saturating_sub(PAGE - 1).max(1);
-                (exists, number, self.with(|session| session.fetch(format!("{first}:{last}"), WHAT))?)
+                (exists, number, self.glances(&place, &format!("{first}:{last}"), false)?)
             }
             Some(words) => {
                 let words: String = words.chars().filter(|c| !c.is_control()).map(|c| if matches!(c, '"' | '\\') { ' ' } else { c }).collect();
@@ -423,11 +675,55 @@ impl Office {
                 let total = found.len() as u32;
                 let number = page.min((total - 1) / PAGE);
                 let wanted: Vec<String> = found.iter().skip((number * PAGE) as usize).take(PAGE as usize).map(u32::to_string).collect();
-                (total, number, self.with(|session| session.uid_fetch(wanted.join(","), WHAT))?)
+                (total, number, self.glances(&place, &wanted.join(","), true)?)
             }
         };
-        let mut glances: Vec<Glance> = fetched
+        let page = Page { number, pages: total.div_ceil(PAGE).max(1), total, glances, ..empty };
+        if search.is_none() && number == 0 {
+            self.keep(&list_name(folder), &serde_json::to_vec(&page).unwrap_or_default());
+        }
+        // The newest is fetched first, so it goes at the end.
+        if search.is_none() {
+            self.ahead = page.glances.iter().rev().map(|glance| (place.clone(), glance.uid)).collect();
+        }
+        Ok(page)
+    }
+
+    fn know(&mut self, glances: impl Iterator<Item = Glance>) {
+        if self.known.len() > 5_000 {
+            self.known.clear();
+        }
+        if let Some(place) = self.here.clone() {
+            self.known.extend(glances.map(|glance| ((place.clone(), glance.uid), glance)));
+        }
+    }
+
+    /// The lines for these emails, newest first. Only what can have changed is
+    /// asked for again.
+    fn glances(&mut self, place: &Place, which: &str, by_uid: bool) -> Result<Vec<Glance>, Trouble> {
+        const WHAT: &str = "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE CONTENT-TYPE)])";
+        const SHORT: &str = "(UID FLAGS)";
+        let ask = |session: &mut Session, which: &str, by_uid: bool, what: &str| if by_uid { session.uid_fetch(which, what) } else { session.fetch(which, what) };
+        let mut found: Vec<Glance> = Vec::new();
+        let mut missing = Vec::new();
+        if self.known.keys().any(|(known, _)| known == place) {
+            let fetched = self.with(|session| ask(session, which, by_uid, SHORT))?;
+            for fetch in fetched.iter().filter(|fetch| !fetch.flags().contains(&Flag::Deleted)) {
+                let Some(uid) = fetch.uid else { continue };
+                match self.known.get(&(place.clone(), uid)) {
+                    Some(known) => found.push(Glance { new: !fetch.flags().contains(&Flag::Seen), answered: fetch.flags().contains(&Flag::Answered), ..known.clone() }),
+                    None => missing.push(uid.to_string()),
+                }
+            }
+        }
+        let fetched = match (found.is_empty(), missing.is_empty()) {
+            (false, true) => None,
+            (_, false) => Some(self.with(|session| ask(session, &missing.join(","), true, WHAT))?),
+            (true, true) => Some(self.with(|session| ask(session, which, by_uid, WHAT))?),
+        };
+        let fresh: Vec<Glance> = fetched
             .iter()
+            .flat_map(|fetched| fetched.iter())
             .filter(|fetch| !fetch.flags().contains(&Flag::Deleted))
             .filter_map(|fetch| {
                 let (from, to, subject, date, files) = read::top(fetch.header().unwrap_or_default());
@@ -437,23 +733,57 @@ impl Office {
                 Some(Glance { uid: fetch.uid?, from, to, subject, date, new: !fetch.flags().contains(&Flag::Seen), answered: fetch.flags().contains(&Flag::Answered), files })
             })
             .collect();
-        glances.sort_by_key(|glance| std::cmp::Reverse(glance.uid));
-        Ok(Page { number, pages: total.div_ceil(PAGE).max(1), total, glances, ..empty })
+        self.know(fresh.iter().cloned());
+        found.extend(fresh);
+        found.sort_by_key(|glance| std::cmp::Reverse(glance.uid));
+        Ok(found)
     }
 
-    fn read(&mut self, uid: u32) -> Result<Message, Trouble> {
-        let about = self.with(|session| session.uid_fetch(uid.to_string(), "(UID RFC822.SIZE)"))?;
-        let size = about.iter().find(|fetch| fetch.uid == Some(uid)).ok_or(Trouble::Gone)?.size.unwrap_or(0);
+    /// Part of an email and the size of the whole, in one step.
+    fn part(&mut self, uid: u32, from: u32, length: u32) -> Result<(Vec<u8>, u32), Trouble> {
+        let fetched = self.with(|session| session.uid_fetch(uid.to_string(), format!("(UID RFC822.SIZE BODY.PEEK[]<{from}.{length}>)")))?;
+        let fetch = fetched.iter().find(|fetch| fetch.uid == Some(uid)).ok_or(Trouble::Gone)?;
+        let bytes = fetch.body().map(<[u8]>::to_vec).unwrap_or_default();
+        Ok((bytes, fetch.size.unwrap_or(0)))
+    }
+
+    /// The words come first. Files can be large, so they follow.
+    fn read(&mut self, place: &Place, uid: u32) -> Result<Message, Trouble> {
+        let (mut bytes, size) = self.part(uid, 0, FIRST)?;
         if size > MOST {
             return Err(Trouble::Other("this email is too big to open here".into()));
         }
-        let whole = self.with(|session| session.uid_fetch(uid.to_string(), "(UID BODY.PEEK[])"))?;
-        let bytes = whole.iter().find(|fetch| fetch.uid == Some(uid)).and_then(|fetch| fetch.body()).ok_or(Trouble::Gone)?;
-        read::read(bytes).ok_or(Trouble::Gone)
+        if (bytes.len() as u32) < size && !bytes.is_empty() {
+            if let Some(message) = read::read(&bytes).filter(|message| !message.blocks.is_empty()) {
+                let message = Box::new(Message { partly: true, ..message });
+                self.tell(Answer::Message { place: place.clone(), uid, message });
+            }
+            while (bytes.len() as u32) < size {
+                let (more, _) = self.part(uid, bytes.len() as u32, CHUNK)?;
+                // Some companies give a size that is a little wrong.
+                if more.is_empty() {
+                    break;
+                }
+                bytes.extend(more);
+            }
+        }
+        if bytes.is_empty() {
+            return Err(Trouble::Gone);
+        }
+        let message = read::read(&bytes).ok_or(Trouble::Gone)?;
+        if bytes.len() < KEPT {
+            self.keep(&letter_name(place, uid), &bytes);
+        }
+        Ok(message)
     }
 
-    fn can(&mut self, what: &str) -> bool {
-        self.with(|session| session.capabilities()).is_ok_and(|can| can.has_str(what))
+    fn can(&mut self, what: &'static str) -> bool {
+        if let Some(can) = self.can.get(what) {
+            return *can;
+        }
+        let can = self.with(|session| session.capabilities()).is_ok_and(|can| can.has_str(what));
+        self.can.insert(what, can);
+        can
     }
 
     fn shift(&mut self, uid: u32, to: &str) -> Result<(), Trouble> {
@@ -517,10 +847,12 @@ impl Office {
     }
 }
 
-fn sign_in_to(account: &Account, pass: Option<&str>) -> Result<Session, Trouble> {
+fn sign_in_to(account: &Account, pass: Option<&str>, plug: &mut Option<TcpStream>) -> Result<Session, Trouble> {
     let host = account.incoming.host.clone();
     let away = || Trouble::Offline(host.clone());
-    let mut client = imap::Client::new(door::open(&account.incoming, false)?);
+    let line = door::open(&account.incoming, false)?;
+    *plug = line.plug().ok();
+    let mut client = imap::Client::new(line);
     // When the connection was upgraded, the greeting has already been read.
     if account.incoming.safety == crate::Safety::Always {
         client.read_greeting().map_err(|_| away())?;
@@ -551,11 +883,11 @@ pub fn check(mut account: Account, apps: &Apps) -> Result<Account, Trouble> {
         }
         word = Some(pass.word);
     }
-    let mut session = match sign_in_to(&account, word.as_deref()) {
+    let mut session = match sign_in_to(&account, word.as_deref(), &mut None) {
         // Some companies want only the name, and some the whole address.
         Err(Trouble::Refused) if account.incoming.user != account.address => {
             account.incoming.user = account.address.clone();
-            sign_in_to(&account, word.as_deref())?
+            sign_in_to(&account, word.as_deref(), &mut None)?
         }
         result => result?,
     };
@@ -574,7 +906,7 @@ pub fn count_new(account: &Account, apps: &Apps) -> Result<(u32, Option<String>)
         }
         Secret::Password(_) => (None, None),
     };
-    let mut session = sign_in_to(account, word.as_deref())?;
+    let mut session = sign_in_to(account, word.as_deref(), &mut None)?;
     let inbox = session.status("INBOX", "(UNSEEN)").map_err(|error| trouble(error, account));
     let _ = session.logout();
     Ok((inbox?.unseen.unwrap_or(0), new))

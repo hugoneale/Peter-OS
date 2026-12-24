@@ -15,7 +15,11 @@ use chacha20poly1305::{
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{fs, io, path::Path};
+use sha2::{Digest, Sha256};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 type Key = [u8; 32];
 
@@ -231,6 +235,19 @@ impl Vault {
         self.store.save(&format!("{name}-locked"), &seal(&key, name, &serde_json::to_vec(value)?)?)
     }
 
+    /// A folder of encrypted things that could be fetched again, such as emails.
+    /// Holding one is enough to open what is in it, so it is dropped on locking.
+    pub fn drawer(&self, name: &str) -> Option<Drawer> {
+        Some(Drawer { folder: self.store.dir().join("kept").join(hidden(&self.key?, name)), key: self.key? })
+    }
+
+    /// Everything of this name, whether or not it could still be read.
+    pub fn empty_drawer(&self, name: &str) {
+        if let Some(drawer) = self.drawer(name) {
+            let _ = fs::remove_dir_all(drawer.folder);
+        }
+    }
+
     /// `None` while locked.
     pub fn load<T: DeserializeOwned + Serialize + Default>(&self, name: &str) -> Option<(T, Loaded)> {
         let key = self.key?;
@@ -274,6 +291,65 @@ impl Vault {
     }
 }
 
+/// File names must not give away whose emails they are.
+fn hidden(key: &Key, name: &str) -> String {
+    let mut hash = Sha256::new();
+    hash.update(key);
+    hash.update(name.as_bytes());
+    hash.finalize()[..16].iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Not backed up, and emptied from the oldest when it grows too large.
+#[derive(Clone)]
+pub struct Drawer {
+    folder: PathBuf,
+    key: Key,
+}
+
+impl Drawer {
+    pub fn put(&self, name: &str, data: &[u8]) -> io::Result<()> {
+        let nonce = random::<24>()?;
+        let sealed = XChaCha20Poly1305::new((&self.key).into())
+            .encrypt(XNonce::from_slice(&nonce), Payload { msg: data, aad: name.as_bytes() })
+            .map_err(|_| io::Error::other("could not encrypt"))?;
+        fs::create_dir_all(&self.folder)?;
+        let file = self.folder.join(hidden(&self.key, name));
+        // Written beside it first, so a half-written one is never read.
+        let part = file.with_extension(format!("{:02x}", nonce[0]));
+        fs::write(&part, [&nonce[..], &sealed].concat())?;
+        fs::rename(part, file)
+    }
+
+    pub fn get(&self, name: &str) -> Option<Vec<u8>> {
+        let bytes = fs::read(self.folder.join(hidden(&self.key, name))).ok()?;
+        let (nonce, sealed) = bytes.split_at_checked(24)?;
+        XChaCha20Poly1305::new((&self.key).into()).decrypt(XNonce::from_slice(nonce), Payload { msg: sealed, aad: name.as_bytes() }).ok()
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.folder.join(hidden(&self.key, name)).exists()
+    }
+
+    pub fn remove(&self, name: &str) {
+        let _ = fs::remove_file(self.folder.join(hidden(&self.key, name)));
+    }
+
+    /// Takes out the oldest until it is no larger than this.
+    pub fn tidy(&self, most: u64) {
+        let files = fs::read_dir(&self.folder).into_iter().flatten().flatten();
+        let mut files: Vec<_> = files.filter_map(|file| file.metadata().ok().and_then(|about| Some((about.modified().ok()?, about.len(), file.path())))).collect();
+        files.sort();
+        let mut size: u64 = files.iter().map(|file| file.1).sum();
+        for (_, length, path) in files {
+            if size <= most {
+                break;
+            }
+            let _ = fs::remove_file(path);
+            size -= length;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,6 +377,27 @@ mod tests {
         assert_eq!(vault.recover(&code.to_lowercase().replace('-', " ")), Unlock::Open);
         vault.remove_pin().unwrap();
         assert_eq!(Vault::open(dir.path()).load::<Vec<String>>("money").unwrap().0, secret);
+    }
+
+    #[test]
+    fn a_drawer_keeps_things_unreadable_and_small() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vault = Vault::open(dir.path());
+        let drawer = vault.drawer("jean@example.com").unwrap();
+        drawer.put("letter", b"Dear Jean").unwrap();
+        assert_eq!(drawer.get("letter").unwrap(), b"Dear Jean");
+        assert!(drawer.get("other").is_none() && !drawer.has("other"));
+        for file in fs::read_dir(&drawer.folder).unwrap().flatten() {
+            assert!(!String::from_utf8_lossy(&fs::read(file.path()).unwrap()).contains("Jean") && !file.path().to_string_lossy().contains("letter"));
+        }
+        drawer.put("new", &[0; 5000]).unwrap();
+        drawer.tidy(5100);
+        assert!(!drawer.has("letter") && drawer.has("new"));
+        vault.empty_drawer("jean@example.com");
+        assert!(!drawer.has("new"));
+        vault.set_pin("2580").unwrap();
+        vault.lock();
+        assert!(vault.drawer("jean@example.com").is_none());
     }
 
     #[test]

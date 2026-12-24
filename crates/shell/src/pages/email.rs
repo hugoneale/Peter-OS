@@ -123,7 +123,7 @@ impl App {
         widgets::panel(ui, &look, |ui| {
             widgets::ink(ui, &look, "How it is kept private", 22.0, true);
             for line in [
-                "Your emails stay with your email company. They are fetched when you look at them, and not stored on this computer.",
+                "Your emails stay with your email company. The ones you looked at lately are also kept here, in secret code, so that they open quickly.",
                 "Your password is kept in secret code on this computer, and is only ever sent to your email company.",
                 "The AI can't see your email unless you say yes, each time.",
             ] {
@@ -359,6 +359,9 @@ impl App {
             };
             return widgets::subheading(ui, &look, words);
         }
+        if waiting {
+            widgets::words(ui, &look, "Looking for anything newer…");
+        }
         let mut open = None;
         widgets::panel(ui, &look, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
@@ -499,7 +502,10 @@ impl App {
                     }
                 });
             }
-            if !message.files.is_empty() {
+            if message.partly {
+                widgets::ink(ui, &look, "Its files are still arriving…", 20.0, true);
+            }
+            if !message.files.is_empty() && !message.partly {
                 ui.separator();
             }
             ui.spacing_mut().item_spacing.y = 12.0;

@@ -1,6 +1,7 @@
 //! Email: which mailboxes are open, what is being read or written, and when it
-//! is all put away again. Emails stay with the email company. Only the accounts,
-//! unfinished emails and the people the user writes to are kept, in the vault.
+//! is all put away again. The accounts, unfinished emails and the people the user
+//! writes to are kept in the vault, and so are the emails that were fetched
+//! lately, so that they open at once.
 
 use crate::{
     app::{App, Dialog},
@@ -239,6 +240,9 @@ impl App {
     /// Unlocks the accounts and signs in to each.
     pub fn open_email(&mut self, ctx: &Context) {
         if self.email.open {
+            if self.email.writing.is_none() && self.email.reading.is_none() {
+                self.refresh_email();
+            }
             return;
         }
         let Some((saved, _)) = self.vault.load::<Saved>("email") else { return };
@@ -258,10 +262,12 @@ impl App {
 
     fn sign_in_to(&mut self, account: Account, ctx: &Context) {
         let ctx = ctx.clone();
-        let post = Post::open(account.clone(), Apps::load(), move || ctx.request_repaint());
+        let drawer = self.vault.drawer(&account.address);
+        let post = Post::open(account.clone(), Apps::load(), drawer, move || ctx.request_repaint());
         let mut mailbox = Mailbox { account, post, folders: Vec::new(), list: None, new: 0, trouble: None, busy: true };
-        mailbox.ask(Ask::Folders);
+        // The list first, because that is what is being waited for.
         mailbox.ask(Ask::List { folder: INBOX.into(), page: 0, search: None });
+        mailbox.ask(Ask::Folders);
         self.email.boxes.push(mailbox);
     }
 
@@ -299,7 +305,10 @@ impl App {
                 self.email_heard(index, answer);
             }
         }
-        if self.page != Page::Email && self.email.open && self.email.sending.is_none() {
+        // Without a PIN there is nothing to lock, so it goes on looking for new
+        // email while other screens are used.
+        let locks = self.vault.has_pin() && self.settings.lock_on_leaving;
+        if self.page != Page::Email && self.email.open && self.email.sending.is_none() && locks {
             self.close_email();
         }
     }
@@ -310,7 +319,11 @@ impl App {
         match answer {
             Answer::Folders(folders) => mailbox.folders = folders,
             Answer::List(page) => {
-                mailbox.busy = false;
+                mailbox.busy = page.remembered;
+                // The one that is showing is at least as new.
+                if page.remembered && mailbox.list.as_ref().is_some_and(|list| list.place.folder == page.place.folder && list.search.is_none()) {
+                    return;
+                }
                 // Something else may have been chosen while this was on its way.
                 let wanted = if self.email.shown.is_some() { self.email.folder.as_str() } else { INBOX };
                 if page.place.folder == wanted && page.search.is_some() == self.email.searching {
@@ -328,14 +341,15 @@ impl App {
                 }
             }
             Answer::Message { place, uid, message } => {
-                mailbox.busy = false;
+                mailbox.busy = message.partly;
                 if let Some(glance) = mailbox.list.as_mut().filter(|list| list.place == place).and_then(|list| list.glances.iter_mut().find(|glance| glance.uid == uid)) {
                     glance.new = false;
                 }
                 if let Some(reading) = self.email.reading.as_mut().filter(|reading| reading.address == address && reading.place == place && reading.glance.uid == uid) {
+                    let had = !reading.signs.is_empty();
                     reading.signs = companion_mail::signs(&message);
                     reading.message = Some(message);
-                    if !reading.signs.is_empty() {
+                    if !reading.signs.is_empty() && !had {
                         self.say("Please be careful with this email. I have written down why.");
                     }
                 }
@@ -344,13 +358,15 @@ impl App {
                 mailbox.busy = false;
                 self.look_again(&address);
             }
-            Answer::New(count) => {
-                let more = count > mailbox.new;
+            Answer::New { count, look, arrived } => {
                 mailbox.new = count;
                 // A list being read is only refreshed when it is the newest page.
                 let first = mailbox.list.as_ref().is_some_and(|list| list.number == 0 && list.search.is_none() && list.place.folder == INBOX);
-                if more && first {
+                if look && first {
                     self.look_again(&address);
+                }
+                if arrived && !self.is_speaking() && !self.is_talking() {
+                    self.say("You have a new email.");
                 }
             }
             Answer::Token(refresh) => {
@@ -420,8 +436,13 @@ impl App {
         let all: Vec<String> = self.email.boxes.iter().map(|mailbox| mailbox.account.address.clone()).collect();
         for address in all {
             if self.email.shown.as_ref().is_none_or(|shown| *shown == address) {
+                let folder = if self.email.shown.is_some() { self.email.folder.clone() } else { INBOX.into() };
+                let searching = self.email.searching;
                 if let Some(mailbox) = self.email.mailbox(&address) {
-                    mailbox.list = None;
+                    // What is on the screen stays there until the new list comes.
+                    if searching || mailbox.list.as_ref().is_some_and(|list| list.search.is_some() || list.number > 0 || list.place.folder != folder) {
+                        mailbox.list = None;
+                    }
                     if mailbox.folders.is_empty() {
                         mailbox.ask(Ask::Folders);
                     }
@@ -908,6 +929,7 @@ impl App {
         self.email.about = None;
         self.email.boxes.retain(|mailbox| mailbox.account.address != address);
         self.email.saved.accounts.retain(|account| account.address != address);
+        self.vault.empty_drawer(address);
         self.email.shown = self.email.saved.accounts.first().map(|account| account.address.clone());
         self.email.folder = INBOX.into();
         if self.save_email() {

@@ -979,7 +979,7 @@ checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
 
 [[package]]
 name = "companion_ai"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -994,7 +994,7 @@ dependencies = [
 
 [[package]]
 name = "companion_browser"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64 0.22.1",
  "companion_core",
@@ -1007,7 +1007,7 @@ dependencies = [
 
 [[package]]
 name = "companion_core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -1016,12 +1016,13 @@ dependencies = [
  "getrandom 0.3.4",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
 ]
 
 [[package]]
 name = "companion_mail"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1038,13 +1039,14 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "ureq 3.6.0",
  "utf7-imap",
 ]
 
 [[package]]
 name = "companion_paper"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "image",
  "krilla",
@@ -1055,7 +1057,7 @@ dependencies = [
 
 [[package]]
 name = "companion_platform"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "rustix 1.1.7",
  "serde",
@@ -1065,7 +1067,7 @@ dependencies = [
 
 [[package]]
 name = "companion_shell"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "chrono",
  "companion_ai",
@@ -1085,7 +1087,7 @@ dependencies = [
 
 [[package]]
 name = "companion_voice"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bzip2 0.6.1",
  "cpal",

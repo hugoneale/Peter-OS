@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.6.0-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.6.1-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -60,8 +60,12 @@ address, checks that both reading and sending work, and only then keeps it.
 | Proton Mail, Tuta | Not possible. They only let their own programs in |
 
 - One press changes between addresses, or shows them all together.
-- Emails are not stored on the computer. The accounts, the people you write to and
-  unfinished emails are, encrypted.
+- New email appears by itself, usually within a second or two of arriving.
+- Your emails stay with the email company. The newest ones are also kept here so that
+  they open at once, always encrypted, up to 200 MB for each address. They are not in
+  backups, and removing an address removes them. Accounts, the people you write to
+  and unfinished emails are kept encrypted as well.
+- With a PIN, leaving Email locks it, so it stops looking until you come back.
 - Pictures from the internet are never fetched, so senders can't tell it was opened.
   Links say where they really go, and open in SafeSerf after a question.
 - Signs of a scam are listed at the top. **No signs does not mean an email is safe.**

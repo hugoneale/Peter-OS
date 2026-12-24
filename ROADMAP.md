@@ -10,12 +10,16 @@ Small releases, each usable on its own.
 | 0.4.1 (done) | Typing and pressing Enter in a new SafeSerf tab |
 | 0.5 (done) | Email inside Companion for BT, Gmail, Outlook, Yahoo and others, with several accounts to switch between. Automatic locking. The print window. Our own document viewer |
 | 0.6 (done) | My Money as a full budget program, with the bank's own website beside it. "Is this a scam?" |
+| 0.6.1 (done) | Faster email that checks by itself and opens emails it has already fetched at once |
+| 0.6.2 | Every screen laid out again. Blocks across the width instead of long rows, less scrolling, one pop-up at a time that remembers where you were, your own size and spacing, and no gaps or squashed parts at any window size. The AI connections screen is the pattern: a grid of companies, each showing in words and a sign whether it is connected and chosen |
+| 0.6.3 | One shared layer under every screen for layout, reading aloud, screen readers and other needs, including web pages. AI connections by MCP, always behind the same question. Context managers: passive for what is on the screen, active for what the AI looks up |
 | 0.7 | Weather and a weather journal. News. Calendar and reminders, with what is coming up shown on Home. Simple photo editor |
 | 0.8 | Letters, spreadsheets and slides, on LibreOffice's engine behind our own simple screens |
 | 0.9 | Trusted helper, video calls, and simple controls for Wi-Fi and volume |
 | 0.10 | Add-on store with the first four guides |
 | 0.11 | Pictures again: numbered pages, sections, folders, drag and drop |
 | 0.12 | Smart search, and Home that turns into a conversation |
+| 0.13 | Our own music and video player, made for older and disabled people. Very large controls, subtitles, clearer speech, and carrying on from where it was left |
 | Last | A full regression test of the whole app |
 
 ## Last of all: the full regression test

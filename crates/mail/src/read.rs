@@ -84,6 +84,8 @@ pub struct Message {
     pub files: Vec<File>,
     pub id: String,
     pub references: Vec<String>,
+    /// The words are here, and its files are still on their way.
+    pub partly: bool,
 }
 
 impl Message {
@@ -182,6 +184,7 @@ pub(crate) fn read(bytes: &[u8]) -> Option<Message> {
         references,
         blocks,
         files,
+        partly: false,
     })
 }
 

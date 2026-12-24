@@ -7,11 +7,42 @@ use rustls_platform_verifier::BuilderVerifierExt;
 use std::{
     io::{self, Read, Write},
     net::{TcpStream, ToSocketAddrs},
-    sync::{Arc, OnceLock},
+    sync::{Arc, OnceLock, mpsc::channel},
     time::Duration,
 };
 
-pub type Line = StreamOwned<ClientConnection, TcpStream>;
+const PATIENCE: Duration = Duration::from_secs(25);
+
+pub struct Line(StreamOwned<ClientConnection, TcpStream>);
+
+impl Line {
+    /// A handle that can end the connection from another thread.
+    pub fn plug(&self) -> io::Result<TcpStream> {
+        self.0.sock.try_clone()
+    }
+}
+
+impl Read for Line {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        self.0.read(into)
+    }
+}
+
+impl Write for Line {
+    fn write(&mut self, from: &[u8]) -> io::Result<usize> {
+        self.0.write(from)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl imap::extensions::idle::SetReadTimeout for Line {
+    fn set_read_timeout(&mut self, timeout: Option<Duration>) -> imap::error::Result<()> {
+        // Never without an end, or a lost connection would never be noticed.
+        self.0.sock.set_read_timeout(Some(timeout.unwrap_or(PATIENCE))).map_err(imap::Error::Io)
+    }
+}
 
 fn config() -> Option<Arc<ClientConfig>> {
     static CONFIG: OnceLock<Option<Arc<ClientConfig>>> = OnceLock::new();
@@ -27,14 +58,34 @@ fn config() -> Option<Arc<ClientConfig>> {
 }
 
 fn plain(host: &str, port: u16) -> io::Result<TcpStream> {
+    let addresses: Vec<_> = (host, port).to_socket_addrs()?.collect();
+    // The two kinds of address take turns. On many home networks one of them does
+    // not work, and waiting for it to fail would take many seconds every time.
+    let (six, four): (Vec<_>, Vec<_>) = addresses.iter().partition(|address| address.is_ipv6());
+    let longest = six.len().max(four.len());
+    let turns = (0..longest).flat_map(|at| [six.get(at), four.get(at)]).flatten().take(6);
+    let (send, first) = channel();
     let mut last = io::Error::from(io::ErrorKind::NotFound);
-    for address in (host, port).to_socket_addrs()? {
-        match TcpStream::connect_timeout(&address, Duration::from_secs(8)) {
-            Ok(stream) => {
-                stream.set_read_timeout(Some(Duration::from_secs(40)))?;
-                stream.set_write_timeout(Some(Duration::from_secs(40)))?;
-                return Ok(stream);
-            }
+    let ready = |stream: TcpStream| {
+        // Commands are short, and must not be held back to be sent together.
+        stream.set_nodelay(true)?;
+        stream.set_read_timeout(Some(PATIENCE))?;
+        stream.set_write_timeout(Some(PATIENCE))?;
+        Ok(stream)
+    };
+    for address in turns {
+        let (send, address) = (send.clone(), *address);
+        std::thread::spawn(move || send.send(TcpStream::connect_timeout(&address, Duration::from_secs(8))));
+        match first.recv_timeout(Duration::from_millis(250)) {
+            Ok(Ok(stream)) => return ready(stream),
+            Ok(Err(error)) => last = error,
+            Err(_) => {}
+        }
+    }
+    drop(send);
+    while let Ok(result) = first.recv() {
+        match result {
+            Ok(stream) => return ready(stream),
             Err(error) => last = error,
         }
     }
@@ -74,7 +125,7 @@ pub fn open(server: &Server, sending: bool) -> Result<Line, Trouble> {
             Err(error) => return Err(away(error)),
         }
     }
-    Ok(StreamOwned::new(talk, stream))
+    Ok(Line(StreamOwned::new(talk, stream)))
 }
 
 fn upgrade(stream: &mut TcpStream, sending: bool) -> io::Result<bool> {

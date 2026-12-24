@@ -44,7 +44,7 @@ fn changed(post: &Post) {
 
 fn read(post: &Post, place: &Place, uid: u32) -> Message {
     post.ask(Ask::Read { place: place.clone(), uid });
-    wait(post, |answer| if let Answer::Message { message, .. } = answer { Some(*message) } else { None })
+    wait(post, |answer| if let Answer::Message { message, .. } = answer && !message.partly { Some(*message) } else { None })
 }
 
 #[test]
@@ -62,8 +62,8 @@ fn a_whole_conversation() {
     assert_eq!(check(jean.clone(), &apps).unwrap(), jean);
     assert_eq!(check(bob.clone(), &apps).unwrap(), bob);
 
-    let from_jean = Post::open(jean.clone(), apps.clone(), || {});
-    let from_bob = Post::open(bob.clone(), apps.clone(), || {});
+    let from_jean = Post::open(jean.clone(), apps.clone(), None, || {});
+    let from_bob = Post::open(bob.clone(), apps.clone(), None, || {});
     from_jean.ask(Ask::Folders);
     let folders = wait(&from_jean, |answer| if let Answer::Folders(all) = answer { Some(all) } else { None });
     let kinds: Vec<Folder> = folders.iter().map(|folder| folder.kind).collect();
