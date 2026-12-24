@@ -139,6 +139,12 @@ pub struct Settings {
     pub signed_in: Vec<String>,
     pub start_mode: StartMode,
     pub reading: Reading,
+    /// Whether private screens lock as soon as they are left.
+    pub lock_on_leaving: bool,
+    /// How many quiet minutes a private screen stays open.
+    pub lock_minutes: u32,
+    /// The user has been asked whether they want a PIN, and said not now.
+    pub pin_offered: bool,
 }
 
 impl Default for Settings {
@@ -165,6 +171,9 @@ impl Default for Settings {
             signed_in: Vec::new(),
             start_mode: StartMode::OverWindows,
             reading: Reading::default(),
+            lock_on_leaving: true,
+            lock_minutes: 2,
+            pin_offered: false,
         }
     }
 }

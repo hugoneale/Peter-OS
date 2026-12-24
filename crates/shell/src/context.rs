@@ -18,6 +18,7 @@ const SCREENS: Part = Part { id: "screens", name: "the list of screens", about: 
 const LETTER: Part = Part { id: "letter", name: "the letter you have open", about: "The words of the letter that is open now", private: true };
 const DOCUMENT: Part = Part { id: "document", name: "this page of the document", about: "The words on the page of the document that is open now", private: true };
 const MONEY: Part = Part { id: "money", name: "this month's money totals", about: "Totals and budget for this month, not single entries", private: true };
+const EMAIL: Part = Part { id: "email", name: "the email you have open", about: "The words of the email that is being read or written now", private: true };
 const FILES: Part = Part { id: "files", name: "the names of your newest files", about: "Names of the newest files, not what is in them", private: true };
 const RECENT: Part = Part { id: "recent", name: "what you were last doing", about: "The last thing the user was working on", private: true };
 
@@ -51,6 +52,9 @@ impl App {
         }
         if self.reader.as_ref().is_some_and(|reader| reader.text().is_some()) {
             parts.push(DOCUMENT);
+        }
+        if self.page == Page::Email && self.open_email_words().is_some() {
+            parts.push(EMAIL);
         }
         if self.page == Page::Money && self.money_is_open() {
             parts.push(MONEY);
@@ -99,6 +103,8 @@ impl App {
             _ if self.letter.is_some() => " The user is writing a letter.",
             Page::Money if self.money_is_open() => " It shows their household records.",
             Page::Money => " It is locked and waiting for their PIN.",
+            Page::Email if self.email.writing.is_some() => " The user is writing an email. To answer about it, read email.",
+            Page::Email if self.email.reading.is_some() => " The user is reading an email. To answer about it, read email.",
             _ => "",
         };
         match (self.web_page_is_private(), self.web.page()) {
@@ -116,6 +122,16 @@ impl App {
         text
     }
 
+    /// Only the one on the screen. No list of emails is ever offered.
+    fn open_email_words(&self) -> Option<String> {
+        if let Some(writing) = &self.email.writing {
+            return Some(format!("Being written now.\nSubject: {}\n{}", writing.draft.subject, writing.draft.body));
+        }
+        let reading = self.email.reading.as_ref()?;
+        let message = reading.message.as_ref()?;
+        Some(format!("From: {} ({})\nSubject: {}\n{}", message.from.shown(), message.from.address, message.subject, message.text()))
+    }
+
     pub fn read_part(&self, id: &str) -> Option<String> {
         self.part(id)?;
         let text = match id {
@@ -125,6 +141,7 @@ impl App {
                 Turn off: turns the computer off, after asking. Normal Desktop: leaves this program, after asking."
                 .to_owned(),
             "letter" => self.letter.as_ref()?.text().to_owned(),
+            "email" => self.open_email_words()?,
             "document" => self.reader.as_ref()?.text()?,
             "money" => {
                 let month = self.ledger.month(today());

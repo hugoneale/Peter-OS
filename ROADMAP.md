@@ -131,17 +131,13 @@ backup has happened for a month. Restoring shows what will come back first.
 
 - **The whole budget**: regular bills and income, savings goals, debts, what is
   left to spend, simple charts with the numbers beside them, and printing.
-- **My banks.** The user picks their banks from a list, and each becomes a large
-  button that opens that bank's own website in SafeSerf, where they sign in
-  themselves. Companion never signs in for them, never moves money, and the AI
-  still asks before it reads a bank's page.
-
-## 0.5 Money and email lock themselves
-
-- Money and email are encrypted without the user doing anything.
-- They lock when the user leaves them, and after a short time unused. The time
-  can be changed, and leaving can be made not to lock.
-- A lock needs a PIN, so Companion asks for one when either is first opened.
+- **My banks.** HSBC, Lloyds, First Direct and Santander to begin with, and any
+  other the user adds. Each is a large button with the bank's plain name. The
+  addresses are checked against each bank's own published ones.
+- **Side by side.** The bank's own website opens inside My Money, next to the
+  budget, with all of SafeSerf's protections. Either side can fill the page.
+- **Kept apart.** Nothing passes between the two. Companion never signs in for the
+  user and never moves money, and the AI still asks before it reads a bank's page.
 
 ## 0.7 News
 

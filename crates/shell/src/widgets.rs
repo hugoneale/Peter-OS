@@ -672,3 +672,35 @@ pub fn place(ui: &mut Ui, look: &Look, parts: &[(String, std::path::PathBuf)]) -
     });
     chosen
 }
+
+/// One email in a list. A new one has the word New as well as bold letters.
+pub fn letter(ui: &mut Ui, look: &Look, who: &str, subject: &str, about: &str, new: bool) -> Response {
+    let width = ui.available_width();
+    let tag = ui.painter().layout_no_wrap("New".to_owned(), look.bold(16.0), Color32::WHITE);
+    let left = 14.0 + if new { tag.size().x + 34.0 } else { 0.0 };
+    let words = |text: &str, font, ink, room: f32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, ink);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(20.0));
+        ui.painter().layout_job(job)
+    };
+    let end = words(about, look.text(17.0), look.ink_soft, width * 0.5);
+    let who_text = words(who, look.bold(20.0), look.ink, width - left - end.size().x - 34.0);
+    let subject_text = words(subject, if new { look.bold(20.0) } else { look.text(20.0) }, look.ink, width - left - 20.0);
+    let tall = who_text.size().y + subject_text.size().y;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, tall + 20.0), Sense::click());
+    let name = format!("{}{who}. {subject}. {about}", if new { "New. " } else { "" });
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+    ui.painter().rect(rect, 9.0, shade(look.surface, &response), Stroke::new(if new { 2.5 } else { 1.0 }, if new { look.good } else { look.accent_soft }), StrokeKind::Inside);
+    if new {
+        let area = Rect::from_center_size(pos2(rect.left() + 12.0 + tag.size().x / 2.0 + 9.0, rect.center().y), tag.size() + vec2(18.0, 10.0));
+        ui.painter().rect_filled(area, 7.0, look.good);
+        ui.painter().galley(area.center() - tag.size() / 2.0, tag, Color32::WHITE);
+    }
+    let top = rect.top() + 10.0;
+    let below = top + who_text.size().y;
+    ui.painter().galley(pos2(rect.right() - 14.0 - end.size().x, top + 2.0), end, look.ink_soft);
+    ui.painter().galley(pos2(rect.left() + left, top), who_text, look.ink);
+    ui.painter().galley(pos2(rect.left() + left, below), subject_text, look.ink);
+    focus_ring(ui, look, &response, 9.0);
+    response
+}

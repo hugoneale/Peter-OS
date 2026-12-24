@@ -1,4 +1,5 @@
 use crate::{
+    email::Email,
     assistant::{Brain, Talk},
     devices::{self, Devices},
     paper::{Printers, Printing},
@@ -48,6 +49,13 @@ pub enum Dialog {
     RestoreRecords,
     /// The AI suggested this search, so the user decides whether to make it.
     SearchWeb(String),
+    /// Holds what the user should know before it goes.
+    SendEmail(String),
+    EraseEmail,
+    ThrowEmailAway,
+    RemoveEmailAccount(String),
+    /// A link in an email, which goes to this address.
+    OpenLink(String),
 }
 
 /// What the assistant is doing. Always shown in words.
@@ -109,7 +117,10 @@ pub struct App {
     pub settings_part: Option<Part>,
     pub pin: PinForm,
     pub vault: Vault,
-    vault_used: Instant,
+    pub vault_used: Instant,
+    /// Has said that private records are about to lock.
+    lock_warned: bool,
+    pub email: Email,
     ledger_open: bool,
     pub brain: Brain,
     /// SafeSerf has handed over what the AI asked for.
@@ -189,6 +200,8 @@ impl App {
             pin: PinForm::default(),
             vault: Vault::open(data),
             vault_used: Instant::now(),
+            lock_warned: false,
+            email: Email::default(),
             ledger_open: false,
             carry_on: false,
             bar_height: 100.0,
@@ -364,6 +377,12 @@ impl App {
         self.web.logins = None;
         self.web.ready_to_type = if page == Page::Internet { 3 } else { 0 };
         if page == Page::Money { self.open_money() } else { self.close_money() }
+        if page == Page::Email {
+            self.vault_used = Instant::now();
+            self.open_email(ctx);
+        } else {
+            self.save_draft();
+        }
         let stale = self.scanned_at.is_none_or(|at| at.elapsed() > Duration::from_secs(20));
         let shows_files = matches!(
             page,
@@ -510,14 +529,18 @@ impl App {
     /// The files behind the vault have changed.
     pub fn reopen_vault(&mut self) {
         self.close_money();
+        self.close_email();
         self.vault = Vault::open(self.store.dir());
     }
 
     /// The PIN has just been typed. Only the screen being used is opened.
-    pub fn vault_opened(&mut self) {
+    pub fn vault_opened(&mut self, ctx: &egui::Context) {
         self.vault_used = Instant::now();
-        if self.page == Page::Money {
-            self.open_money();
+        self.lock_warned = false;
+        match self.page {
+            Page::Money => self.open_money(),
+            Page::Email => self.open_email(ctx),
+            _ => {}
         }
     }
 
@@ -526,20 +549,46 @@ impl App {
         self.ledger_open = false;
     }
 
-    /// With a PIN, private records close by themselves after five quiet minutes.
+    /// Whether something on the screen needs the PIN.
+    fn shows_private(&self) -> bool {
+        matches!(self.page, Page::Money | Page::Email | Page::Settings) || self.web.view != View::Pages
+    }
+
+    /// With a PIN, private records lock when they are left, and after a few
+    /// quiet minutes. An email that is being written is kept first.
     fn lock_when_idle(&mut self, ctx: &egui::Context) {
-        if !self.vault.has_pin() || self.vault.is_locked() {
+        if !self.vault.has_pin() || self.vault.is_locked() || !self.settings.setup_done || self.pin.is_showing_code() {
             return;
         }
-        let busy = ctx.input(|i| !i.events.is_empty()) && (matches!(self.page, Page::Money | Page::Settings) || self.web.view != View::Pages);
-        if busy {
+        // Being read to counts as using it.
+        let busy = self.shows_private() && (ctx.input(|i| !i.events.is_empty()) || self.is_speaking());
+        if busy || self.email.sending.is_some() {
             self.vault_used = Instant::now();
-        } else if self.vault_used.elapsed() > Duration::from_secs(300) && self.settings.setup_done {
-            self.vault.lock();
-            self.close_money();
-            self.money.clear();
-            self.web.logins = None;
+            self.lock_warned = false;
+            return;
         }
+        let quiet = self.vault_used.elapsed();
+        let allowed = Duration::from_secs(u64::from(self.settings.lock_minutes.clamp(1, 60)) * 60);
+        let left = self.settings.lock_on_leaving && !self.shows_private();
+        if left || quiet > allowed {
+            self.lock_now();
+            if !left {
+                self.say("I have locked your private things, because nothing has been pressed for a while. Nothing is lost.");
+            }
+        } else if quiet + Duration::from_secs(20) > allowed && self.shows_private() && !self.lock_warned {
+            self.lock_warned = true;
+            self.say("This will lock in 20 seconds. Move the mouse or press a key to keep it open.");
+        }
+    }
+
+    pub fn lock_now(&mut self) {
+        self.close_email();
+        self.close_reader();
+        self.vault.lock();
+        self.close_money();
+        self.money.clear();
+        self.web.logins = None;
+        self.dialog = None;
     }
 
     // ---- Saving -----------------------------------------------------------
@@ -589,6 +638,7 @@ impl App {
 
     fn leave(&mut self, ctx: &egui::Context) {
         self.save_letter();
+        self.save_draft();
         self.stop_speaking();
         self.leaving = true;
         ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -602,6 +652,7 @@ impl App {
         self.device_work(ctx);
         self.print_work(ctx);
         self.reader_work(ctx);
+        self.email_work(ctx);
         self.lock_when_idle(ctx);
         if let Some(files) = self.scan.as_ref().and_then(|scan| scan.try_recv().ok()) {
             self.files = files;
@@ -770,7 +821,7 @@ impl App {
                 return self.reader_page(ui);
             }
             // Each page keeps its own scroll position, starting at the top.
-            ScrollArea::vertical().id_salt((self.page as u8, self.setup_step, self.settings_part, self.devices.screen as u8, self.photos.album.clone())).auto_shrink(false).show(ui, |ui| {
+            ScrollArea::vertical().id_salt((self.page as u8, self.setup_step, self.settings_part, self.devices.screen as u8, self.photos.album.clone(), self.email_place())).auto_shrink(false).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 24.0);
                 if !self.settings.setup_done {
                     return self.setup_page(ui);
@@ -964,6 +1015,31 @@ impl App {
                 format!("I would look for “{topic}”."),
                 vec![("Yes, search", Style::Main), ("No", Style::Plain)],
             ),
+            Dialog::SendEmail(text) => ("Send this email?", text.clone(), vec![("Yes, send it", Style::Main), ("Go back to it", Style::Plain)]),
+            Dialog::EraseEmail => (
+                "Delete this email for good?",
+                "It can't be brought back after this.".into(),
+                vec![("Yes, delete it", Style::Danger), ("Keep it", Style::Plain)],
+            ),
+            Dialog::ThrowEmailAway => (
+                "Throw this email away?",
+                "What you have written will be gone.".into(),
+                vec![("Yes, throw it away", Style::Danger), ("Keep it", Style::Plain)],
+            ),
+            Dialog::RemoveEmailAccount(address) => (
+                "Remove this address from Companion?",
+                format!("{address} will no longer be shown here. Your emails stay with the email company, and you can add it again."),
+                vec![("Yes, remove it", Style::Danger), ("Keep it", Style::Plain)],
+            ),
+            Dialog::OpenLink(address) => {
+                let site = companion_core::browse::host(address).unwrap_or_default().trim_start_matches("www.");
+                let warning = companion_core::safety::site_warning(site).map(|why| format!("\n\nBe careful. {why}")).unwrap_or_default();
+                (
+                    "Open this website?",
+                    format!("The link really goes to {site}. Banks and the government never ask you to sign in from an email.{warning}"),
+                    if warning.is_empty() { vec![("Yes, open it", Style::Main), ("No, stay here", Style::Plain)] } else { vec![("Open it anyway", Style::Danger), ("No, stay here", Style::Plain)] },
+                )
+            }
             Dialog::RemovePin => (
                 "Stop using a PIN?",
                 "Anyone who uses this computer will then be able to open your money records.".into(),
@@ -1056,6 +1132,7 @@ impl App {
             }
             Dialog::TurnOff => {
                 self.save_letter();
+                self.save_draft();
                 let action = if picked == 0 { Power::TurnOff } else { Power::Restart };
                 match platform::power(action) {
                     Ok(()) => self.say("The computer is closing down. Goodbye."),
@@ -1079,6 +1156,11 @@ impl App {
                 }
             }
             Dialog::Share { .. } => {}
+            Dialog::SendEmail(_) => self.send_email(),
+            Dialog::EraseEmail => self.erase_email(),
+            Dialog::ThrowEmailAway => self.throw_draft_away(),
+            Dialog::RemoveEmailAccount(address) => self.remove_account(&address),
+            Dialog::OpenLink(address) => self.visit(&address, ctx),
             Dialog::ForgetWeb => self.forget_web(ctx),
             Dialog::AddToAlbum { album, name, .. } => self.add_to_album(album, &name, picked == 0, ctx),
             Dialog::RemoveAlbum(name) => self.remove_album(&name, ctx),
@@ -1104,6 +1186,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.save_letter();
+        self.save_draft();
     }
 }
 

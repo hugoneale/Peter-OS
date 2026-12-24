@@ -128,7 +128,7 @@ impl App {
             Page::Documents => ("These are your letters and documents.", "Press Write a letter, or press Open beside one."),
             Page::Spreadsheets | Page::Presentations => ("These are the ones saved on this computer.", "Press Open beside the one you want."),
             Page::Photos => ("These are your photographs.", "Press a photograph to see it larger."),
-            Page::Email => ("You can open your email from here.", "Press the company your email is with."),
+            Page::Email => ("You can read and write your email here.", "Press an email to read it, or press Write an email."),
             Page::Files => ("This is everything you have saved.", "Type a word from its name, then press Open."),
             Page::Help => ("This is where you get help.", "Press What was I doing, or choose something to learn."),
             Page::Settings => ("You can change how things look and sound.", "Press a choice to try it. You can always change it back."),

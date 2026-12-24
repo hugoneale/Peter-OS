@@ -9,6 +9,7 @@ mod app;
 mod assistant;
 mod context;
 mod devices;
+mod email;
 mod pages;
 mod paper;
 mod reader;
@@ -41,6 +42,14 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         };
+    }
+    // For a helper: whether this computer can reach the email companies. It
+    // signs in to nothing and sends nothing.
+    if has("--check-email") {
+        for (company, server, answers) in companion_mail::reachable() {
+            println!("{} {company:<14} {server}", if answers { "answers  " } else { "NO ANSWER" });
+        }
+        return ExitCode::SUCCESS;
     }
     if has("--screen") {
         let graphics = if has("--alternative-graphics") { Graphics::Alternative } else { Graphics::OpenGl };

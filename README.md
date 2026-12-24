@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.4.1-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.5.0-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -44,6 +44,46 @@ window of its own, so a bad page cannot take the desktop down with it.
   Settings, and need a yes each time.
 - If a page stops it, it starts again by itself and brings the pages back. If that
   happens three times in five minutes, it closes them so you can carry on.
+
+## Email
+
+Companion's own email, for almost any address. It works out the settings from the
+address, checks that both reading and sending work, and only then keeps it.
+
+| Address | How you sign in |
+| --- | --- |
+| BT, Sky, TalkTalk and most others | Your ordinary email password |
+| Gmail | An app password, or Google's own page once Companion is registered |
+| Yahoo, AOL, iCloud, Virgin Media | A separate password they make for you. Companion shows the steps |
+| Outlook, Hotmail, Live | Microsoft's own page, once Companion is registered |
+| Work, club or family names | Looked up. If that fails, choose Google, Microsoft or type the settings |
+| Proton Mail, Tuta | Not possible. They only let their own programs in |
+
+- One press changes between addresses, or shows them all together.
+- Emails are not stored on the computer. The accounts, the people you write to and
+  unfinished emails are, encrypted.
+- Pictures from the internet are never fetched, so senders can't tell it was opened.
+  Links say where they really go, and open in SafeSerf after a question.
+- Signs of a scam are listed at the top. **No signs does not mean an email is safe.**
+- `companion-desktop --check-email` says which email companies this computer can
+  reach. It signs in to nothing.
+
+To let people sign in on Google's and Microsoft's own pages, see
+`docs/email-sign-in.md`.
+
+## Locking
+
+With a PIN, Email, My Money and saved passwords lock as soon as you leave them, and
+after two quiet minutes. An unfinished email is kept first. Both can be changed in
+**Settings, Privacy and PIN**. Without a PIN they are still encrypted, but anybody
+using your computer account can open them.
+
+## Reading and printing documents
+
+PDFs, letters, spreadsheets, slides and pictures open inside Companion: as printed,
+or as words only, in stronger or dark colours, with wider spacing, or read aloud.
+**Print** opens Companion's own print window, which shows the paper first and can
+make a large print copy.
 
 ## Connected devices, albums and backups
 
@@ -154,7 +194,7 @@ floating Home button on top.
 
 ## Not built yet
 
-See `ROADMAP.md`. For now Email opens the email company's own web page.
+See `ROADMAP.md`.
 
 ## Windows 11
 

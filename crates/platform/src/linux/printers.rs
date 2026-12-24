@@ -6,7 +6,7 @@ use std::process::Stdio;
 
 fn ask(tool: &str, words: &[&str]) -> Option<String> {
     let mut command = command(tool);
-    let out = command.args(words).env("LC_ALL", "C.UTF-8").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    let out = command.args(words).env("LC_ALL", "C.UTF-8").stdout(Stdio::piped()).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
@@ -48,7 +48,7 @@ fn describe(name: &str, usual: bool, about: &str, choices: &str) -> Printer {
         usual,
         ready: trouble.is_none(),
         note: trouble.or_else(|| low(value("printer-state-reasons"))).unwrap_or_else(|| "Ready".into()),
-        colour: !choice("ColorModel").is_empty() && choice("ColorModel").to_lowercase().contains("rgb") || value("color-supported") == "true",
+        colour: ["rgb", "color", "cmyk"].iter().any(|kind| choice("ColorModel").split_once(':').is_some_and(|(_, choices)| choices.to_lowercase().contains(kind))) || value("color-supported") == "true",
         both_sides: choice("Duplex").contains("DuplexNoTumble") || value("sides-supported").contains("two-sided"),
     }
 }
@@ -121,7 +121,7 @@ pub fn print(job: &PrintJob, paper: &Paper) -> Result<String> {
     if !job.colour {
         print.args(["-o", "print-color-mode=monochrome", "-o", "ColorModel=Gray"]);
     }
-    print.arg("--").arg(paper.file).env("LC_ALL", "C.UTF-8").stdin(Stdio::null());
+    print.arg("--").arg(paper.file).env("LC_ALL", "C.UTF-8").stdout(Stdio::piped());
     let out = print.output().map_err(|_| "The part of the computer that prints is missing. A helper can install “cups”.".to_owned())?;
     // "request id is Kitchen-12 (1 file(s))"
     let said = String::from_utf8_lossy(&out.stdout).into_owned();

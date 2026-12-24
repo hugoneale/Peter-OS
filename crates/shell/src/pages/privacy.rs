@@ -90,7 +90,7 @@ impl App {
                 if widgets::button(ui, &look, None, "Open my records", Style::Main).clicked() {
                     let code = std::mem::take(&mut self.pin.typed_code);
                     let result = self.vault.recover(&code);
-                    self.unlocked(result, "That code did not match. Please check each letter.");
+                    self.unlocked(result, "That code did not match. Please check each letter.", ui.ctx());
                 }
                 if widgets::button(ui, &look, None, "Go back", Style::Outline).clicked() {
                     self.pin = PinForm::default();
@@ -101,19 +101,19 @@ impl App {
         widgets::words(ui, &look, "This is private, so it needs your PIN.");
         if let Some(pin) = self.number_pad(ui, "Type your PIN, then press OK") {
             let result = self.vault.unlock(&pin);
-            self.unlocked(result, "That PIN did not match. Please try again.");
+            self.unlocked(result, "That PIN did not match. Please try again.", ui.ctx());
         }
         if widgets::button(ui, &look, None, "I have forgotten my PIN", Style::Outline).clicked() {
             self.pin = PinForm { forgotten: true, ..PinForm::default() };
         }
     }
 
-    fn unlocked(&mut self, result: Unlock, wrong: &str) {
+    fn unlocked(&mut self, result: Unlock, wrong: &str, ctx: &eframe::egui::Context) {
         match result {
             Unlock::Open => {
                 let forgotten = self.pin.forgotten;
                 self.pin = PinForm::default();
-                self.vault_opened();
+                self.vault_opened(ctx);
                 self.say(if forgotten { "Your records are open. You can choose a new PIN in Settings, under Privacy and PIN." } else { "Thank you. That is right." });
             }
             Unlock::Wrong => self.say(wrong),
@@ -135,7 +135,7 @@ impl App {
             widgets::panel(ui, &look, |ui| {
                 widgets::ink(ui, &look, if self.vault.has_pin() { "Your PIN is on" } else { "Would you like a PIN?" }, 24.0, true);
                 for line in [
-                    "A PIN keeps your money records and saved passwords private from anyone else who uses this computer.",
+                    "A PIN keeps your email, money records and saved passwords private from anyone else who uses this computer.",
                     "They are always stored in secret code. With a PIN, they also need your number to open.",
                     "If you forget it, a recovery code will let you back in.",
                 ] {
@@ -151,6 +151,9 @@ impl App {
                     self.dialog = Some(Dialog::RemovePin);
                 }
             });
+            if self.vault.has_pin() && self.settings.setup_done {
+                self.lock_choices(ui);
+            }
             return;
         }
         let question = if self.pin.first.is_some() { "Type the same PIN again" } else { "Choose a PIN of 4 to 8 numbers" };
@@ -176,6 +179,44 @@ impl App {
         if widgets::button(ui, &look, None, "Cancel", Style::Outline).clicked() {
             self.pin = PinForm::default();
         }
+    }
+
+    /// When private screens lock by themselves.
+    fn lock_choices(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        let ctx = ui.ctx().clone();
+        widgets::subheading(ui, &look, "Locking by itself");
+        let on = self.settings.lock_on_leaving;
+        if widgets::choice(ui, &look, "Lock as soon as I leave", "Email, My Money and your passwords lock when you go to another screen", on, false).clicked() {
+            self.settings.lock_on_leaving = !on;
+            self.settings_changed(&ctx);
+        }
+        widgets::words(ui, &look, "And if nothing is pressed for:");
+        for minutes in [1, 2, 5, 10] {
+            let label = if minutes == 1 { "1 minute".to_owned() } else { format!("{minutes} minutes") };
+            if widgets::choice(ui, &look, &label, "", self.settings.lock_minutes == minutes, true).clicked() {
+                self.settings.lock_minutes = minutes;
+                self.settings_changed(&ctx);
+            }
+        }
+    }
+
+    /// Asked once, the first time Email or My Money is opened without a PIN.
+    /// Returns whether it is on the screen.
+    pub fn offers_pin(&mut self, ui: &mut Ui, title: &str) -> bool {
+        let asking = !self.vault.has_pin() && !self.settings.pin_offered;
+        if !asking && !self.pin.is_showing_code() {
+            return false;
+        }
+        let look = self.look;
+        widgets::heading(ui, &look, title);
+        self.pin_section(ui);
+        if asking && !self.pin.choosing && widgets::button(ui, &look, None, "Not now", Style::Outline).clicked() {
+            self.settings.pin_offered = true;
+            self.settings_changed(&ui.ctx().clone());
+            self.say("That is fine. You can choose a PIN any time in Settings, under Privacy and PIN.");
+        }
+        true
     }
 
     fn recovery_code(&mut self, ui: &mut Ui, code: &str) {

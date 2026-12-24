@@ -67,7 +67,10 @@ pub struct Draft {
     pub cc: String,
     pub bcc: String,
     pub subject: String,
+    /// What the user has written.
     pub body: String,
+    /// The email being answered or passed on, which goes underneath.
+    pub quoted: String,
     pub files: Vec<Attachment>,
     /// The email this one answers.
     pub answers: Option<String>,
@@ -78,7 +81,7 @@ pub struct Draft {
 
 fn quoted(message: &Message, start: &str) -> String {
     let lines: String = message.text().lines().map(|line| format!("> {line}\n")).collect();
-    format!("\n\n{start}\n{lines}")
+    format!("{start}\n{lines}")
 }
 
 fn when(message: &Message) -> String {
@@ -118,7 +121,8 @@ impl Draft {
             to: list(to),
             cc: list(cc),
             subject: prefixed("Re:", &message.subject),
-            body: signed(account) + &quoted(message, &start),
+            body: signed(account),
+            quoted: quoted(message, &start),
             answers: (!message.id.is_empty()).then(|| message.id.clone()),
             references: references.split_off(references.len().saturating_sub(20)),
             ..Self::default()
@@ -131,7 +135,8 @@ impl Draft {
         Self {
             from: account.address.clone(),
             subject: prefixed("Fwd:", &message.subject),
-            body: signed(account) + &quoted(message, &start),
+            body: signed(account),
+            quoted: quoted(message, &start),
             files: message.files.iter().map(inside).collect(),
             ..Self::default()
         }
@@ -139,12 +144,6 @@ impl Draft {
 
     pub fn new(account: &Account) -> Self {
         Self { from: account.address.clone(), body: signed(account), ..Self::default() }
-    }
-
-    /// What the user wrote, without the email they are answering.
-    pub fn own_words(&self) -> &str {
-        let at = self.body.find("\n> ").map_or(self.body.len(), |at| self.body[..at].rfind('\n').unwrap_or(0));
-        &self.body[..at]
     }
 
     /// Everybody it goes to, or the first address that is wrong.
@@ -193,7 +192,11 @@ pub(crate) fn pack_up(draft: &Draft, account: &Account) -> Result<Packed, Troubl
     for person in people(&draft.bcc).map_err(Trouble::Address)? {
         letter = letter.bcc(mailbox(&person)?);
     }
-    let words = SinglePart::plain(draft.body.trim_end().to_owned() + "\n");
+    let mut words = draft.body.trim_end().to_owned() + "\n";
+    if !draft.quoted.is_empty() {
+        words += &format!("\n{}", draft.quoted);
+    }
+    let words = SinglePart::plain(words);
     if draft.files.iter().map(Attachment::size).sum::<u64>() > MOST {
         return Err(Trouble::TooBig);
     }
@@ -298,13 +301,13 @@ pub(crate) mod tests {
         let message = read(text.as_bytes()).unwrap();
         let one = Draft::reply(&message, &account(), false);
         assert_eq!((one.to.as_str(), one.cc.as_str(), one.subject.as_str()), ("Ann <ann@example.org>", "", "Re: Sunday"));
-        assert!(one.body.contains("\n> Lunch?"));
-        assert_eq!(one.own_words().trim(), "Jean");
+        assert!(one.quoted.contains("\n> Lunch?"));
+        assert_eq!(one.body.trim(), "Jean");
         let all = Draft::reply(&message, &account(), true);
         assert_eq!(all.to, "Ann <ann@example.org>, Bob <bob@example.org>");
         let packed = pack_up(&all, &account()).unwrap();
         let sent = String::from_utf8(packed.letter.formatted()).unwrap();
-        assert!(sent.contains("In-Reply-To: <2@x>") && sent.contains("References: <1@x> <2@x>"), "{sent}");
+        assert!(sent.contains("\r\n> Lunch?") && sent.contains("In-Reply-To: <2@x>") && sent.contains("References: <1@x> <2@x>"), "{sent}");
     }
 
     #[test]

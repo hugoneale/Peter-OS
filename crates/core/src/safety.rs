@@ -87,11 +87,11 @@ pub fn name_warning(name: &str, host: &str) -> Option<String> {
     let host = host.to_lowercase();
     let words: Vec<String> = name.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_owned).collect();
     let joined = words.concat();
-    let (brand, _) = COPIED.iter().find(|(brand, own)| {
+    COPIED.iter().find(|(brand, own)| {
         let named = words.iter().any(|word| word == brand) || brand.len() >= 9 && joined.contains(brand);
         named && !own.iter().any(|site| belongs(&host, site)) && !host.ends_with(".gov.uk")
     })?;
-    Some(format!("The name says “{brand}”, but it came from {host}, which is not one of their addresses that I know."))
+    Some(format!("The name says “{}”, but it came from {host}, which is not one of their addresses that I know.", name.trim()))
 }
 
 /// Signs of a scam in an email or text message.

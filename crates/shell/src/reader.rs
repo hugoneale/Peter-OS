@@ -113,10 +113,6 @@ impl Reader {
         self.aloud = None;
     }
 
-    pub fn title(&self) -> &str {
-        &self.title
-    }
-
     /// The words of the page being shown, for the AI.
     pub fn text(&self) -> Option<String> {
         let (page, words) = self.words.as_ref()?;
@@ -205,7 +201,10 @@ impl App {
         let mut reader = Reader::new(path);
         let (name, scratch) = (reader.title.clone(), self.scratch.clone());
         let path = path.to_owned();
-        self.note(Task::File(path.clone()), format!("looking at “{name}”"));
+        // A file from an email is private, and will not be there next time.
+        if !path.starts_with(&self.scratch) {
+            self.note(Task::File(path.clone()), format!("looking at “{name}”"));
+        }
         reader.opening = Some(away(move || load(&path, None, &scratch), ctx));
         self.reader = Some(reader);
         self.say(format!("Here is “{name}”."));
@@ -455,7 +454,8 @@ impl Reader {
                 if self.page + 1 < self.pages && tool("Next page", "Next page", false) {
                     press = Some(Press::Turn(self.page + 1));
                 }
-                ui.label(RichText::new(format!("Page {} of {}", self.page + 1, self.pages)).font(look.bold(18.0)).color(look.on_dark));
+                let place = RichText::new(format!("Page {} of {}", self.page + 1, self.pages)).font(look.bold(18.0)).color(look.on_dark);
+                ui.add(egui::Label::new(place).extend());
             }
         });
         press

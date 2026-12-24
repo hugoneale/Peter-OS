@@ -34,6 +34,9 @@ impl App {
         if !self.money_is_open() {
             return self.locked_page(ui, "My Money");
         }
+        if self.offers_pin(ui, "My Money") {
+            return;
+        }
         let look = self.look;
         let today = today();
         let month = self.ledger.month(today);

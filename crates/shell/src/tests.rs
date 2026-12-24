@@ -9,7 +9,10 @@ use companion_core::{
 };
 use companion_platform::Folders;
 use eframe::egui;
-use egui_kittest::{Harness, kittest::Queryable};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT, Queryable},
+};
 use std::{fs, path::Path, time::Duration};
 
 const PLACES: [&str; 11] = [
@@ -79,7 +82,7 @@ fn press(harness: &mut Harness<'_, App>, label: &str) {
 }
 
 fn ready() -> Settings {
-    Settings { setup_done: true, ..Settings::default() }
+    Settings { setup_done: true, pin_offered: true, ..Settings::default() }
 }
 
 #[test]
@@ -618,4 +621,254 @@ fn a_new_tab_keeps_what_is_typed_in_its_search_box() {
     harness.event(egui::Event::Text("example.org".into()));
     settle(&mut harness);
     assert_eq!((harness.state().web.typed.as_str(), harness.state().web.looking_for.as_str()), ("example.org", "tea cakes"));
+}
+
+/// Uses a mail server on this computer, so it is run by hand:
+/// two addresses on mail.test and post.test, with a few emails in them.
+#[test]
+#[ignore]
+fn email_works_with_a_real_mail_server() {
+    use egui::accesskit::Role;
+    let computer = Computer::new(Settings { pin_offered: false, ..ready() });
+    let mut h = computer.open();
+    let out = std::env::var("SHOTS").ok();
+    let shot = |h: &mut Harness<'_, App>, name: &str| {
+        if let Some(out) = &out {
+            h.render().unwrap().save(Path::new(out).join(format!("{name}.png"))).unwrap();
+        }
+    };
+    // Waits for the server, for as long as a slow computer might need.
+    fn until(h: &mut Harness<'_, App>, what: &str, done: impl Fn(&Harness<'_, App>) -> bool) {
+        for _ in 0..300 {
+            if done(h) {
+                h.run_steps(3);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            h.run_steps(2);
+        }
+        panic!("never saw: {what}. It said: {}", h.state().caption());
+    }
+    fn wait(h: &mut Harness<'_, App>, text: &str) {
+        until(h, text, |h| h.query_all_by_label_contains(text).next().is_some());
+    }
+    fn write(h: &mut Harness<'_, App>, label: &str, text: &str) {
+        h.get_by_label(label).scroll_to_me();
+        h.run_steps(3);
+        h.get_by_label(label).focus();
+        h.run_steps(2);
+        h.get_by_label(label).type_text(text);
+        h.run_steps(3);
+    }
+    fn open(h: &mut Harness<'_, App>, text: &str) {
+        let find = |h: &Harness<'_, App>| h.query_all_by_label_contains(text).any(|node| node.accesskit_node().role() == Role::Button);
+        until(h, text, find);
+        h.query_all_by_label_contains(text).find(|node| node.accesskit_node().role() == Role::Button).unwrap().scroll_to_me();
+        h.run_steps(3);
+        h.query_all_by_label_contains(text).find(|node| node.accesskit_node().role() == Role::Button).unwrap().click();
+        settle(h);
+    }
+    fn add(h: &mut Harness<'_, App>, address: &str, name: &str, password: &str) {
+        write(h, "Your email address", address);
+        write(h, "Your name, as other people will see it", name);
+        press(h, "Next");
+        until(h, "who runs it", |h| h.query_by_label("Somebody else").is_some());
+        press(h, "Somebody else");
+        write(h, "Incoming server (IMAP)", "mail.test");
+        write(h, "Its port. Usually 993", "1993");
+        write(h, "Outgoing server (SMTP)", "mail.test");
+        write(h, "Its port. Usually 465 or 587", "1465");
+        press(h, "Use these");
+        write(h, "Your email password", password);
+        press(h, "Connect");
+    }
+
+    // The PIN is offered first.
+    press(&mut h, "Email");
+    shot(&mut h, "pin");
+    press(&mut h, "Yes, choose a PIN");
+    for _ in 0..2 {
+        for digit in ["2", "7", "4", "9", "OK"] {
+            press(&mut h, digit);
+        }
+    }
+    press(&mut h, "I have it safely");
+    shot(&mut h, "first");
+    press(&mut h, "Add my email address");
+    add(&mut h, "jean@mail.test", "Jean Smith", "wrong");
+    wait(&mut h, "did not accept that password");
+    shot(&mut h, "refused");
+    write(&mut h, "Your email password", "rose-garden");
+    press(&mut h, "Connect");
+    open(&mut h, "Sunday lunch");
+    wait(&mut h, "Are you free on Sunday?");
+    shot(&mut h, "reading");
+    assert!(h.query_by_label_contains("my umbrella").is_none());
+    press(&mut h, "Show the earlier emails");
+    assert!(h.query_by_label_contains("my umbrella").is_some());
+    assert!(h.query_by_label("Open Photos.exe").is_none());
+
+    // The menu opens in our own viewer, and comes back to the email.
+    press(&mut h, "Open Menu.pdf");
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(50));
+        h.run_steps(2);
+    }
+    shot(&mut h, "attachment");
+    h.state_mut().close_reader();
+    h.run_steps(3);
+    press(&mut h, "Save Menu.pdf");
+    assert!(computer.dir.path().join("Documents/Email files/Menu.pdf").exists());
+
+    // A reply, with a file.
+    press(&mut h, "Reply");
+    write(&mut h, "Your email", "Yes please, 12 is perfect. ");
+    press(&mut h, "Add a file or picture");
+    open(&mut h, "Add Garden");
+    shot(&mut h, "writing");
+    press(&mut h, "Send");
+    shot(&mut h, "sending");
+    press(&mut h, "Yes, send it");
+    until(&mut h, "sent", |h| h.state().caption() == "Your email has been sent.");
+    press(&mut h, "Back to the list");
+
+    // Deleting, and putting it back.
+    open(&mut h, "Lloyds Bank");
+    wait(&mut h, "Please be careful with this email");
+    shot(&mut h, "scam");
+    press(&mut h, "Delete");
+    until(&mut h, "gone", |h| h.query_by_label_contains("Lloyds Bank").is_none());
+    press(&mut h, "Put it back");
+    wait(&mut h, "Lloyds Bank");
+    press(&mut h, "Older");
+    wait(&mut h, "Page 2 of");
+    write(&mut h, "Look for an email", "umbrella");
+    press(&mut h, "Search");
+    until(&mut h, "found", |h| h.state().caption() == "I found one email.");
+    press(&mut h, "Show everything again");
+    wait(&mut h, "Page 1 of");
+    shot(&mut h, "list");
+
+    // A second address, and all of them together.
+    press(&mut h, "Add an address");
+    add(&mut h, "bob@post.test", "Bob", "blue boat");
+    wait(&mut h, "Bin collection");
+    wait(&mut h, "Re: Sunday lunch");
+    press(&mut h, "All my email");
+    wait(&mut h, "Sunday lunch");
+    shot(&mut h, "all");
+    let list = h.query_all_by_label_contains("in post.test").count();
+    assert!(list >= 2, "{list}");
+
+    // An unfinished email survives being locked, and nothing else does.
+    press(&mut h, "Write an email");
+    shot(&mut h, "new");
+    write(&mut h, "To", "nobody@post.test");
+    write(&mut h, "Your email", "The attached list is for you.");
+    press(&mut h, "Home");
+    until(&mut h, "locked", |h| h.state().vault.is_locked());
+    let kept = fs::read_to_string(computer.data().join("email-drafts-locked.json")).unwrap();
+    assert!(!kept.contains("nobody@") && !kept.contains("attached"));
+    assert!(!fs::read_to_string(computer.data().join("email-locked.json")).unwrap().contains("rose-garden"));
+    press(&mut h, "Email");
+    assert!(h.query_by_label("This is private, so it needs your PIN.").is_some());
+    for digit in ["2", "7", "4", "9", "OK"] {
+        press(&mut h, digit);
+    }
+    shot(&mut h, "back");
+    assert!(h.query_by_label("Finish it later").is_some());
+    press(&mut h, "Send");
+    assert!(h.query_by_label_contains("there is no file with it").is_some());
+    press(&mut h, "Yes, send it");
+    until(&mut h, "refused", |h| h.state().caption().contains("was not sent"));
+    shot(&mut h, "refused-person");
+    press(&mut h, "Throw it away");
+    press(&mut h, "Yes, throw it away");
+
+    // It says so before it locks after a quiet time.
+    let quiet = |h: &mut Harness<'_, App>, seconds| h.state_mut().vault_used = std::time::Instant::now() - Duration::from_secs(seconds);
+    quiet(&mut h, 105);
+    until(&mut h, "warning", |h| h.state().caption().contains("lock in 20 seconds"));
+    assert!(!h.state().vault.is_locked());
+    quiet(&mut h, 121);
+    until(&mut h, "locked", |h| h.state().vault.is_locked());
+    assert!(h.query_by_label("This is private, so it needs your PIN.").is_some());
+    assert!(!fs::read_dir(computer.data().join("scratch/email")).unwrap().flatten().any(|file| file.path().is_file()));
+}
+
+/// Needs a printer called Kitchen, so it is run by hand.
+#[test]
+#[ignore]
+fn printing_reaches_a_real_print_queue() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let out = std::env::var("SHOTS").ok();
+    let shot = |h: &mut Harness<'_, App>, name: &str| {
+        if let Some(out) = &out {
+            h.render().unwrap().save(Path::new(out).join(format!("{name}.png"))).unwrap();
+        }
+    };
+    fn until(h: &mut Harness<'_, App>, what: &str, done: impl Fn(&Harness<'_, App>) -> bool) {
+        for _ in 0..300 {
+            if done(h) {
+                h.run_steps(3);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            h.run_steps(2);
+        }
+        h.render().unwrap().save("/tmp/shots/stuck.png").unwrap();
+        panic!("never saw: {what}. It said: {}", h.state().caption());
+    }
+    press(&mut h, "Documents");
+    press(&mut h, "Write a letter");
+    press(&mut h, "Print");
+    until(&mut h, "ready", |h| h.query_by_label("Print it now").is_some());
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(50));
+        h.run_steps(2);
+    }
+    shot(&mut h, "print");
+    h.get_by_label("Very large print").click();
+    h.run_steps(3);
+    until(&mut h, "again", |h| h.query_by_label("Print it now").is_some());
+    h.get_by_label("One copy more").click();
+    h.run_steps(3);
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(50));
+        h.run_steps(2);
+    }
+    shot(&mut h, "print-large");
+    h.get_by_label("Print it now").click();
+    until(&mut h, "sent", |h| h.query_by_label("Don't print").is_none());
+    shot(&mut h, "printing");
+    for _ in 0..60 {
+        std::thread::sleep(Duration::from_millis(50));
+        h.run_steps(2);
+    }
+    shot(&mut h, "printed");
+
+    // Our own viewer, printing what it shows.
+    let pdf = std::env::var("PDF").expect("PDF names a document to open");
+    let ctx = h.ctx.clone();
+    h.state_mut().read_file(Path::new(&pdf), &ctx);
+    until(&mut h, "words", |h| h.state().reader.as_ref().is_some_and(|reader| reader.text().is_some()));
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(50));
+        h.run_steps(2);
+    }
+    shot(&mut h, "view");
+    press(&mut h, "Words only");
+    press(&mut h, "How it looks");
+    shot(&mut h, "words");
+    press(&mut h, "Next page");
+    until(&mut h, "page 2", |h| h.state().reader.as_ref().and_then(|reader| reader.text()).is_some_and(|text| text.contains("page 2 of")));
+    shot(&mut h, "page2");
+    press(&mut h, "Print");
+    until(&mut h, "ready", |h| h.query_by_label("Print it now").is_some());
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(50));
+        h.run_steps(2);
+    }
+    shot(&mut h, "print-pdf");
 }

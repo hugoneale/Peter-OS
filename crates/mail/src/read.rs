@@ -226,7 +226,7 @@ pub fn signs(message: &Message) -> Vec<String> {
         }
     }
     if let Some(file) = message.files.iter().find(|file| file.is_risky()) {
-        signs.push(format!("The file “{}” is a kind that can harm a computer. Do not open it unless you are certain.", file.name));
+        signs.push(format!("The file “{}” is a kind that can harm a computer, so I will not open it.", file.name));
     }
     if let Some(sign) = safety::message_warning(&message.text()) {
         signs.push(sign.into());

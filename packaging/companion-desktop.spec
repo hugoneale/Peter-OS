@@ -15,6 +15,7 @@ Requires:       xdg-utils hicolor-icon-theme
 Recommends:     speech-dispatcher-utils
 # Lets the voice and microphone use whatever Fedora has chosen in Sound settings.
 Recommends:     (pipewire-alsa if pipewire)
+Requires:       poppler-utils qpdf
 Recommends:     cups-client
 # Phones, cameras, USB sticks and wireless devices.
 Recommends:     udisks2 bluez gvfs-client gvfs-mtp gvfs-gphoto2 gvfs-afc
