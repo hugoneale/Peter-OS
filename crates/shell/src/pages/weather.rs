@@ -139,30 +139,22 @@ impl App {
     pub fn weather_page(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        ui.horizontal_wrapped(|ui| {
-            widgets::heading(ui, &look, "Weather");
-            ui.add_space(12.0);
-            for (view, name) in [(View::Forecast, "Forecast"), (View::Journal, "My weather journal")] {
-                let on = self.weather.view == view;
-                let words = if on { format!("• {name}") } else { name.to_owned() };
-                let shown = widgets::small(ui, &look, &words, if on { look.surface } else { look.navigation }, if on { look.ink } else { look.on_dark });
-                shown.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, name));
-                if shown.clicked() {
-                    self.weather.view = view;
-                    self.list_page = 0;
-                }
-            }
+        widgets::header(ui, &look, "Weather", "", |ui| {
             // On the same line, so that the whole forecast fits without scrolling.
+            let views = [("Forecast", self.weather.view == View::Forecast), ("My weather journal", self.weather.view == View::Journal)];
+            if let Some(index) = widgets::segments(ui, &look, Role::RadioButton, &views) {
+                self.weather.view = [View::Forecast, View::Journal][index];
+                self.list_page = 0;
+            }
             if let Some(forecast) = self.weather.kept.forecast.clone().filter(|_| self.weather.view == View::Forecast) {
-                ui.add_space(12.0);
-                if widgets::small(ui, &look, "Read it to me", look.accent, look.ink).clicked() {
-                    self.read_forecast(&forecast);
+                if widgets::small(ui, &look, "Another place", look.navigation, look.on_dark).clicked() {
+                    self.open_sheet(Sheet::Place);
                 }
                 if widgets::small(ui, &look, "Print", look.surface, look.ink).clicked() {
                     self.print_forecast(&forecast, &ctx);
                 }
-                if widgets::small(ui, &look, "Another place", look.navigation, look.on_dark).clicked() {
-                    self.open_sheet(Sheet::Place);
+                if widgets::small_with(ui, &look, Some(Icon::Speaker), "Read it to me", look.accent, look.on_accent).clicked() {
+                    self.read_forecast(&forecast);
                 }
             }
         });
@@ -361,7 +353,7 @@ impl App {
                 self.show_month(from.checked_add_months(Months::new(1)));
             }
             ui.add_space(12.0);
-            if widgets::small(ui, &look, "Write down today", look.accent, look.ink).clicked() {
+            if widgets::small(ui, &look, "Write down today", look.accent, look.on_accent).clicked() {
                 self.open_entry(today());
             }
             if widgets::small(ui, &look, "Choose dates", look.surface, look.ink).clicked() {
@@ -570,8 +562,8 @@ impl App {
             entry.wrong = None;
         }
         if let Some(wrong) = entry.wrong {
-            eframe::egui::Frame::new().fill(look.warning).corner_radius(10).inner_margin(14).show(ui, |ui| {
-                ui.label(RichText::new(wrong).font(look.bold(20.0)).color(Color32::from_rgb(20, 29, 43)));
+            eframe::egui::Frame::new().fill(look.alert).corner_radius(10).inner_margin(14).show(ui, |ui| {
+                ui.label(RichText::new(wrong).font(look.bold(20.0)).color(look.on_alert));
             });
         }
         let known = self.weather.kept.forecast.as_ref().and_then(|forecast| forecast.day(date)).cloned();
@@ -649,7 +641,7 @@ impl App {
 
 /// A panel with less room around the edge, so that more fits on one screen.
 fn low_panel(ui: &mut Ui, look: &Look, add: impl FnOnce(&mut Ui)) {
-    eframe::egui::Frame::new().fill(look.surface).stroke(Stroke::new(look.outline, look.ink)).corner_radius(14).inner_margin(eframe::egui::Margin::symmetric(20, 11)).show(ui, |ui| {
+    eframe::egui::Frame::new().fill(look.surface).stroke(look.edge()).corner_radius(14).inner_margin(eframe::egui::Margin::symmetric(20, 11)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         add(ui);
     });
@@ -742,7 +734,7 @@ fn day_card(ui: &mut Ui, look: &Look, day: &Day, width: f32) -> bool {
     let rain = day.rain.map(|rain| Kind::Rain.shown(rain)).map_or_else(String::new, |rain| format!("{rain} rain"));
     let name = format!("{}. {words}, highest {}, lowest {}, {rain}", day.date.format("%A %-d %B"), degrees(day.high), degrees(day.low));
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
-    ui.painter().rect(rect, 13.0, widgets::shade(look.surface, &response), Stroke::new(look.outline, look.ink), eframe::egui::StrokeKind::Inside);
+    ui.painter().rect(rect, 13.0, widgets::shade(look.surface, &response), look.edge(), eframe::egui::StrokeKind::Inside);
     let middle = rect.center().x;
     let put = |text: &str, y: f32, size: f32, bold: bool| {
         // Made smaller only when a word would not fit.

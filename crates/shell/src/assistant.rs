@@ -7,7 +7,7 @@ use crate::{
 };
 use chrono::Local;
 use companion_ai::{self as ai, Call, Conversation, Problem, Reply, Service, Services, login::Login, tools::Action};
-use companion_core::{browse::Command, intent::{self, Intent}};
+use companion_core::{browse::Command, intent::{self, Intent, Page}};
 use companion_platform::{self as platform, Listener};
 use companion_voice::{Heard, Speech, download::Download};
 use eframe::egui::Context;
@@ -168,7 +168,7 @@ impl Brain {
     }
 
     /// Whether what the AI reads never leaves this computer.
-    fn stays_here(&self) -> bool {
+    pub fn stays_here(&self) -> bool {
         #[cfg(test)]
         if self.pretend_online {
             return false;
@@ -176,7 +176,7 @@ impl Brain {
         self.services.current().is_some_and(Service::is_local)
     }
 
-    fn stop(&mut self) {
+    pub fn stop(&mut self) {
         if self.thinking.take().is_some() || !self.calls.is_empty() || self.reading.take().is_some() {
             self.said.undo_last();
         }
@@ -194,6 +194,21 @@ impl Brain {
     /// Takes back a question that a service was still being asked about.
     pub fn undo(&mut self) {
         self.said.undo_last();
+    }
+}
+
+#[cfg(test)]
+impl App {
+    pub fn pretend_to_think(&mut self, question: &str) {
+        let (send, receive) = channel();
+        std::mem::forget(send);
+        self.brain.question = question.into();
+        self.brain.thinking = Some(receive);
+    }
+
+    pub fn pretend_to_listen(&mut self) {
+        self.chat.open = true;
+        self.talk = Some(Talk { ready: true, quiet_tries: 0 });
     }
 }
 
@@ -651,6 +666,8 @@ impl App {
             return;
         }
         self.stop_speaking();
+        // It is shown listening, on Home or beside whatever is open.
+        (self.chat.open, self.chat.beside) = (self.page == Page::Home, self.page != Page::Home);
         self.show("One moment. I am getting the microphone ready.");
         self.talk = Some(Talk { ready: false, quiet_tries: 0 });
         if Speech::POSSIBLE {
@@ -720,7 +737,7 @@ impl App {
                 talk.quiet_tries = 0;
                 // Somebody who paused and then carried on is still asking one thing.
                 let whole = if self.brain.is_thinking() { format!("{} {words}", self.brain.question) } else { words };
-                if self.page == companion_core::intent::Page::Home { self.search_everything(&whole, ctx) } else { self.request(&whole, ctx) }
+                if self.page == Page::Home { self.search_everything(&whole, ctx) } else { self.request(&whole, ctx) }
             }
             Heard::Silence => self.end_talking("I have stopped listening, because it has gone quiet. Press Talk whenever you need me."),
             Heard::Trouble(why) => self.end_talking(&why),

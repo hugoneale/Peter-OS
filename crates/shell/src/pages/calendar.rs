@@ -14,7 +14,7 @@ use companion_core::{
     intent::today,
 };
 use companion_paper::{Paragraph, Source};
-use eframe::egui::{Color32, Context, Frame, RichText, Role, Ui, WidgetInfo};
+use eframe::egui::{Align, Context, Frame, Layout, RichText, Role, Ui, vec2};
 
 pub fn sort_icon(sort: Sort) -> Icon {
     match sort {
@@ -27,35 +27,47 @@ pub fn sort_icon(sort: Sort) -> Icon {
 
 /// Small buttons in a row, one of them chosen.
 fn chips<T: Copy + PartialEq>(ui: &mut Ui, look: &crate::theme::Look, title: &str, all: &[T], name: impl Fn(T) -> &'static str, chosen: &mut T) {
-    ui.label(RichText::new(title).font(look.bold(20.0)).color(look.on_dark));
-    ui.horizontal_wrapped(|ui| {
-        for one in all {
-            let on = *chosen == *one;
-            let words = if on { format!("• {}", name(*one)) } else { name(*one).to_owned() };
-            let shown = widgets::small(ui, look, &words, if on { look.surface } else { look.navigation }, if on { look.ink } else { look.on_dark });
-            shown.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, name(*one)));
-            if shown.clicked() {
-                *chosen = *one;
-            }
-        }
-    });
+    let choices: Vec<_> = all.iter().map(|one| (name(*one), *chosen == *one)).collect();
+    // On one line with its name where they both fit.
+    let before = 250.0 * look.scale;
+    let label = |ui: &mut Ui| ui.label(RichText::new(title).font(look.bold(20.0)).color(look.on_dark));
+    let pressed = if widgets::segments_width(ui, look, &choices) + before + 10.0 <= ui.available_width() {
+        ui.horizontal(|ui| {
+            ui.allocate_ui_with_layout(vec2(before, 0.0), Layout::left_to_right(Align::Center), |ui| {
+                ui.set_min_width(before);
+                label(ui);
+            });
+            widgets::segments(ui, look, Role::RadioButton, &choices)
+        })
+        .inner
+    } else {
+        label(ui);
+        widgets::segments(ui, look, Role::RadioButton, &choices)
+    };
+    if let Some(index) = pressed {
+        *chosen = all[index];
+    }
 }
 
 impl App {
     pub fn calendar_page(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        ui.horizontal_wrapped(|ui| {
-            widgets::heading(ui, &look, "Calendar");
-            ui.add_space(12.0);
+        let count = self.days.all.on(today()).len();
+        let about = match count {
+            0 => "Nothing is on today.".to_owned(),
+            1 => "One thing today.".to_owned(),
+            _ => format!("{count} things today."),
+        };
+        widgets::header(ui, &look, "Calendar", &about, |ui| {
             if widgets::small(ui, &look, "Today", look.navigation, look.on_dark).clicked() {
                 (self.days.day, self.days.shown) = (today(), today());
             }
-            if widgets::small(ui, &look, "Read me the next few days", look.accent, look.ink).clicked() {
-                self.read_calendar();
-            }
             if widgets::small(ui, &look, "Print", look.surface, look.ink).clicked() {
                 self.print_calendar(&ctx);
+            }
+            if widgets::small_with(ui, &look, Some(Icon::Speaker), "Read me the next few days", look.accent, look.on_accent).clicked() {
+                self.read_calendar();
             }
         });
         if widgets::ask_line(ui, &look, "Type it in your own words, such as “dentist on Tuesday at 2:30”", "Add", &mut self.days.typed) {
@@ -209,8 +221,8 @@ impl App {
             form.wrong = None;
         }
         if let Some(wrong) = form.wrong {
-            Frame::new().fill(look.warning).corner_radius(10).inner_margin(14).show(ui, |ui| {
-                ui.label(RichText::new(wrong).font(look.bold(20.0)).color(Color32::from_rgb(20, 29, 43)));
+            Frame::new().fill(look.alert).corner_radius(10).inner_margin(14).show(ui, |ui| {
+                ui.label(RichText::new(wrong).font(look.bold(20.0)).color(look.on_alert));
             });
         }
         let (id, repeats, from) = (form.event.id, form.event.repeat != Repeat::Never, form.from);
@@ -253,6 +265,8 @@ impl App {
         };
         if let Some(wrong) = wrong {
             form.wrong = Some(wrong);
+            self.sheets.retain(|sheet| *sheet != Sheet::CheckEvent);
+            self.open_sheet(Sheet::Event);
             return self.say(wrong);
         }
         let event = Event { title: form.event.title.trim().to_owned(), note: form.event.note.trim().to_owned(), time, ..form.event.clone() };
@@ -263,7 +277,7 @@ impl App {
             return self.say("I could not save that. Please check that the disk is not full.");
         }
         (self.days.day, self.days.shown) = (date, date);
-        self.sheets.retain(|sheet| *sheet != Sheet::Event);
+        self.sheets.retain(|sheet| !matches!(sheet, Sheet::Event | Sheet::CheckEvent));
         self.say(said);
     }
 

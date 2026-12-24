@@ -10,7 +10,7 @@ use crate::{
     widgets::{self, Icon, Style},
 };
 use companion_core::guides::{Entry, Guide, NEEDED, Recipe, STEPS, amount_for, month_name, people_said};
-use eframe::egui::{Role, RichText, Ui, WidgetInfo};
+use eframe::egui::{Role, RichText, Ui};
 
 const ALL: &str = "Everything";
 
@@ -19,7 +19,7 @@ impl App {
         if let Some(name) = self.guides.showing().map(str::to_owned) {
             let look = self.look;
             let mut end = false;
-            widgets::banner(ui, &look, look.warning, look.ink, &format!("{name} is open behind this screen."), &["Close it"], |_| end = true);
+            widgets::banner(ui, &look, look.alert, look.on_alert, &format!("{name} is open behind this screen."), &["Close it"], |_| end = true);
             if end {
                 self.end_show();
             }
@@ -32,11 +32,10 @@ impl App {
 
     fn all_guides(&mut self, ui: &mut Ui) {
         let look = self.look;
-        widgets::heading(ui, &look, "Hobbies");
-        widgets::words(ui, &look, "Guides that you can add to Companion. Look inside before you choose.");
+        widgets::header(ui, &look, "Hobbies", "Guides that you can add to Companion. Look inside before you choose.", |_| ());
         let shelf = &self.guides.shelf;
         let tiles = Guide::ALL.map(|guide| Tile { icon: Some(icon_of(guide)), title: guide.name(), about: guide.about(), kind: Kind::Action(if shelf.has(guide) { "Open" } else { "Look inside" }) });
-        if let Some(index) = layout::tiles(ui, &look, 330.0, 2, &tiles) {
+        if let Some(index) = layout::filled(ui, &look, 330.0, 2, &tiles, 8.0, 190.0) {
             let guide = Guide::ALL[index];
             if self.guides.shelf.has(guide) {
                 self.open_guide(Some(guide));
@@ -73,10 +72,14 @@ impl App {
     fn guide_page(&mut self, ui: &mut Ui, guide: Guide) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        let small = |ui: &mut Ui, words: &str, main: bool| widgets::small(ui, &look, words, if main { look.accent } else { look.navigation }, if main { look.ink } else { look.on_dark }).clicked();
-        ui.horizontal_wrapped(|ui| {
-            widgets::heading(ui, &look, guide.name());
-            ui.add_space(12.0);
+        let small = |ui: &mut Ui, words: &str, main: bool| widgets::small(ui, &look, words, if main { look.accent } else { look.navigation }, if main { look.on_accent } else { look.on_dark }).clicked();
+        widgets::header(ui, &look, guide.name(), guide.about(), |ui| {
+            if small(ui, "All hobbies", false) {
+                self.open_guide(None);
+            }
+            if small(ui, "About this guide", false) {
+                self.open_sheet(Sheet::Addon(guide));
+            }
             match guide {
                 Guide::Plants if small(ui, &format!("Jobs for {}", month_name(self.guides.month)), true) => self.open_sheet(Sheet::Jobs),
                 Guide::Cooking if small(ui, "Add my own recipe", true) => {
@@ -85,12 +88,6 @@ impl App {
                     self.open_sheet(Sheet::Recipe);
                 }
                 _ => {}
-            }
-            if small(ui, "All hobbies", false) {
-                self.open_guide(None);
-            }
-            if small(ui, "About this guide", false) {
-                self.open_sheet(Sheet::Addon(guide));
             }
         });
         let shelf = self.guides.shelf.clone();
@@ -115,18 +112,11 @@ impl App {
         }
         let typed = !self.guides.typed.trim().is_empty();
         if !typed {
-            ui.horizontal_wrapped(|ui| {
-                for section in &sections {
-                    let on = *section == self.guides.section;
-                    let words = if on { format!("• {section}") } else { section.clone() };
-                    let shown = widgets::small(ui, &look, &words, if on { look.surface } else { look.navigation }, if on { look.ink } else { look.on_dark });
-                    shown.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, section));
-                    if shown.clicked() {
-                        self.guides.section = section.clone();
-                        self.list_page = 0;
-                    }
-                }
-            });
+            let choices: Vec<_> = sections.iter().map(|section| (section.as_str(), *section == self.guides.section)).collect();
+            if let Some(index) = widgets::segments(ui, &look, Role::RadioButton, &choices) {
+                self.guides.section = sections[index].clone();
+                self.list_page = 0;
+            }
         }
         let section = &self.guides.section;
         let list: Vec<Entry> = if typed {

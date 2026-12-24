@@ -281,20 +281,13 @@ impl App {
     fn photo_heading(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        let small = |ui: &mut Ui, words: &str, main: bool| widgets::small(ui, &look, words, if main { look.accent } else { look.navigation }, if main { look.ink } else { look.on_dark }).clicked();
-        ui.horizontal_wrapped(|ui| {
-            widgets::heading(ui, &look, "Pictures");
-            ui.add_space(12.0);
-            for (name, view) in [("All", View::All), ("Folders", View::Folders), ("Years", View::Years), ("People", View::People)] {
-                let on = self.photos.view == view;
-                let words = if on { format!("• {name}") } else { name.to_owned() };
-                let shown = widgets::small(ui, &look, &words, if on { look.surface } else { look.navigation }, if on { look.ink } else { look.on_dark });
-                shown.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, name));
-                if shown.clicked() {
-                    self.photos.look_at(view, None);
-                }
+        let small = |ui: &mut Ui, words: &str, main: bool| widgets::small(ui, &look, words, if main { look.accent } else { look.navigation }, if main { look.on_accent } else { look.on_dark }).clicked();
+        widgets::header(ui, &look, "Pictures", "", |ui| {
+            const VIEWS: [(&str, View); 4] = [("All", View::All), ("Folders", View::Folders), ("Years", View::Years), ("People", View::People)];
+            let views = VIEWS.map(|(name, view)| (name, self.photos.view == view));
+            if let Some(index) = widgets::segments(ui, &look, Role::RadioButton, &views) {
+                self.photos.look_at(VIEWS[index].1, None);
             }
-            ui.add_space(12.0);
             match self.photos.choosing.as_ref().map(Vec::len) {
                 None => {
                     if small(ui, "Choose some", false) {
@@ -408,12 +401,12 @@ impl App {
             let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
             response.widget_info(|| WidgetInfo::selected(Role::Button, true, here, format!("Folder {name}")));
             let above = response.dnd_hover_payload::<Vec<PathBuf>>().is_some();
-            let (fill, ink) = if above { (look.warning, look.ink) } else { (widgets::shade(look.surface, &response), look.ink) };
-            let edge = if here || above { Stroke::new(4.0, look.good) } else { Stroke::new(1.0, look.ink_soft) };
+            let (fill, ink) = if above { (look.alert, look.on_alert) } else { (widgets::shade(look.surface, &response), look.ink) };
+            let edge = if here || above { Stroke::new(4.0, look.accent_words) } else { look.press_edge() };
             ui.painter().rect(rect, 10.0, fill, edge, StrokeKind::Inside);
             let size = 26.0 * look.scale.min(1.4);
             let icon = Rect::from_center_size(pos2(rect.left() + 14.0 + size / 2.0, rect.center().y), Vec2::splat(size));
-            Icon::Folder.paint(ui.painter(), icon, if above { look.ink } else { look.good });
+            Icon::Folder.paint(ui.painter(), icon, if above { look.on_alert } else { look.accent_words });
             let mut words = egui::text::LayoutJob::simple(name.clone(), look.bold(18.0), ink, rect.right() - icon.right() - 20.0);
             words.wrap.max_rows = 1;
             let words = ui.fonts_mut(|fonts| fonts.layout_job(words));
@@ -497,10 +490,10 @@ impl App {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         let Some(at) = ui.ctx().pointer_interact_pos() else { return };
         let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("dragged pictures")));
-        let words = painter.layout_no_wrap(format!("Move {}", crate::devices::files(count, "photograph", "photographs")), look.bold(20.0), look.ink);
+        let words = painter.layout_no_wrap(format!("Move {}", crate::devices::files(count, "photograph", "photographs")), look.bold(20.0), look.on_alert);
         let rect = Rect::from_min_size(at + vec2(18.0, 18.0), words.size() + vec2(28.0, 18.0));
-        painter.rect(rect, 10.0, look.warning, Stroke::new(2.0, look.ink), StrokeKind::Inside);
-        painter.galley(rect.min + vec2(14.0, 9.0), words, look.ink);
+        painter.rect(rect, 10.0, look.alert, Stroke::new(2.0, look.on_alert), StrokeKind::Inside);
+        painter.galley(rect.min + vec2(14.0, 9.0), words, look.on_alert);
     }
 
     pub fn thumbnail(&mut self, ui: &mut Ui, item: &Item, name: &str, size: Vec2, ticked: Option<bool>) -> egui::Response {

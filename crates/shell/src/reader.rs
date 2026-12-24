@@ -488,7 +488,7 @@ impl Reader {
         });
         ui.horizontal_wrapped(|ui| {
             let mut tool = |label: &str, name: &str, on: bool| {
-                let (fill, ink) = if on { (look.accent, look.ink) } else { (look.surface, look.ink) };
+                let (fill, ink) = look.accent_if(on);
                 let shown = widgets::small(ui, look, label, fill, ink);
                 ui.ctx().accesskit_node_builder(shown.id, |node| node.set_label(name));
                 shown.clicked()

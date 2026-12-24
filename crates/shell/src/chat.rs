@@ -82,13 +82,25 @@ pub struct Chat {
     /// Which page of photographs or folders is showing.
     pub at: usize,
     pub looking: Option<Looking>,
+    /// Companion was asked for, before anything was said.
+    pub open: bool,
+    /// It has a panel at the side of the screens that are not Home.
+    pub beside: bool,
+    /// The first time, when it says who it is.
+    pub meeting: bool,
+    /// What was asked, when nothing could be made of it.
+    pub unsure: Option<String>,
+    /// The box for typing in is ready at once.
+    pub type_now: bool,
+    /// How many pages back in what was said.
+    pub back: usize,
 }
 
 const MOST: usize = 60;
 
 impl Chat {
     pub fn is_open(&self) -> bool {
-        !self.turns.is_empty()
+        self.open || self.meeting || self.unsure.is_some() || !self.turns.is_empty()
     }
 
     pub fn add(&mut self, mine: bool, text: &str) {
@@ -156,12 +168,13 @@ impl App {
 
     /// Whatever was typed or said on Home.
     pub fn ask_on_home(&mut self, text: &str) {
+        (self.chat.meeting, self.chat.unsure) = (false, None);
         self.chat.add(true, text);
     }
 
     pub fn end_chat(&mut self) {
         let looking = self.chat.looking.take().is_some();
-        self.chat = Chat::default();
+        self.chat = Chat { beside: self.chat.beside, ..Chat::default() };
         if looking {
             self.put_away_private();
         }

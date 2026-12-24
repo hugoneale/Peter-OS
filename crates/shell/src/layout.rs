@@ -122,7 +122,7 @@ impl Tile<'_> {
             _ => (false, 0.0),
         };
         let foot = self.foot().map(|text| {
-            let ink = if on { Color32::WHITE } else { look.good };
+            let ink = if on { look.on_accent } else { look.accent_words };
             ui.painter().layout(text.to_owned(), look.bold(17.0), ink, room - tag)
         });
         let words = title.size().y + about.as_ref().map_or(0.0, |about| about.size().y + 2.0) + foot.as_ref().map_or(0.0, |foot| foot.size().y + 14.0);
@@ -147,9 +147,8 @@ impl Tile<'_> {
             ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(self.about));
         }
         let edge = match on {
-            Some(true) => Stroke::new(3.5, look.good),
-            Some(false) => Stroke::new(1.0, look.ink_soft),
-            None => Stroke::new(look.outline, look.ink),
+            Some(true) => Stroke::new(3.5, look.accent_words),
+            _ => look.press_edge(),
         };
         ui.painter().rect(rect, 13.0, widgets::shade(look.surface, &response), edge, StrokeKind::Inside);
         let mark = self.mark(look);
@@ -159,7 +158,7 @@ impl Tile<'_> {
         let title = measured.title.size().y;
         if let Some(icon) = self.icon {
             let area = Rect::from_min_size(pos2(rect.left() + PAD, top + 1.0), Vec2::splat(mark - 14.0));
-            icon.paint(ui.painter(), area, look.good);
+            icon.paint(ui.painter(), area, look.accent_words);
         }
         ui.painter().galley(pos2(left, top), measured.title, look.ink);
         top += title + 2.0;
@@ -172,18 +171,18 @@ impl Tile<'_> {
             match self.kind {
                 Kind::Choice(on) | Kind::Switch(on) => {
                     let pill = Rect::from_min_size(at - vec2(0.0, 4.0), size + vec2(if on { 46.0 } else { 24.0 }, 8.0));
-                    let fill = if on { look.good } else { Color32::TRANSPARENT };
-                    ui.painter().rect(pill, 7.0, fill, Stroke::new(1.5, if on { look.good } else { look.ink_soft }), StrokeKind::Inside);
+                    let fill = if on { look.accent } else { Color32::TRANSPARENT };
+                    ui.painter().rect(pill, 7.0, fill, Stroke::new(1.5, if on { look.accent } else { look.accent_soft }), StrokeKind::Inside);
                     let mut words = at + vec2(12.0, 0.0);
                     if on {
                         let tick = Rect::from_center_size(pos2(pill.left() + 20.0, pill.center().y), Vec2::splat(14.0));
-                        Icon::Tick.paint(ui.painter(), tick, Color32::WHITE);
+                        Icon::Tick.paint(ui.painter(), tick, look.on_accent);
                         words.x += 22.0;
                     }
                     ui.painter().galley(words, foot, look.ink);
                 }
                 Kind::Now(_) => {
-                    ui.painter().galley(at, foot, look.good);
+                    ui.painter().galley(at, foot, look.accent_words);
                     let change = ui.painter().layout_no_wrap("Change".into(), look.bold(16.0), look.ink_soft);
                     if size.x + change.size().x + mark + 2.0 * PAD + 12.0 < rect.width() {
                         let at = pos2(rect.right() - PAD - change.size().x, at.y + size.y - change.size().y);
@@ -191,7 +190,7 @@ impl Tile<'_> {
                     }
                 }
                 _ => {
-                    ui.painter().galley(at, foot, look.good);
+                    ui.painter().galley(at, foot, look.accent_words);
                 }
             }
         }
@@ -202,13 +201,27 @@ impl Tile<'_> {
 
 /// Blocks in rows, all in one row as tall as each other. Returns the one pressed.
 pub fn tiles(ui: &mut Ui, look: &Look, least: f32, most: usize, tiles: &[Tile]) -> Option<usize> {
+    tiles_of(ui, look, least, most, tiles, 0.0)
+}
+
+/// The same, growing to use the height that is left, with some kept for what
+/// comes after. None is taller than `tallest` because of that.
+pub fn filled(ui: &mut Ui, look: &Look, least: f32, most: usize, tiles: &[Tile], below: f32, tallest: f32) -> Option<usize> {
+    let gap = ui.spacing().item_spacing;
+    let columns = columns(ui.available_width(), least * look.scale, gap.x, tiles.len(), most);
+    let rows = tiles.len().div_ceil(columns).max(1) as f32;
+    let each = (room_left(ui, below) / rows - gap.y).min(tallest * look.scale);
+    tiles_of(ui, look, least, most, tiles, each)
+}
+
+fn tiles_of(ui: &mut Ui, look: &Look, least: f32, most: usize, tiles: &[Tile], low: f32) -> Option<usize> {
     let mut pressed = None;
     let gap = ui.spacing().item_spacing.x;
     let columns = columns(ui.available_width(), least * look.scale, gap, tiles.len(), most);
     let width = ((ui.available_width() - gap * (columns - 1) as f32) / columns as f32).floor();
     for (row, these) in tiles.chunks(columns).enumerate() {
         let measured: Vec<_> = these.iter().map(|tile| tile.measure(ui, look, width)).collect();
-        let height = measured.iter().map(|one| one.height).fold(0.0, f32::max);
+        let height = measured.iter().map(|one| one.height).fold(low, f32::max);
         ui.horizontal_top(|ui| {
             for (index, (tile, measured)) in these.iter().zip(measured).enumerate() {
                 if tile.show(ui, look, measured, vec2(width, height)).clicked() {
@@ -220,47 +233,47 @@ pub fn tiles(ui: &mut Ui, look: &Look, least: f32, most: usize, tiles: &[Tile]) 
     pressed
 }
 
-/// All in one row where there is room, each with its icon above its words, and
-/// ordinary blocks where there is not.
-pub fn one_row(ui: &mut Ui, look: &Look, tiles_: &[Tile]) -> Option<usize> {
-    let gap = ui.spacing().item_spacing.x.min(10.0);
-    let count = tiles_.len() as f32;
-    let width = ((ui.available_width() - gap * (count - 1.0)) / count).floor();
-    if width < 106.0 * look.scale {
-        return tiles(ui, look, 165.0, 4, tiles_);
+/// The things on Home, with the picture above the words: four across, or
+/// ordinary blocks when the writing is too large for that.
+pub fn apps(ui: &mut Ui, look: &Look, tiles_: &[Tile], tallest: f32) -> Option<usize> {
+    let gap = ui.spacing().item_spacing.x.min(12.0);
+    let width = ((ui.available_width() - gap * 3.0) / 4.0).floor();
+    let icon = 30.0 * look.scale.min(1.3);
+    let widest = tiles_.iter().map(|tile| ui.painter().layout_no_wrap(tile.title.to_owned(), look.bold(18.0), look.ink).size().x).fold(1.0, f32::max);
+    let size = (18.0 * (width - 22.0) / widest).min(18.0);
+    if size < 16.0 {
+        return tiles(ui, look, 150.0, 4, tiles_);
     }
     let mut pressed = None;
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        for (index, tile) in tiles_.iter().enumerate() {
-            let icon = 34.0 * look.scale;
-            let lay = |text: &str, font, ink| {
-                let mut job = egui::text::LayoutJob::simple(text.to_owned(), font, ink, width - 14.0);
-                job.wrap.max_rows = 1;
-                job.wrap.break_anywhere = true;
-                ui.painter().layout_job(job)
-            };
-            let (title, about) = (lay(tile.title, look.bold(19.0), look.ink), lay(tile.about, look.text(16.0), look.ink_soft));
-            let height = icon + title.size().y + about.size().y + 28.0;
-            let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
-            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{}. {}", tile.title, tile.about)));
-            ui.painter().rect(rect, 13.0, widgets::shade(look.surface, &response), Stroke::new(look.outline, look.ink), StrokeKind::Inside);
-            let middle = |wide: f32| rect.center().x - wide / 2.0;
-            if let Some(sign) = tile.icon {
-                sign.paint(ui.painter(), Rect::from_min_size(pos2(middle(icon), rect.top() + 10.0), Vec2::splat(icon)), look.good);
+    for (row, these) in tiles_.chunks(4).enumerate() {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (index, tile) in these.iter().enumerate() {
+                let title = ui.painter().layout_no_wrap(tile.title.to_owned(), look.bold(size), look.ink);
+                let mut job = egui::text::LayoutJob::simple_singleline(tile.about.to_owned(), look.text(16.0), look.ink_soft);
+                job.wrap = egui::text::TextWrapping::truncate_at_width(width - 22.0);
+                let about = ui.painter().layout_job(job);
+                let words = title.size().y + about.size().y;
+                let height = (icon + words + 26.0).max(tallest);
+                let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+                response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{}{} {}", tile.title, if tile.title.ends_with('?') { "" } else { "." }, tile.about)));
+                ui.painter().rect(rect, 13.0, widgets::shade(look.surface, &response), look.press_edge(), StrokeKind::Inside);
+                if let Some(sign) = tile.icon {
+                    sign.paint(ui.painter(), Rect::from_min_size(rect.min + vec2(12.0, 11.0), Vec2::splat(icon)), look.accent_words);
+                }
+                let top = rect.bottom() - 10.0 - words;
+                let under = top + title.size().y;
+                ui.painter().galley(pos2(rect.left() + 12.0, top), title, look.ink);
+                ui.painter().galley(pos2(rect.left() + 12.0, under), about, look.ink_soft);
+                // What does not fit is there for anybody who rests the mouse on it.
+                let response = response.on_hover_text(tile.about);
+                widgets::focus_ring(ui, look, &response, 13.0);
+                if response.clicked() {
+                    pressed = Some(row * 4 + index);
+                }
             }
-            let top = rect.top() + icon + 14.0;
-            let under = top + title.size().y;
-            ui.painter().galley(pos2(middle(title.size().x), top), title, look.ink);
-            ui.painter().galley(pos2(middle(about.size().x), under), about, look.ink_soft);
-            // What does not fit is there for anybody who rests the mouse on it.
-            let response = response.on_hover_text(tile.about);
-            widgets::focus_ring(ui, look, &response, 13.0);
-            if response.clicked() {
-                pressed = Some(index);
-            }
-        }
-    });
+        });
+    }
     pressed
 }
 
@@ -327,7 +340,7 @@ pub fn page_turner(ui: &mut Ui, look: &Look, page: &mut usize, pages: usize) {
                 }
                 last = Some(number);
                 let on = number == now;
-                let shown = widgets::small(ui, look, &(number + 1).to_string(), if on { look.surface } else { look.navigation }, if on { look.ink } else { look.on_dark });
+                let shown = widgets::small(ui, look, &(number + 1).to_string(), look.accent_if(on).0, look.accent_if(on).1);
                 shown.widget_info(|| egui::WidgetInfo::selected(Role::Button, true, on, format!("Page {}", number + 1)));
                 if shown.clicked() {
                     *page = number;

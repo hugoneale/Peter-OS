@@ -18,6 +18,12 @@ use companion_core::{
 };
 use eframe::egui::{self, Align2, Color32, Context, Event, EventFilter, Id, Key, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2};
 
+/// Puzzles are white paper with dark writing in every theme.
+const INK: Color32 = Color32::from_rgb(16, 32, 58);
+const PICKED: Color32 = Color32::from_rgb(255, 221, 100);
+const LIT: Color32 = Color32::from_rgb(178, 224, 216);
+const PEN: Color32 = Color32::from_rgb(10, 79, 76);
+
 /// Drawings for matching pairs, each with a name to be read out.
 const DRAWINGS: [(Icon, &str); 12] = [
     (Icon::Leaf, "Leaf"),
@@ -90,11 +96,10 @@ impl App {
     fn game_list(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        widgets::heading(ui, &look, "Games");
-        widgets::words(ui, &look, "Each one is made for you in a moment. There is no clock, and you can leave it and carry on another day.");
+        widgets::header(ui, &look, "Games", "Each one is made for you in a moment. There is no clock, and you can leave it and carry on another day.", |_| ());
         let kept = &self.games.kept;
         let tiles = Kind::ALL.map(|kind| Tile { icon: Some(icon_of(kind)), title: kind.name(), about: kind.about(), kind: layout::Kind::Action(if kept.is_waiting(kind) { "Carry on with" } else { "Play" }) });
-        if let Some(index) = layout::tiles(ui, &look, 290.0, 3, &tiles) {
+        if let Some(index) = layout::filled(ui, &look, 290.0, 3, &tiles, 8.0, 190.0) {
             self.open_game(Kind::ALL[index], &ctx);
         }
     }
@@ -171,17 +176,15 @@ impl App {
         let look = self.look;
         let ctx = ui.ctx().clone();
         let mut leave = false;
-        ui.horizontal_wrapped(|ui| {
-            widgets::heading(ui, &look, kind.name());
-            ui.add_space(12.0);
-            if widgets::small(ui, &look, "Make a new one", look.accent, look.ink).clicked() {
-                self.games.wrong = None;
-                self.open_sheet(Sheet::NewGame(kind));
-            }
+        widgets::header(ui, &look, kind.name(), "", |ui| {
+            leave = widgets::small_with(ui, &look, Some(Icon::Back), "All games", look.navigation, look.on_dark).clicked();
             if kind.prints() && widgets::small(ui, &look, "Print this", look.navigation, look.on_dark).clicked() {
                 self.print_game(kind, &ctx);
             }
-            leave = widgets::small(ui, &look, "All games", look.navigation, look.on_dark).clicked();
+            if widgets::small_with(ui, &look, Some(Icon::Add), "Make a new one", look.accent, look.on_accent).clicked() {
+                self.games.wrong = None;
+                self.open_sheet(Sheet::NewGame(kind));
+            }
         });
         if leave {
             return self.close_game();
@@ -251,7 +254,7 @@ impl App {
         let chosen = self.games.at;
         let same = chosen.map(|at| game.put[at]).filter(|number| *number != 0);
         let painter = ui.painter().clone();
-        painter.rect_filled(rect, 4.0, look.ink);
+        painter.rect_filled(rect, 4.0, INK);
         let mut press = None;
         for at in 0..size * size {
             let (area, number) = (place(at), game.put[at]);
@@ -268,9 +271,9 @@ impl App {
             }
             let row = chosen.is_some_and(|chosen| chosen / size == at / size || chosen % size == at % size);
             let fill = if chosen == Some(at) {
-                look.warning
+                PICKED
             } else if same == Some(number) && number != 0 {
-                look.accent
+                LIT
             } else if row {
                 Color32::from_rgb(226, 236, 246)
             } else {
@@ -294,17 +297,17 @@ impl App {
                 painter.line_segment([area.left_bottom() + vec2(cell * 0.14, -cell * 0.14), area.right_top() + vec2(-cell * 0.14, cell * 0.14)], Stroke::new(3.0, look.danger));
             }
             if response.has_focus() {
-                painter.rect_stroke(area.shrink(2.0), 0.0, Stroke::new(3.5, look.good), StrokeKind::Inside);
+                painter.rect_stroke(area.shrink(2.0), 0.0, Stroke::new(3.5, PEN), StrokeKind::Inside);
             }
         }
         let (wide, tall) = box_of(size);
         for step in 0..=size {
             let along = 3.0 + step as f32 * cell;
             if step % wide == 0 {
-                painter.vline(rect.left() + along, rect.y_range(), Stroke::new(3.5, look.ink));
+                painter.vline(rect.left() + along, rect.y_range(), Stroke::new(3.5, INK));
             }
             if step % tall == 0 {
-                painter.hline(rect.x_range(), rect.top() + along, Stroke::new(3.5, look.ink));
+                painter.hline(rect.x_range(), rect.top() + along, Stroke::new(3.5, INK));
             }
         }
         if let Some(at) = press {
@@ -451,8 +454,8 @@ impl App {
             if response.clicked() || response.gained_focus() {
                 press = Some((at, response.clicked()));
             }
-            let fill = if self.games.at == Some(at) { look.warning } else if lit.contains(&at) { look.accent } else { Color32::WHITE };
-            painter.rect(area, 0.0, widgets::shade(fill, &response), Stroke::new(1.5, look.ink), StrokeKind::Middle);
+            let fill = if self.games.at == Some(at) { PICKED } else if lit.contains(&at) { LIT } else { Color32::WHITE };
+            painter.rect(area, 0.0, widgets::shade(fill, &response), Stroke::new(1.5, INK), StrokeKind::Middle);
             let ink = Color32::from_rgb(12, 20, 34);
             if let Some(number) = number {
                 painter.text(area.min + vec2(3.0, 1.0), Align2::LEFT_TOP, number, look.bold((cell * 0.28).max(10.0) / look.scale), ink);
@@ -464,7 +467,7 @@ impl App {
                 painter.line_segment([area.left_bottom() + vec2(cell * 0.14, -cell * 0.14), area.right_top() + vec2(-cell * 0.14, cell * 0.14)], Stroke::new(3.0, look.danger));
             }
             if response.has_focus() {
-                painter.rect_stroke(area.shrink(2.0), 0.0, Stroke::new(3.5, look.good), StrokeKind::Inside);
+                painter.rect_stroke(area.shrink(2.0), 0.0, Stroke::new(3.5, PEN), StrokeKind::Inside);
             }
         }
         let (width, height, squares) = (game.width, game.height, game.cells.len());
@@ -683,7 +686,7 @@ impl App {
                 painter.circle_filled(middle(*first), width / 2.0, colour);
                 painter.circle_filled(middle(*last), width / 2.0, colour);
             };
-            pen(cell * 0.84, look.good);
+            pen(cell * 0.84, PEN);
             pen(cell * 0.74, Color32::from_rgb(190, 232, 206));
         }
         let mut press = None;
@@ -692,9 +695,9 @@ impl App {
             let first = self.games.first == Some(at);
             let response = square(ui, Id::unique(("search", at)), area, &format!("{}, row {}, column {}", game.letters[at], at / size + 1, at % size + 1), first);
             if first || self.games.hint == Some(at) {
-                painter.circle(area.center(), cell * 0.44, if first { look.warning } else { look.accent }, Stroke::new(2.5, look.ink));
+                painter.circle(area.center(), cell * 0.44, if first { PICKED } else { LIT }, Stroke::new(2.5, PEN));
             } else if response.hovered() || response.has_focus() {
-                painter.circle_stroke(area.center(), cell * 0.44, Stroke::new(2.5, look.good));
+                painter.circle_stroke(area.center(), cell * 0.44, Stroke::new(2.5, PEN));
             }
             painter.text(area.center(), Align2::CENTER_CENTER, game.letters[at], look.bold(cell * 0.58 / look.scale), Color32::from_rgb(12, 20, 34));
             if response.clicked() {
@@ -798,7 +801,7 @@ impl App {
                     ui.horizontal(|ui| {
                         let side = 150.0 * look.scale;
                         let room = (ui.available_width() - side - ui.spacing().item_spacing.x).max(120.0);
-                        let edit = egui::TextEdit::singleline(&mut one.typed).font(look.bold(22.0)).text_color(look.ink).background_color(Color32::WHITE).desired_width(room - 24.0).margin(vec2(12.0, 10.0));
+                        let edit = egui::TextEdit::singleline(&mut one.typed).font(look.bold(22.0)).text_color(look.ink).background_color(look.surface).desired_width(room - 24.0).margin(vec2(12.0, 10.0));
                         let edit = ui.add(edit);
                         edit.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, format!("The word from {}. {clue}", spaced.join(" "))));
                         changed |= edit.changed();
@@ -853,17 +856,17 @@ impl App {
                         let fill = if up { look.surface } else { look.accent };
                         ui.painter().rect(rect, 12.0, widgets::shade(fill, &response), Stroke::new(2.0, look.ink_soft), StrokeKind::Inside);
                         if up {
-                            DRAWINGS[picture % DRAWINGS.len()].0.paint(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(size.y * 0.56)), look.good);
+                            DRAWINGS[picture % DRAWINGS.len()].0.paint(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(size.y * 0.56)), look.accent_words);
                         } else {
-                            ui.painter().text(rect.center(), Align2::CENTER_CENTER, card + 1, look.bold((size.y * 0.36) / look.scale), look.ink);
+                            ui.painter().text(rect.center(), Align2::CENTER_CENTER, card + 1, look.bold((size.y * 0.36) / look.scale), look.on_accent);
                         }
                         widgets::focus_ring(ui, &look, &response, 12.0);
                         response
                     };
                     if game.found[card] {
                         let mark = Rect::from_min_size(response.rect.right_top() + vec2(-40.0, 8.0), Vec2::splat(32.0));
-                        ui.painter().rect_filled(mark, 8.0, look.good);
-                        Icon::Tick.paint(ui.painter(), mark.shrink(6.0), Color32::WHITE);
+                        ui.painter().rect_filled(mark, 8.0, look.accent);
+                        Icon::Tick.paint(ui.painter(), mark.shrink(6.0), look.on_accent);
                     }
                     if response.clicked() {
                         turned = Some(card);

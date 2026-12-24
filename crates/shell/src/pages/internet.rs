@@ -169,13 +169,13 @@ impl App {
                 }
                 if self.brain.is_connected() {
                     let on = self.web.asking.is_some();
-                    let ask = widgets::small(ui, &look, "Ask", if on { look.accent } else { look.navigation }, if on { look.ink } else { look.on_dark });
+                    let ask = widgets::small(ui, &look, "Ask", if on { look.accent } else { look.navigation }, if on { look.on_accent } else { look.on_dark });
                     ask.widget_info(|| WidgetInfo::selected(Role::Button, true, on, "Ask the AI about this page"));
                     if ask.clicked() {
                         press = Some(Press::Ask);
                     }
                 }
-                let (fill, ink) = if self.web.words { (look.accent, look.ink) } else { (look.navigation, look.on_dark) };
+                let (fill, ink) = if self.web.words { (look.accent, look.on_accent) } else { (look.navigation, look.on_dark) };
                 let words = widgets::small(ui, &look, "Words", fill, ink);
                 words.widget_info(|| WidgetInfo::selected(Role::Button, true, self.web.words, "Show only the words of this page"));
                 if words.clicked() {
@@ -184,7 +184,7 @@ impl App {
                 if widgets::small(ui, &look, "Print", look.navigation, look.on_dark).clicked() {
                     press = Some(Press::Print);
                 }
-                let saved = widgets::small(ui, &look, star, if favourite { look.accent } else { look.navigation }, if favourite { look.ink } else { look.on_dark });
+                let saved = widgets::small(ui, &look, star, if favourite { look.accent } else { look.navigation }, if favourite { look.on_accent } else { look.on_dark });
                 let name = if favourite { "Take out of favourites" } else { "Add to favourites" };
                 saved.widget_info(|| WidgetInfo::selected(Role::Button, true, favourite, name));
                 if saved.clicked() {
@@ -197,7 +197,7 @@ impl App {
                         press = Some(Press::Size(larger));
                     }
                 }
-                if widgets::small(ui, &look, "Go", look.accent, look.ink).clicked() {
+                if widgets::small(ui, &look, "Go", look.accent, look.on_accent).clicked() {
                     press = Some(Press::Go);
                 }
                 if !self.web.editing {
@@ -271,7 +271,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 about = widgets::small(ui, &look, "What does it say?", look.navigation, look.on_dark).clicked();
-                ask = widgets::small(ui, &look, "Ask now", look.accent, look.ink).clicked();
+                ask = widgets::small(ui, &look, "Ask now", look.accent, look.on_accent).clicked();
                 let typed = widgets::address_box(ui, &look, &mut question, "Type a question about this page", "Ask", None);
                 ask |= typed.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             });
@@ -314,7 +314,7 @@ impl App {
         let mut answer = None;
         if question == CookieQuestion::YesOrNo && self.settings.cookies == Cookies::NotChosen {
             let text = "This website asks about cookies. They remember you, and some let advertisers follow you. What shall I say, here and on every website?";
-            widgets::banner(ui, &look, look.accent, look.ink, text, &["Essential only (best)", "Accept all", "Ask me each time"], |choice| answer = Some(choice));
+            widgets::banner(ui, &look, look.accent, look.on_accent, text, &["Essential only (best)", "Accept all", "Ask me each time"], |choice| answer = Some(choice));
             let rule = match answer {
                 None => return,
                 Some(0) => Cookies::Essential,
@@ -335,7 +335,7 @@ impl App {
             CookieQuestion::OnlyYes => ("This website only offers to accept its cookies. The page may not work until you do.", &["Accept here", "Leave it"]),
             _ => ("I could not answer this website's cookie question. Please press its own button on the page.", &["OK"]),
         };
-        widgets::banner(ui, &look, look.accent, look.ink, text, answers, |choice| answer = Some(choice));
+        widgets::banner(ui, &look, look.accent, look.on_accent, text, answers, |choice| answer = Some(choice));
         let Some(answer) = answer else { return };
         match question {
             CookieQuestion::YesOrNo => self.web.tell(&Command::AnswerCookies { tab, yes: answer == 1 }),
@@ -373,7 +373,7 @@ impl App {
         }
         if let Some(offer) = self.web.offer.clone() {
             let text = format!("Shall I remember your password for {}?", offer.host);
-            widgets::banner(ui, &look, look.accent, look.ink, &text, &["Yes", "Not now", "Never here"], |choice| match choice {
+            widgets::banner(ui, &look, look.accent, look.on_accent, &text, &["Yes", "Not now", "Never here"], |choice| match choice {
                 0 => self.keep_offer(),
                 1 => self.web.offer = None,
                 _ => {
@@ -386,7 +386,7 @@ impl App {
             widgets::banner(ui, &look, look.navigation, look.on_dark, "This page asks for a password.", &["Fill in my password"], |_| self.fill_password());
         }
         if let Some(notice) = self.web.notice.clone() {
-            widgets::banner(ui, &look, look.accent, look.ink, &notice, &["OK", "My Files"], |choice| {
+            widgets::banner(ui, &look, look.accent, look.on_accent, &notice, &["OK", "My Files"], |choice| {
                 self.web.notice = None;
                 if choice == 1 {
                     self.go(Page::Files, ctx);
@@ -619,7 +619,7 @@ fn favourite_tile(ui: &mut Ui, look: &crate::theme::Look, name: &str, site: &str
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{name}, favourite")));
     let fill = if response.hovered() { look.surface.lerp_to_gamma(Color32::BLACK, 0.08) } else { look.surface };
-    ui.painter().rect(rect, 14.0, fill, Stroke::new(look.outline, look.ink), StrokeKind::Inside);
+    ui.painter().rect(rect, 14.0, fill, look.edge(), StrokeKind::Inside);
     // The first letter in a colour of its own, which stays the same every time.
     let index = name.bytes().fold(0usize, |sum, byte| sum + usize::from(byte)) % 6;
     let colour = [[255, 214, 165], [168, 218, 240], [190, 230, 190], [203, 196, 245], [150, 225, 215], [248, 196, 222]][index];
@@ -644,6 +644,6 @@ fn favourite_tile(ui: &mut Ui, look: &crate::theme::Look, name: &str, site: &str
     let cross = Rect::from_center_size(pos2(rect.right() - 24.0, rect.top() + 24.0), vec2(38.0, 38.0));
     let remove = ui.interact(cross, response.id.with("remove"), Sense::click());
     remove.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Remove {name}")));
-    widgets::cross(ui, cross, if remove.hovered() || remove.has_focus() { look.danger } else { look.ink_soft });
+    widgets::cross(ui, cross, if remove.hovered() || remove.has_focus() { look.danger_words } else { look.ink_soft });
     (response.clicked(), remove.clicked())
 }

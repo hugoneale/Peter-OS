@@ -14,21 +14,19 @@ use eframe::egui::{Role, Ui, WidgetInfo};
 impl App {
     pub fn people_page(&mut self, ui: &mut Ui) {
         let look = self.look;
-        ui.horizontal_wrapped(|ui| {
-            widgets::heading(ui, &look, "My people");
-            ui.add_space(12.0);
-            if widgets::small(ui, &look, "Add somebody", look.accent, look.ink).clicked() {
+        widgets::header(ui, &look, "My people", "Press a name to call, write or ask for help.", |ui| {
+            if widgets::small(ui, &look, "How this computer is", look.navigation, look.on_dark).clicked() {
+                self.open_sheet(Sheet::ForHelper);
+            }
+            if widgets::small_with(ui, &look, Some(Icon::Add), "Add somebody", look.accent, look.on_accent).clicked() {
                 self.circle.form = Person { helper: self.circle.people.helpers().next().is_none(), ..Person::default() };
                 self.circle.wrong = None;
                 self.open_sheet(Sheet::Person);
             }
-            if widgets::small(ui, &look, "How this computer is", look.navigation, look.on_dark).clicked() {
-                self.open_sheet(Sheet::ForHelper);
-            }
         });
         if let Some(name) = self.circle.calling().map(str::to_owned) {
             let mut end = false;
-            widgets::banner(ui, &look, look.warning, look.ink, &format!("Your video call with {name} is open. They can see and hear you."), &["End the call"], |_| end = true);
+            widgets::banner(ui, &look, look.alert, look.on_alert, &format!("Your video call with {name} is open. They can see and hear you."), &["End the call"], |_| end = true);
             if end {
                 self.end_call();
             }
@@ -53,7 +51,7 @@ impl App {
             })
             .collect();
         let tiles: Vec<Tile> = list.iter().zip(&abouts).map(|(person, about)| Tile { icon: Some(if person.helper { Icon::Help } else { Icon::People }), title: &person.name, about, kind: Kind::Open }).collect();
-        if let Some(index) = layout::tiles(ui, &look, 290.0, 4, &tiles) {
+        if let Some(index) = layout::filled(ui, &look, 290.0, 4, &tiles, 60.0, 130.0) {
             let id = self.circle.people.0[start + index].id;
             self.open_sheet(Sheet::Reach(id));
         }

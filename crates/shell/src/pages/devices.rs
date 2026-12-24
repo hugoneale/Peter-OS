@@ -50,7 +50,7 @@ impl App {
         widgets::panel(ui, &look, |ui| {
             if let Some((text, part)) = &copying {
                 widgets::ink(ui, &look, text, 20.0, true);
-                ui.add(ProgressBar::new(*part).desired_height(18.0).fill(look.good));
+                ui.add(ProgressBar::new(*part).desired_height(18.0).fill(look.accent));
                 stop = widgets::button(ui, &look, None, "Stop copying", Style::Outline).clicked();
             } else if let Some(count) = backing {
                 widgets::ink(ui, &look, &format!("Making a backup: {count} files checked"), 20.0, true);

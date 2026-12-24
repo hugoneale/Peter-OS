@@ -198,7 +198,7 @@ pub fn line(ui: &mut Ui, look: &Look, line: &Line, text: &mut String) -> Respons
             let words = ui.painter().layout_no_wrap(words, look.text(line.size), look.ink);
             let height = words.size().y + margin.sum().y;
             let (rect, _) = ui.allocate_exact_size(vec2(line.width, height), Sense::hover());
-            ui.painter().rect(rect, 6.0, Color32::WHITE, Stroke::new(4.0, look.warning), StrokeKind::Outside);
+            ui.painter().rect(rect, 6.0, look.surface, Stroke::new(4.0, look.warning), StrokeKind::Outside);
             ui.painter().with_clip_rect(rect.shrink(4.0).intersect(ui.clip_rect())).galley(rect.min + margin.left_top(), words, look.ink);
             return large(&ctx, look, line, id, text);
         }
@@ -231,7 +231,7 @@ pub fn line(ui: &mut Ui, look: &Look, line: &Line, text: &mut String) -> Respons
         if line.inside && response.gained_focus() {
             select(&ctx, id, text, 0..text.len());
         }
-        let edge = if response.has_focus() { Stroke::new(4.0, look.warning) } else { Stroke::new(1.5, look.ink_soft) };
+        let edge = if response.has_focus() { Stroke::new(4.0, look.warning) } else { Stroke::new(2.0, look.accent_soft) };
         ui.painter().rect_stroke(response.rect, 6.0, edge, StrokeKind::Outside);
         if response.clicked() || response.changed() && response.has_focus() {
             typist(&ctx, |typist| {
@@ -426,7 +426,7 @@ fn word_row(ui: &mut Ui, look: &Look, words: &[String]) -> Option<usize> {
 
 pub fn chip(ui: &mut Ui, look: &Look, word: &str, tab: bool) -> Response {
     let shown = if tab { format!("{word}  (Tab)") } else { word.to_owned() };
-    let shown = widgets::small(ui, look, &shown, if tab { look.accent } else { look.surface }, look.ink);
+    let shown = widgets::small(ui, look, &shown, look.accent_if(tab).0, look.accent_if(tab).1);
     shown.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, format!("Put in {word}")));
     shown
 }
@@ -441,7 +441,7 @@ fn hint_row(ui: &mut Ui, look: &Look, hint: &Hint, here: bool) -> (bool, bool) {
         let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width() - end, height), Sense::click());
         let name = if hint.about.is_empty() { hint.title.clone() } else { format!("{}. {}", hint.title, hint.about) };
         response.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, here, &name));
-        let fill = if here || response.hovered() { look.accent } else { look.surface };
+        let fill = if here || response.hovered() { look.accent_faint } else { look.surface };
         let edge = if here { Stroke::new(4.0, look.warning) } else { Stroke::new(1.5, look.accent_soft) };
         ui.painter().rect(rect, 9.0, fill, edge, StrokeKind::Inside);
         let icon = Rect::from_center_size(rect.left_center() + vec2(30.0, 0.0), Vec2::splat(26.0));
@@ -514,7 +514,7 @@ pub fn page(ui: &mut Ui, look: &Look, page: &Page, text: &mut String) -> Respons
     if active && wrong.iter().any(|range| range.end == at) {
         wrong = Arc::new(wrong.iter().filter(|range| range.end != at).cloned().collect());
     }
-    let (font, ink, red) = (look.text(page.size), look.ink, look.danger);
+    let (font, ink, red) = (look.text(page.size), look.ink, look.danger_words);
     let marked = wrong.clone();
     let mut layouter = move |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
         let text = text.as_str();

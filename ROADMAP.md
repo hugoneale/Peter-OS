@@ -23,6 +23,7 @@ Small releases, each usable on its own.
 | 0.12 (done) | Smart search, and Home that turns into a conversation |
 | 0.13 (done) | Our own music and video player, made for older and disabled people. Very large controls, subtitles, clearer speech, and carrying on from where it was left |
 | 0.14 (done) | Games: sudoku, crosswords, word searches and more, made in a moment at the difficulty wanted, played on the screen or printed in large type |
+| 0.15 (done) | A new layout on every screen, starting on a light look. Companion has a face, a page of its own, and a panel beside every screen. The AI companies' logos |
 | Last | A full regression test of the whole app |
 
 ## Last of all: the full regression test

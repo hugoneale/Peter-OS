@@ -54,7 +54,7 @@ fn paragraph(ui: &mut Ui, look: &Look, block: &Block) -> Option<String> {
                     ui.label(words.color(ink));
                 }
                 Some(link) => {
-                    let shown = ui.add(Label::new(words.color(look.good).underline()).sense(Sense::click()));
+                    let shown = ui.add(Label::new(words.color(look.accent_words).underline()).sense(Sense::click()));
                     let site = host(link).unwrap_or(link).to_owned();
                     shown.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, format!("{}. Goes to {site}", span.text)));
                     if shown.has_focus() {
@@ -320,7 +320,7 @@ impl App {
             let sign_in = matches!(trouble, Trouble::Refused | Trouble::SignInAgain(_));
             let answers: &[&str] = if sign_in { &["Sign in again", "Try again"] } else { &["Try again"] };
             let mut pressed = None;
-            widgets::banner(ui, &look, look.warning, look.ink, &format!("{label}: {}", trouble.words()), answers, |index| pressed = Some(index));
+            widgets::banner(ui, &look, look.alert, look.on_alert, &format!("{label}: {}", trouble.words()), answers, |index| pressed = Some(index));
             match pressed {
                 Some(0) if sign_in => self.sign_in_again(&address, &ctx),
                 Some(_) => self.refresh_email(),
@@ -478,7 +478,7 @@ impl App {
             }
         });
         if !reading.signs.is_empty() {
-            egui::Frame::new().fill(look.warning).stroke(Stroke::new(3.0, look.ink)).corner_radius(14).inner_margin(Margin::same(18)).show(ui, |ui| {
+            egui::Frame::new().fill(look.danger_faint).stroke(Stroke::new(3.0, look.danger_words)).corner_radius(14).inner_margin(Margin::same(18)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 widgets::ink(ui, &look, "Please be careful with this email", 22.0, true);
                 for sign in &reading.signs {
@@ -707,7 +707,7 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(1600));
         }
         if let Some(trouble) = &writing.trouble {
-            widgets::banner(ui, &look, look.warning, look.ink, trouble, &[], |_| {});
+            widgets::banner(ui, &look, look.alert, look.on_alert, trouble, &[], |_| {});
         }
         let state = if sending {
             "Sending…"
@@ -819,7 +819,7 @@ impl App {
         widgets::heading(ui, &look, "Add an email address");
         let waiting = adding.is_waiting();
         if let Some(trouble) = adding.trouble.clone() {
-            widgets::banner(ui, &look, look.warning, look.ink, &trouble, &[], |_| {});
+            widgets::banner(ui, &look, look.alert, look.on_alert, &trouble, &[], |_| {});
         }
         if waiting {
             let words = if adding.found.is_some() { "Checking that it works. This can take a minute…" } else { "Finding out who runs that address…" };

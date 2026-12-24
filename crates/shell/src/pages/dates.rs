@@ -48,8 +48,8 @@ pub fn month_of_days(ui: &mut Ui, look: &Look, shown: &mut NaiveDate, chosen: Na
                     if possible {
                         response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, &name));
                     }
-                    let fill = if on { look.good } else if possible { look.surface } else { Color32::TRANSPARENT };
-                    let ink = if on { Color32::WHITE } else if possible { look.ink } else { look.on_dark_soft };
+                    let fill = if on { look.accent } else if possible { look.surface } else { Color32::TRANSPARENT };
+                    let ink = if on { look.on_accent } else if possible { look.ink } else { look.on_dark_soft };
                     ui.painter().rect(rect, 8.0, widgets::shade(fill, &response), Stroke::new(if on { 3.0 } else { 1.0 }, if on { look.on_dark } else { look.accent_soft }), StrokeKind::Inside);
                     let words = ui.painter().layout_no_wrap(date.day().to_string(), look.bold(20.0f32.min(cell.x / 1.6 / look.scale)), ink);
                     ui.painter().galley(rect.center() - words.size() / 2.0 - vec2(0.0, if mark.is_some() { 4.0 } else { 0.0 }), words, ink);

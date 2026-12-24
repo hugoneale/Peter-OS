@@ -2,7 +2,7 @@
 //! right. "Back to Home" is always in the same corner.
 
 use crate::{
-    app::{App, page_name},
+    app::{App, Mood, page_name},
     chat::{Shown, Turn},
     layout,
     suggest,
@@ -12,8 +12,8 @@ use crate::{
 use companion_core::{files::Item, intent::Page};
 use eframe::egui::{self, Context, CornerRadius, Frame, Margin, Role, ScrollArea, Stroke, Ui, WidgetInfo, vec2};
 
-fn bubble(ui: &mut Ui, look: &Look, turn: &Turn) {
-    let (fill, who) = if turn.mine { (look.accent, "You") } else { (look.surface, "Companion") };
+pub fn bubble(ui: &mut Ui, look: &Look, turn: &Turn) {
+    let (fill, who) = if turn.mine { (look.accent_faint, "You") } else { (look.surface, "Companion") };
     let room = ui.available_width();
     ui.horizontal_top(|ui| {
         // The user's own words stand a little to the right, and each says whose it is.
@@ -33,22 +33,26 @@ fn bubble(ui: &mut Ui, look: &Look, turn: &Turn) {
 }
 
 impl App {
+    /// The last answer, large, with what it is about beside it.
     pub fn chat_page(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        let mut back = false;
-        ui.horizontal_wrapped(|ui| {
-            widgets::heading(ui, &look, "Home");
-            ui.add_space(12.0);
-            back = widgets::small(ui, &look, "Back to Home", look.accent, look.ink).clicked();
+        let (mut back, mut before) = (false, false);
+        widgets::header(ui, &look, "Companion", "Ask me anything.", |ui| {
+            before = self.chat.turns.len() > 2 && widgets::small(ui, &look, "What we said before", look.surface, look.ink).clicked();
+            back = widgets::small_with(ui, &look, Some(Icon::Back), "Back to Home", look.surface, look.ink).clicked();
         });
         if back {
             self.end_chat();
             self.brain.forget();
             return self.say("This is Home.");
         }
-        let gap = 18.0;
-        let height = layout::room_left(ui, 46.0).max(330.0);
+        if before {
+            self.chat.back = 0;
+            self.open_sheet(crate::sheets::Sheet::SaidBefore);
+        }
+        let gap = 16.0;
+        let height = layout::room_left(ui, 20.0).max(330.0);
         let wide = ui.available_width() > 860.0 * look.scale.sqrt();
         let nothing = matches!(self.chat.shown, Shown::Nothing);
         if !wide && !nothing {
@@ -57,14 +61,14 @@ impl App {
                 return self.locked_page(ui, "Your PIN");
             }
             self.beside_chat(ui, &ctx);
-            return self.words_said(ui, &ctx, 260.0 * look.scale, 2);
+            return self.answer(ui, &ctx, 0.0);
         }
-        let left = if nothing { ui.available_width() } else { (ui.available_width() - gap) * 0.44 };
+        let left = if nothing { ui.available_width() } else { ((ui.available_width() - gap) * 0.46).floor() };
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             ui.allocate_ui_with_layout(vec2(left, height), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_width(left);
-                self.words_said(ui, &ctx, height - 100.0 * look.scale, usize::MAX);
+                self.answer(ui, &ctx, height);
             });
             if !nothing {
                 let right = ui.available_width();
@@ -77,25 +81,66 @@ impl App {
         });
     }
 
-    fn words_said(&mut self, ui: &mut Ui, ctx: &Context, height: f32, most: usize) {
+    /// What was asked and what the answer is, with what can be done next.
+    fn answer(&mut self, ui: &mut Ui, ctx: &Context, height: f32) {
         let look = self.look;
-        let thinking = self.brain.is_thinking();
-        let count = self.chat.turns.len();
-        let skip = count.saturating_sub(most);
-        ScrollArea::vertical().id_salt("said").max_height(height.max(120.0)).min_scrolled_height(height.max(120.0)).auto_shrink([false, true]).stick_to_bottom(true).show(ui, |ui| {
-            ui.set_width(ui.available_width() - 14.0);
-            for turn in self.chat.turns.iter().skip(skip) {
-                bubble(ui, &look, turn);
-            }
-            if thinking {
-                widgets::words(ui, &look, "Thinking…");
+        let mood = self.mood();
+        let asked = self.chat.turns.iter().rposition(|turn| turn.mine);
+        let question = asked.map(|at| self.chat.turns[at].text.clone());
+        let answer: Vec<String> = self.chat.turns.iter().skip(asked.map_or(0, |at| at + 1)).map(|turn| turn.text.clone()).collect();
+        // Only the newest few: the rest are under What we said before.
+        let answer = answer[answer.len().saturating_sub(2)..].join("\n");
+        let speaking = self.is_speaking();
+        let mut pressed = "";
+        widgets::panel(ui, &look, |ui| {
+            let top = ui.cursor().top();
+            ui.spacing_mut().item_spacing.y = 10.0;
+            ui.horizontal_top(|ui| {
+                super::companion::face(ui, &look, mood, 92.0);
+                ui.vertical(|ui| {
+                    ui.add_space(6.0);
+                    super::companion::state(ui, &look, if mood == Mood::Listening { "I'm listening" } else { mood.label() }, 17.0);
+                    if let Some(question) = &question {
+                        ui.add(egui::Label::new(egui::RichText::new(format!("You asked: “{question}”")).font(look.text(18.0)).color(look.ink_soft)).wrap());
+                    }
+                });
+            });
+            // The buttons and the box keep their places at the foot.
+            let foot = 142.0 * look.scale;
+            let used = ui.cursor().top() - top;
+            let room = (height - 40.0 - used - foot).max(110.0);
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), if height > 0.0 { room } else { 0.0 }), egui::Layout::top_down(egui::Align::Min), |ui| {
+                if height > 0.0 {
+                    ui.set_min_height(room);
+                }
+                ScrollArea::vertical().id_salt("answer").max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+                    // A short answer is written larger than a long one.
+                    widgets::ink(ui, &look, &answer, if answer.chars().count() < 160 { 27.0 } else { 22.0 }, true);
+                });
+            });
+            ui.horizontal_wrapped(|ui| {
+                if speaking {
+                    if widgets::small(ui, &look, "Stop speaking now", look.accent, look.on_accent).clicked() {
+                        pressed = "stop";
+                    }
+                } else if widgets::small_with(ui, &look, Some(Icon::Speaker), "Hear the answer", look.surface, look.ink).clicked() {
+                    pressed = "hear";
+                }
+            });
+            let (before, files) = (&self.words.before, &self.files);
+            let ready = std::mem::take(&mut self.chat.type_now);
+            if widgets::search_beside(ui, &look, "Ask something else", "Ask", &mut self.ask, ready, &|typed| suggest::for_home(typed, files, before)) {
+                pressed = "ask";
             }
         });
-        let before = &self.words.before;
-        let files = &self.files;
-        if widgets::search(ui, &look, "Ask something else", &mut self.ask, false, &|typed| suggest::for_home(typed, files, before)) {
-            let text = std::mem::take(&mut self.ask);
-            self.search_everything(&text, ctx);
+        match pressed {
+            "stop" => self.stop_speaking(),
+            "hear" => self.read_aloud(&answer),
+            "ask" => {
+                let text = std::mem::take(&mut self.ask);
+                self.search_everything(&text, ctx);
+            }
+            _ => {}
         }
     }
 
@@ -269,7 +314,7 @@ impl App {
                 self.photos.face(ui, &path, face.place, &said);
                 widgets::ink(ui, &look, &said, 21.0, true);
                 let small = |ui: &mut Ui, words: &str, name: String, main: bool| {
-                    let shown = widgets::small(ui, &look, words, if main { look.accent } else { look.navigation }, if main { look.ink } else { look.on_dark });
+                    let shown = widgets::small(ui, &look, words, if main { look.accent } else { look.navigation }, if main { look.on_accent } else { look.on_dark });
                     shown.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
                     shown.clicked()
                 };

@@ -8,7 +8,7 @@ use companion_core::{
     intent::Page,
     scam::{Done, How, signs},
 };
-use eframe::egui::{Context, Frame, Margin, RichText, Role, Stroke, Ui, ViewportCommand, WidgetInfo};
+use eframe::egui::{Context, Frame, Margin, RichText, Role, Stroke, Ui, ViewportCommand};
 
 /// Nothing here is saved, and it is forgotten when the page is left.
 #[derive(Default)]
@@ -64,23 +64,15 @@ impl App {
     pub fn scam_page(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        widgets::heading(ui, &look, "Is this a scam?");
+        widgets::header(ui, &look, "Is this a scam?", "Being asked for money or details? Stop here first. It is always all right to wait.", |_| ());
         if self.scam.found.is_some() || self.scam.done.is_some() {
             return self.scam_answer(ui, &ctx);
         }
-        widgets::words(ui, &look, "Being asked for money or details? Stop here first. It is always all right to wait.");
         widgets::subheading(ui, &look, "How did it come?");
-        ui.horizontal_wrapped(|ui| {
-            for how in How::ALL {
-                let on = self.scam.how == how;
-                let words = if on { format!("• {}", how.name()) } else { how.name().to_owned() };
-                let shown = widgets::small(ui, &look, &words, if on { look.surface } else { look.navigation }, if on { look.ink } else { look.on_dark });
-                shown.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, how.name()));
-                if shown.clicked() {
-                    self.scam.how = how;
-                }
-            }
-        });
+        let ways = How::ALL.map(|how| (how.name(), self.scam.how == how));
+        if let Some(index) = widgets::segments(ui, &look, Role::RadioButton, &ways) {
+            self.scam.how = How::ALL[index];
+        }
         let label = match self.scam.how {
             How::Call | How::Visit => "What did they say or ask for? Your own words are fine.",
             How::Website => "Type its web address, or what it says",
@@ -121,7 +113,7 @@ impl App {
         let found = self.scam.found.clone().unwrap_or_default();
         let done = self.scam.done;
         let bad = done.is_some() || !found.is_empty();
-        Frame::new().fill(if bad { look.warning } else { look.surface }).stroke(Stroke::new(3.0, look.ink)).corner_radius(14).inner_margin(Margin::same(20)).show(ui, |ui| {
+        Frame::new().fill(if bad { look.danger_faint } else { look.surface }).stroke(Stroke::new(3.0, if bad { look.danger_words } else { look.accent_soft })).corner_radius(14).inner_margin(Margin::same(20)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let title = match done {
                 Some(_) => "It is not your fault. Do this now",

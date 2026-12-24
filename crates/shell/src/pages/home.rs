@@ -14,7 +14,7 @@ use companion_core::{
     intent::{self, Intent, Page},
     weather::sky,
 };
-use eframe::egui::{Align, Layout, RichText, Ui};
+use eframe::egui::{Galley, Id, Pos2, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 
 /// Whole words, and only what fits on two short lines.
 fn brief(text: &str) -> String {
@@ -40,50 +40,77 @@ enum To {
 impl App {
     pub fn home_page(&mut self, ui: &mut Ui) {
         if self.chat.is_open() {
-            return self.chat_page(ui);
+            return self.companion_page(ui);
         }
         let look = self.look;
         let ctx = ui.ctx().clone();
-        let name = self.settings.name.trim();
-        let hello = if name.is_empty() { format!("{}.", greeting()) } else { format!("{}, {name}.", greeting()) };
-        let now = Local::now();
-        let (time, date) = (now.format("%-I:%M %p").to_string(), now.format("%A %-d %B %Y").to_string());
-        // The large clock needs room beside the greeting.
-        if ui.available_width() < 780.0 * look.scale.sqrt() {
-            ui.label(RichText::new(hello).font(look.bold(30.0)).color(look.on_dark));
-            ui.label(RichText::new(format!("{time}, {date}")).font(look.bold(22.0)).color(look.on_dark));
-        } else {
-            self.greeting_and_clock(ui, &hello, time, date);
-        }
-        ui.add_space(1.0);
+        // With little room everything goes under everything else.
+        let wide = ui.available_width() > 800.0 * look.scale;
+        self.home_banner(ui, wide);
         self.home_search(ui, &ctx);
-        self.home_tiles(ui, &ctx);
-        // As many as there is room for, so that nobody has to scroll.
-        let rows = layout::rows_that_fit(ui, 62.0 * look.scale, 2, 150.0 * look.scale).min(4);
-        layout::beside(ui, &look, 330.0, 2, |ui, index| if index == 0 { self.recent_files(ui, &ctx, rows) } else { self.notices(ui, &ctx, rows) });
-    }
-
-    fn greeting_and_clock(&self, ui: &mut Ui, hello: &str, time: String, date: String) {
-        let look = self.look;
+        if !wide {
+            self.home_tiles(ui, &ctx);
+            self.today_panel(ui, &ctx, 3, 0.0);
+            return self.carry_on_with(ui, &ctx, 3);
+        }
+        let gap = ui.spacing().item_spacing.x;
+        let right = (ui.available_width() * 0.35).floor();
+        let left = ui.available_width() - right - gap;
+        let height = layout::room_left(ui, 24.0);
         ui.horizontal_top(|ui| {
-            let width = ui.available_width();
             ui.vertical(|ui| {
-                ui.set_width(width * 0.44);
-                ui.label(RichText::new(hello).font(look.bold(32.0)).color(look.on_dark));
-                widgets::words(ui, &look, "What would you like to do?");
+                ui.set_width(left);
+                self.home_tiles(ui, &ctx);
+                self.carry_on_with(ui, &ctx, if look.scale > 1.2 { 2 } else { 3 });
             });
-            ui.with_layout(Layout::top_down(Align::Max), |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                // Already very large, so it grows less than other words do.
-                let grow = 1.0 / look.scale.sqrt();
-                ui.label(RichText::new(time).font(look.bold(68.0 * grow)).color(look.on_dark));
-                // On one line, however large the writing is.
-                let size = 34.0 * grow;
-                let wide = ui.painter().layout_no_wrap(date.clone(), look.bold(size), look.on_dark).size().x;
-                let size = size * (ui.available_width() / wide).min(1.0) * if wide > ui.available_width() { 0.98 } else { 1.0 };
-                ui.label(RichText::new(date).font(look.bold(size)).color(look.on_dark));
+            let height = height.max(ui.min_rect().height());
+            ui.vertical(|ui| {
+                ui.set_width(right);
+                let rows = ((height - 130.0 * look.scale) / (66.0 * look.scale)).floor().max(2.0) as usize;
+                self.today_panel(ui, &ctx, rows, height);
             });
         });
+    }
+
+    /// The time, the greeting and the day, on the user's own picture.
+    fn home_banner(&self, ui: &mut Ui, wide: bool) {
+        let look = self.look;
+        let name = self.settings.name.trim();
+        let hello = if name.is_empty() { greeting().to_owned() } else { format!("{}, {name}", greeting()) };
+        let now = Local::now();
+        let (time, date) = (now.format("%-I:%M %p").to_string(), now.format("%A %-d %B %Y").to_string());
+        // The clock is already very large, so it grows less than other words do.
+        let grow = 1.0 / look.scale.sqrt();
+        let (clock, line) = if wide { (58.0, 28.0) } else { (40.0, 24.0) };
+        let lay = |text: &str, size: f32, room: f32| {
+            let one = |size| ui.painter().layout_no_wrap(text.to_owned(), look.bold(size), look.on_rail);
+            let words = one(size);
+            // On one line, however large the writing is.
+            if words.size().x > room { one(size * room / words.size().x * 0.98) } else { words }
+        };
+        let whole = ui.available_width();
+        let time_words = lay(&time, clock * grow, whole * 0.45);
+        let room = whole - 3.0 * 24.0 - time_words.size().x;
+        let (hello_words, date_words) = (lay(&hello, line * grow, room), lay(&date, 21.0 * grow, room));
+        let height = time_words.size().y.max(hello_words.size().y + date_words.size().y + 4.0) + if wide { 30.0 } else { 18.0 };
+        let (rect, _) = ui.allocate_exact_size(vec2(whole, height), Sense::hover());
+        let left = rect.left() + 24.0 + time_words.size().x + 24.0;
+        self.paint_banner(ui, rect, left + hello_words.size().x.max(date_words.size().x) + 40.0);
+        let place = |ui: &mut Ui, at: Pos2, text: &str, galley: std::sync::Arc<Galley>, main: bool| {
+            let area = Rect::from_min_size(at, galley.size());
+            let shown = ui.interact(area, Id::unique(("banner", main, at.y as i32)), Sense::hover());
+            shown.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+            if main {
+                shown.ctx.accesskit_node_builder(shown.id, |node| node.set_role(eframe::egui::accesskit::Role::Heading));
+            }
+            ui.painter().galley(at, galley, look.on_rail);
+        };
+        let words = hello_words.size().y + date_words.size().y + 4.0;
+        let top = rect.center().y - words / 2.0;
+        let under = top + hello_words.size().y + 4.0;
+        place(ui, pos2(left, top), &hello, hello_words, true);
+        place(ui, pos2(rect.left() + 24.0, rect.center().y - time_words.size().y / 2.0), &time, time_words, false);
+        place(ui, pos2(left, under), &date, date_words, false);
     }
 
     /// One box for everything: files, the internet, and the assistant.
@@ -114,6 +141,9 @@ impl App {
             self.carry_out(Intent::Find(search), ctx);
         } else if known || self.brain.is_connected() {
             self.request(text, ctx);
+        } else if self.chat.open {
+            // Asked of Companion, and not typed into the box for searching.
+            self.not_sure(text);
         } else {
             self.carry_out(Intent::SearchWeb(text.trim().to_owned()), ctx);
         }
@@ -151,32 +181,36 @@ impl App {
             Tile { icon: Some(Icon::Music), title: "Music", about: &playing, kind: Kind::Open },
             Tile { icon: Some(Icon::Dice), title: "Games", about: self.games_said(), kind: Kind::Open },
             Tile { icon: Some(Icon::Leaf), title: "Hobbies", about: &hobby, kind: Kind::Open },
+            Tile { icon: Some(Icon::Shield), title: "Is this a scam?", about: "Check a message", kind: Kind::Open },
         ];
-        if let Some(index) = layout::one_row(ui, &look, &tiles) {
-            let page = crate::app::MORE[index].1;
+        if let Some(index) = layout::apps(ui, &look, &tiles, (layout::room_left(ui, 146.0 * look.scale) / 2.0 - 10.0).clamp(0.0, 124.0)) {
+            let page = crate::app::MORE.get(index).map_or(Page::Scam, |more| more.1);
             self.go(page, ctx);
             self.say(format!("This is {}.", crate::app::page_name(page)));
         }
     }
 
-    fn recent_files(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context, rows: usize) {
+    /// The newest files, to go back to with one press.
+    fn carry_on_with(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context, most: usize) {
         let look = self.look;
-        let items: Vec<Item> = self.files.iter().take(rows).cloned().collect();
-        let mut open = None;
-        let mut all = false;
+        let items: Vec<Item> = self.files.iter().take(most).cloned().collect();
+        let (mut open, mut all) = (None, false);
         widgets::panel(ui, &look, |ui| {
-            widgets::ink(ui, &look, "Recent files", 24.0, true);
+            ui.spacing_mut().item_spacing.y = 8.0;
+            all = widgets::title_and_link(ui, &look, "Carry on with", "See all my files");
             if items.is_empty() {
                 let text = if self.is_looking_for_files() { "Looking through your files…" } else { "Your letters, documents and pictures will show here." };
-                widgets::ink(ui, &look, text, 20.0, false);
+                widgets::ink(ui, &look, text, 19.0, false);
             }
-            for item in &items {
-                let icon = kind_icon(Some(item.kind));
-                if widgets::row(ui, &look, icon, &item.name, &format!("{}, {}", item.folder, day(item.changed)), "Open").clicked() {
-                    open = Some(item.clone());
-                }
-            }
-            all = widgets::small(ui, &look, "See all my files", look.navigation, look.on_dark).clicked();
+            layout::blocks(ui, &look, items.len(), 170.0, most, |ui, index, width| {
+                let item = &items[index];
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    if widgets::row_with(ui, &look, kind_icon(Some(item.kind)), &item.name, &day(item.changed), "Open", false).clicked() {
+                        open = Some(item.clone());
+                    }
+                });
+            });
         });
         if let Some(item) = open {
             self.open_item(&item, ctx);
@@ -185,12 +219,17 @@ impl App {
         }
     }
 
-    /// Things that need the user, with today and tomorrow first.
-    fn notices(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context, rows: usize) {
+    /// What is on today, and anything that needs the user.
+    fn today_panel(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context, rows: usize, height: f32) {
         let look = self.look;
+        let now = intent::today();
+        let mut today: Vec<companion_core::calendar::Event> = self.days.all.on(now).into_iter().cloned().collect();
+        // What is finished goes to the end.
+        today.sort_by_key(|event| event.done.contains(&now));
+        let count = today.len();
         let mut notices: Vec<(Icon, String, String, Option<To>)> = Vec::new();
-        for (date, event) in self.days.all.coming(crate::calendar::now(), 2, 3) {
-            let day = if date == intent::today() { "Today" } else { "Tomorrow" };
+        for (date, event) in self.days.all.coming(crate::calendar::now(), 2, 6).into_iter().filter(|(date, _)| *date != now).take(2) {
+            let day = "Tomorrow";
             let about = event.time.map_or_else(|| day.to_owned(), |time| format!("{day} at {}", clock(time)));
             notices.push((sort_icon(event.sort), event.title.clone(), about, Some(To::Day(date))));
         }
@@ -214,21 +253,75 @@ impl App {
         if !self.vault.has_pin() {
             notices.push((Icon::Lock, "Choose a PIN".into(), "Keeps money and passwords private".into(), Some(To::Part(Part::Privacy))));
         }
-        let mut go = None;
+        // Tomorrow comes after anything that needs doing now.
+        notices.sort_by_key(|notice| matches!(notice.3, Some(To::Day(_))));
+        let (mut go, mut done, mut week) = (None, None, false);
+        let top = ui.cursor().top();
         widgets::panel(ui, &look, |ui| {
-            widgets::ink(ui, &look, "Notifications and upcoming", 24.0, true);
-            if notices.is_empty() {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            let said = match count {
+                0 => String::new(),
+                1 => "1 thing".to_owned(),
+                _ => format!("{count} things"),
+            };
+            widgets::title_and_note(ui, &look, "Today", &said);
+            if today.is_empty() && notices.is_empty() {
                 widgets::ink(ui, &look, "Nothing needs you today.", 20.0, false);
             }
-            for (icon, title, about, part) in notices.iter().take(rows) {
+            // Something that needs the user always has a place.
+            let events = rows.saturating_sub(notices.len().min(1)).max(1);
+            for event in today.iter().take(events) {
+                let finished = event.done.contains(&now);
+                let time = event.time.map_or_else(|| "All day".to_owned(), clock);
+                let about = if finished { format!("{time}, done") } else { time };
+                let label = if finished { "Not done" } else { "Done" };
+                let button = widgets::small_width(ui, &look, false, label) + 10.0;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    let width = ui.available_width() - button;
+                    ui.vertical(|ui| {
+                        ui.set_width(width);
+                        widgets::row(ui, &look, sort_icon(event.sort), &event.title, &about, "");
+                    });
+                    let shown = widgets::small(ui, &look, label, look.surface, look.ink);
+                    ui.ctx().accesskit_node_builder(shown.id, |node| node.set_label(format!("{label}: {}", event.title)));
+                    if shown.clicked() {
+                        done = Some((event.id, !finished));
+                    }
+                });
+            }
+            let left = rows.saturating_sub(today.len().min(events));
+            for (icon, title, about, part) in notices.iter().take(left) {
                 if widgets::row(ui, &look, *icon, title, about, if part.is_some() { "Open" } else { "" }).clicked() {
                     go = *part;
                 }
             }
-            if notices.len() > rows {
-                widgets::ink(ui, &look, &format!("{} more after these.", notices.len() - rows), 18.0, false);
+            let more = today.len().saturating_sub(events) + notices.len().saturating_sub(left);
+            if more > 0 {
+                widgets::ink(ui, &look, &format!("{more} more after these."), 17.0, false);
             }
+            // At the foot of the panel, wherever that is.
+            let link = 40.0 * look.scale;
+            ui.add_space((height - (ui.cursor().top() - top) - link - 34.0).max(0.0));
+            week = widgets::link(ui, &look, "See the whole week").clicked();
         });
+        match done {
+            Some((id, true)) => {
+                self.reminder_seen(id, now, None, true);
+                self.say("Well done. I have ticked that off.");
+            }
+            Some((id, false)) => {
+                if let Some(event) = self.days.all.events.iter_mut().find(|event| event.id == id) {
+                    event.done.remove(&now);
+                }
+                self.keep_calendar();
+                self.say("I have put that back.");
+            }
+            None => {}
+        }
+        if week {
+            return self.go(Page::Calendar, ctx);
+        }
         if let Some(part) = go {
             match part {
                 To::Part(part) => self.open_settings(part, ctx),

@@ -228,7 +228,7 @@ impl App {
         let trouble = printer.filter(|printer| !printer.ready).map(|printer| format!(" The printer needs you: {}.", printer.note.to_lowercase()));
         let text = format!("Printing “{}”.{}", job.title, trouble.unwrap_or_default());
         let (id, mut stop) = (job.id.clone(), false);
-        widgets::banner(ui, &look, look.warning, look.ink, &text, &["Stop printing"], |_| stop = true);
+        widgets::banner(ui, &look, look.alert, look.on_alert, &text, &["Stop printing"], |_| stop = true);
         if stop {
             self.printers.job = None;
             match platform::stop_printing(&id) {

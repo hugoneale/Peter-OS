@@ -70,19 +70,22 @@ pub enum Dialog {
     ForgetLearnt,
 }
 
-/// What the assistant is doing. Always shown in words.
+/// What the assistant is doing. Always shown in words, and with a shape of its own.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mood {
     Ready,
+    /// Waiting for an answer to a question.
+    Asking,
     Listening,
     Working,
     Speaking,
 }
 
 impl Mood {
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Ready => "Ready",
+            Self::Asking => "Asking",
             Self::Listening => "Listening",
             Self::Working => "Thinking",
             Self::Speaking => "Speaking",
@@ -109,7 +112,7 @@ pub struct App {
     pub files_round: u64,
     pub folders: Folders,
     background: Option<egui::TextureHandle>,
-    background_of: Option<(Background, bool, Option<PathBuf>)>,
+    background_of: Option<(Background, Option<PathBuf>)>,
     pub dialog: Option<Dialog>,
     pub ask: String,
     pub web: Web,
@@ -166,6 +169,9 @@ pub struct App {
     pub carry_on: bool,
     /// Room for what the assistant last said.
     bar_height: f32,
+    /// Everything in the list on the left, and in the assistant with its first
+    /// button before the rest, for going from one to the other with F6.
+    parts: (Vec<egui::Id>, Option<egui::Id>, Vec<egui::Id>),
     pub store: Store,
     caption: String,
     voice: Voice,
@@ -262,7 +268,8 @@ impl App {
             email: Email::default(),
             ledger_open: false,
             carry_on: false,
-            bar_height: 100.0,
+            bar_height: 74.0,
+            parts: Default::default(),
             brain: Brain::new(services, data.to_owned(), ctx),
             links: crate::links::Connections::new(store.load("links").0),
             store,
@@ -346,6 +353,8 @@ impl App {
             Mood::Speaking
         } else if self.brain.is_thinking() || self.links.is_asking() || self.scan.is_some() || self.talk.as_ref().is_some_and(|talk| !talk.ready) {
             Mood::Working
+        } else if self.dialog.is_some() || self.chat.unsure.is_some() {
+            Mood::Asking
         } else if self.is_talking() {
             Mood::Listening
         } else {
@@ -380,7 +389,9 @@ impl App {
             }
             Intent::Remember(event) => {
                 self.add_event(*event, ctx);
-                self.say("Please check that I have this right, then press Save.");
+                self.sheets.retain(|sheet| *sheet != Sheet::Event);
+                self.open_sheet(Sheet::CheckEvent);
+                self.say("Is this right?");
             }
             Intent::NewLetter => self.new_letter(ctx),
             Intent::NewWork(sort) => self.ask_for_name(sort, ctx),
@@ -465,6 +476,10 @@ impl App {
         self.close_sheets(ctx);
         self.pin = PinForm::default();
         self.page = page;
+        // Whoever is talking to Companion goes on seeing it.
+        let talking = self.is_talking();
+        self.chat.beside = page != Page::Home && (talking || self.chat.beside);
+        self.chat.open = talking && page == Page::Home;
         self.list_page = 0;
         self.web.view = View::Pages;
         self.web.logins = None;
@@ -750,6 +765,7 @@ impl App {
 
     pub fn finish_setup(&mut self, ctx: &egui::Context) {
         self.settings.setup_done = true;
+        self.chat.meeting = true;
         self.settings_changed(ctx);
     }
 
@@ -826,7 +842,7 @@ impl App {
         let screen = ctx.input(|i| i.viewport().monitor_size).unwrap_or(egui::vec2(1280.0, 760.0));
         let pressed = self.home_pressed.clone();
         // It also shows that a reminder is waiting.
-        let (icon, label, fill) = if self.days.ringing.is_empty() { (Icon::Home, "Home", look.accent) } else { (Icon::Calendar, "Reminder", YELLOW) };
+        let (icon, label, (fill, ink)) = if self.days.ringing.is_empty() { (Icon::Home, "Home", (look.accent, look.on_accent)) } else { (Icon::Calendar, "Reminder", (YELLOW, Color32::BLACK)) };
         let builder = egui::ViewportBuilder::default()
             .with_title("Companion Home button")
             .with_decorations(false)
@@ -843,9 +859,8 @@ impl App {
             egui::CentralPanel::default().frame(Frame::new().fill(fill)).show(ui, |ui| {
                 let height = ui.available_height();
                 let mut look = look;
-                look.navigation = fill;
-                look.on_dark = look.ink;
-                if widgets::navigation(ui, &look, icon, label, Some(fill), false, height).clicked() {
+                (look.rail, look.on_rail) = (fill, ink);
+                if widgets::navigation(ui, &look, icon, label, None, false, height).clicked() {
                     pressed.store(true, Ordering::Relaxed);
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
@@ -853,23 +868,41 @@ impl App {
         });
     }
 
-    /// The picture fills the window without being stretched. The farm pictures
-    /// have their gradient built in, checked to leave every word readable. Any
-    /// other picture is covered by enough colour to be safe behind words.
     fn paint_background(&self, ui: &Ui) {
-        let whole = ui.ctx().content_rect();
-        ui.painter().rect_filled(whole, 0.0, self.look.background);
-        let Some(picture) = &self.background else { return };
-        let part = widgets::crop(picture.resolution_vec2(), whole.size());
-        ui.painter().image(picture.id(), whole, part, Color32::WHITE);
-        if self.settings.background == Background::Own {
-            ui.painter().rect_filled(whole, 0.0, self.look.background.gamma_multiply(0.8));
+        ui.painter().rect_filled(ui.ctx().content_rect(), 0.0, self.look.background);
+    }
+
+    /// The user's picture across the top of Home, behind the clock. It fades into
+    /// a plain colour before it reaches any words.
+    pub fn paint_banner(&self, ui: &Ui, rect: egui::Rect, words_end: f32) {
+        let look = self.look;
+        let round = 14;
+        ui.painter().rect_filled(rect, round, look.rail);
+        if let Some(picture) = &self.background {
+            let area = egui::Rect::from_min_max(egui::pos2((words_end - 60.0).max(rect.left()).min(rect.right() - 1.0), rect.top()), rect.max);
+            if area.width() > 90.0 {
+                let part = widgets::crop(picture.resolution_vec2(), area.size());
+                egui::Image::new(picture).uv(part).corner_radius(egui::CornerRadius { nw: 0, sw: 0, ne: round, se: round }).paint_at(ui, area);
+                let mut fade = egui::Mesh::default();
+                let clear = look.rail.gamma_multiply(0.0);
+                let end = (area.left() + 60.0 + area.width() * 0.3).min(area.right());
+                for (x, colour) in [(area.left() - 1.0, look.rail), (area.left() + 60.0, look.rail), (end, clear)] {
+                    fade.colored_vertex(egui::pos2(x, rect.top()), colour);
+                    fade.colored_vertex(egui::pos2(x, rect.bottom()), colour);
+                }
+                for at in [0, 2] {
+                    fade.add_triangle(at, at + 1, at + 2);
+                    fade.add_triangle(at + 1, at + 2, at + 3);
+                }
+                ui.painter().add(egui::Shape::mesh(fade));
+            }
         }
+        ui.painter().rect_stroke(rect, round, Stroke::new(look.outline, look.rail_line), egui::StrokeKind::Inside);
     }
 
     fn load_background(&mut self, ctx: &egui::Context) {
         let settings = &self.settings;
-        let wanted = (settings.background, settings.theme == Theme::Daylight, settings.own_picture.clone());
+        let wanted = (settings.background, settings.own_picture.clone());
         if settings.theme == Theme::Strong || settings.background == Background::Plain {
             self.background = None;
             self.background_of = None;
@@ -882,9 +915,8 @@ impl App {
             let picture = image::load_from_memory(bytes).expect("the picture is part of the program").into_rgba8();
             egui::ColorImage::from_rgba_unmultiplied([picture.width() as usize, picture.height() as usize], &picture)
         };
-        let picture = match (&wanted.0, &wanted.2) {
+        let picture = match (&wanted.0, &wanted.1) {
             (Background::Own, Some(path)) => photos::read(path, 1920),
-            _ if wanted.1 => Some(farm(include_bytes!("../../../assets/background-day.jpg"))),
             _ => Some(farm(include_bytes!("../../../assets/background.jpg"))),
         };
         self.background = picture.map(|picture| ctx.load_texture("background", picture, egui::TextureOptions::LINEAR));
@@ -908,40 +940,55 @@ impl App {
         let ctx = ui.ctx().clone();
         self.fit_screen(&ctx);
         self.needs_work(&ctx);
+        self.next_part(&ctx);
         self.typing_work(&ctx);
         self.background_work(&ctx);
         let look = self.look;
         self.paint_background(ui);
         let web = self.page == Page::Internet && self.settings.setup_done;
+        let mut large_web = false;
         // The list on the left needs room for itself and for the page beside it.
-        let beside = 236.0 + 150.0 * (look.scale - 1.0).clamp(-0.2, 0.7);
+        let beside = 232.0 + 150.0 * (look.scale - 1.0).clamp(-0.2, 0.7);
         let roomy = ui.available_width() - beside > 560.0 && ui.available_height() > 480.0;
+        let mut bar = None;
         if web && self.web.large && !self.web.pages.is_empty() && self.web.view == View::Pages {
             // The page has the whole screen, with "Smaller" always at its top.
+            large_web = true;
         } else if self.settings.setup_done && !roomy {
             Panel::top("places")
                 .show_separator_line(false)
-                .frame(Frame::new().fill(look.navigation.gamma_multiply(look.panel_strength)).inner_margin(Margin::symmetric(12, 8)))
+                .frame(Frame::new().fill(look.rail).inner_margin(Margin::symmetric(12, 8)))
                 .show(ui, |ui| self.places_bar(ui));
-            self.assistant_panel(ui);
+            bar = Some(self.assistant_panel(ui));
         } else if self.settings.setup_done {
             Panel::left("navigation")
                 .exact_size(beside)
                 .resizable(false)
                 .show_separator_line(false)
-                .frame(Frame::new().fill(look.navigation.gamma_multiply(look.panel_strength)).inner_margin(Margin::symmetric(12, 14)))
-                .show(ui, |ui| self.navigation(ui));
-            self.assistant_panel(ui);
+                .frame(Frame::new().fill(look.rail).inner_margin(Margin { left: 12, right: 12, top: 12, bottom: 12 }))
+                .show(ui, |ui| self.navigation(ui, true));
+            bar = Some(self.assistant_panel(ui));
         } else {
             Panel::bottom("setup")
                 .exact_size(84.0 * look.scale)
                 .resizable(false)
                 .show_separator_line(false)
-                .frame(Frame::new().fill(look.navigation.gamma_multiply(look.panel_strength)).inner_margin(Margin::symmetric(36, 12)))
+                .frame(Frame::new().fill(look.navigation).inner_margin(Margin::symmetric(36, 12)))
                 .show(ui, |ui| self.setup_bar(ui));
         }
         if self.is_printing() {
             Panel::top("printing").show_separator_line(false).frame(Frame::new().inner_margin(Margin { left: 14, right: 12, top: 10, bottom: 0 })).show(ui, |ui| self.print_banner(ui));
+        }
+        if roomy && !large_web && self.is_beside() {
+            Panel::right("companion")
+                .exact_size((ui.available_width() * 0.36).min(380.0 * look.scale.sqrt()))
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(Frame::new().fill(look.surface).stroke(look.edge()).inner_margin(Margin::symmetric(18, 14)))
+                .show(ui, |ui| {
+                    Self::is_the_page(ui);
+                    self.companion_beside(ui);
+                });
         }
         if web {
             let margin = Margin { left: 14, right: 12, top: 10, bottom: 6 };
@@ -950,7 +997,7 @@ impl App {
                 self.internet_page(ui);
             });
         }
-        egui::CentralPanel::default().frame(Frame::new().inner_margin(Margin { left: 36, right: 12, top: 24, bottom: 8 })).show(ui, |ui| {
+        egui::CentralPanel::default().frame(Frame::new().inner_margin(Margin { left: 26, right: 2, top: 18, bottom: 6 })).show(ui, |ui| {
             if web {
                 return;
             }
@@ -966,7 +1013,7 @@ impl App {
             }
             let height = ui.available_height();
             // Each page keeps its own scroll position, starting at the top.
-            ScrollArea::vertical().id_salt((self.page as u8, self.setup_step, self.settings_part, self.devices.screen as u8, self.photos.place.clone(), self.email_place(), self.money.section, self.scam.place())).auto_shrink(false).show(ui, |ui| {
+            let shown = ScrollArea::vertical().id_salt((self.page as u8, self.setup_step, self.settings_part, self.devices.screen as u8, self.photos.place.clone(), self.email_place(), self.money.section, self.scam.place())).auto_shrink(false).show(ui, |ui| {
                 layout::page_starts(ui, height);
                 ui.set_width(ui.available_width() - 24.0);
                 if !self.settings.setup_done {
@@ -996,9 +1043,17 @@ impl App {
                     Page::Player => self.player_page(ui),
                     Page::Games => self.games_page(ui),
                 }
-                ui.add_space(4.0);
             });
+            #[cfg(test)]
+            ui.data_mut(|data| data.insert_temp(egui::Id::unique("too tall by"), shown.content_size.y - height));
+            #[cfg(not(test))]
+            let _ = shown;
         });
+        // Drawn last, so that it is also heard and reached last.
+        if let Some(area) = bar {
+            let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area).id_salt("assistant bar"));
+            self.assistant_bar(&mut inside);
+        }
         self.show_slides(&ctx);
         self.whole_film(&ctx);
         self.print_window(&ctx);
@@ -1018,126 +1073,204 @@ impl App {
         self.draw_needs(&ctx);
     }
 
-    fn assistant_panel(&mut self, ui: &mut Ui) {
+    /// Keeps its place along the bottom. Returns the room inside it.
+    fn assistant_panel(&mut self, ui: &mut Ui) -> egui::Rect {
         let look = self.look;
         // Very large writing in a small window must still leave room for the page.
-        let (least, part) = if ui.available_width() < 760.0 * look.scale { (76.0, 0.25) } else { (100.0, 0.36) };
+        let (least, part) = if ui.available_width() < 760.0 * look.scale { (76.0, 0.25) } else { (74.0, 0.36) };
         self.bar_height = self.bar_height.clamp(least * look.scale, (ui.available_height() * part).max(least * look.scale));
-        Panel::bottom("assistant")
+        let shown = Panel::bottom("assistant")
             .exact_size(self.bar_height)
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::new().fill(look.navigation.gamma_multiply(look.panel_strength)).inner_margin(Margin::symmetric(24, 12)))
-            .show(ui, |ui| self.assistant_bar(ui));
+            .frame(Frame::new().fill(look.navigation).inner_margin(Margin::symmetric(24, 12)))
+            .show(ui, |ui| ui.available_rect_before_wrap());
+        let whole = shown.response.rect;
+        ui.painter().hline(whole.x_range(), whole.top(), look.edge());
+        shown.inner
     }
 
     /// In a narrow window, in place of the list on the left.
     fn places_bar(&mut self, ui: &mut Ui) {
         let look = self.look;
         ui.horizontal_wrapped(|ui| {
-            if widgets::button(ui, &look, Some(Icon::Settings), "All places", Style::Main).clicked() {
+            let all = widgets::small_with(ui, &look, Some(Icon::Grid), "All places", look.accent, look.on_accent);
+            self.parts.0 = vec![all.id];
+            if all.clicked() {
                 self.open_sheet(Sheet::Places);
             }
-            for (icon, name, colour, dialog) in [(Icon::Power, "Turn off", look.danger, Dialog::TurnOff), (Icon::Desktop, platform::LEAVE_BUTTON, YELLOW, Dialog::ReturnToWindows)] {
-                let width = 70.0 + 13.0 * look.scale * name.len() as f32;
-                let pressed = ui.scope(|ui| {
-                    ui.set_width(width);
-                    widgets::navigation(ui, &look, icon, name, Some(colour), false, 56.0).clicked()
-                });
-                if pressed.inner {
+            let companion = widgets::small_with(ui, &look, Some(Icon::Assistant), "Ask Companion", look.navigation, look.on_dark);
+            self.parts.0.push(companion.id);
+            if companion.clicked() {
+                let ctx = ui.ctx().clone();
+                self.open_companion(false, &ctx);
+            }
+            for (icon, name, dialog) in [(Icon::Desktop, platform::LEAVE_BUTTON, Dialog::ReturnToWindows), (Icon::Power, "Turn off", Dialog::TurnOff)] {
+                let shown = widgets::small_with(ui, &look, Some(icon), name, look.navigation, look.on_dark);
+                self.parts.0.push(shown.id);
+                if shown.clicked() {
                     self.dialog = Some(dialog);
                 }
             }
         });
     }
 
-    fn navigation(&mut self, ui: &mut Ui) {
+    fn navigation(&mut self, ui: &mut Ui, roomy: bool) {
         let look = self.look;
-        ui.spacing_mut().item_spacing.y = 5.0;
-        let height = ((ui.available_height() - 16.0) / 11.0 - 5.0).clamp(36.0, 58.0);
+        self.parts.0.clear();
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let top = (44.0 * look.scale.min(1.2)).min(ui.available_height() * 0.07);
+        let (name, companion) = ui.allocate_exact_size(vec2(ui.available_width(), top), egui::Sense::click());
+        companion.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Ask Companion"));
+        ui.painter().rect_filled(name, 10.0, widgets::shade(look.rail, &companion));
+        let size = (36.0 * look.scale.min(1.2)).min(top);
+        let orb = egui::Rect::from_center_size(egui::pos2(name.left() + 8.0 + size / 2.0, name.top() + size / 2.0), egui::Vec2::splat(size * 1.8));
+        widgets::face(ui.painter(), orb, look.here, look.on_here, Mood::Ready, 0.0);
+        ui.painter().text(egui::pos2(orb.center().x + size / 2.0 + 12.0, orb.center().y), egui::Align2::LEFT_CENTER, "Companion", look.bold(20.0), look.on_rail);
+        widgets::focus_ring(ui, &look, &companion, 10.0);
+        self.parts.0.push(companion.id);
+        if companion.clicked() {
+            let ctx = ui.ctx().clone();
+            self.open_companion(roomy, &ctx);
+        }
+        let height = ((ui.available_height() - 24.0) / 11.0 - 4.0).clamp(34.0, 52.0);
         for (icon, page) in PLACES {
             self.place(ui, icon, page, height);
         }
-        ui.add_space(5.0);
+        // The ways out are kept apart, at the very bottom.
+        ui.add_space((ui.available_height() - 2.0 * (height + 4.0) - 12.0).max(4.0));
         let line = ui.available_rect_before_wrap();
-        ui.painter().hline(line.x_range(), line.top(), Stroke::new(1.0, look.accent_soft));
-        ui.add_space(5.0);
-        if widgets::navigation(ui, &look, Icon::Power, "Turn off", Some(look.danger), false, height).clicked() {
-            self.dialog = Some(Dialog::TurnOff);
-        }
-        if widgets::navigation(ui, &look, Icon::Desktop, platform::LEAVE_BUTTON, Some(YELLOW), false, height).clicked() {
-            self.dialog = Some(Dialog::ReturnToWindows);
+        ui.painter().hline(line.x_range(), line.top(), Stroke::new(look.outline, look.rail_line));
+        ui.add_space(4.0);
+        for (icon, name, dialog) in [(Icon::Desktop, platform::LEAVE_BUTTON, Dialog::ReturnToWindows), (Icon::Power, "Turn off", Dialog::TurnOff)] {
+            let shown = widgets::navigation(ui, &look, icon, name, None, false, height);
+            self.parts.0.push(shown.id);
+            if shown.clicked() {
+                self.dialog = Some(dialog);
+            }
         }
     }
 
     fn place(&mut self, ui: &mut Ui, icon: Icon, page: Page, height: f32) {
         let (look, ctx) = (self.look, ui.ctx().clone());
         // Spreadsheets and slides live inside Documents.
-        let here = self.page == page || page == Page::Documents && matches!(self.page, Page::Spreadsheets | Page::Presentations) || page == Page::Home && MORE.iter().any(|(_, more)| *more == self.page);
-        if widgets::navigation(ui, &look, icon, page_name(page), look.menu_colour(page), here, height).clicked() {
+        let here = self.page == page || page == Page::Documents && matches!(self.page, Page::Spreadsheets | Page::Presentations) || page == Page::Home && (self.page == Page::Scam || MORE.iter().any(|(_, more)| *more == self.page));
+        let shown = widgets::navigation(ui, &look, icon, page_name(page), look.menu_colour(page), here, height);
+        self.parts.0.push(shown.id);
+        if shown.clicked() {
             self.go(page, &ctx);
             self.say(format!("This is {}.", page_name(page)));
         }
     }
 
+    /// F6 goes round the three parts of every screen: the list on the left, the
+    /// page, and the assistant.
+    fn next_part(&mut self, ctx: &egui::Context) {
+        let free = self.settings.setup_done && self.dialog.is_none() && self.sheets.is_empty();
+        if !free || !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F6)) {
+            return;
+        }
+        let (list, bar) = (&self.parts.0, self.parts.1);
+        let focus = ctx.memory(|memory| memory.focused());
+        ctx.memory_mut(|memory| match focus {
+            Some(at) if list.contains(&at) => {
+                // The first thing on the page is whatever comes after the list.
+                if let Some(last) = list.last() {
+                    memory.request_focus(*last);
+                    memory.move_focus(egui::FocusDirection::Next);
+                }
+            }
+            Some(at) if Some(at) != bar && !self.parts.2.contains(&at) && bar.is_some() => {
+                if let Some(bar) = bar {
+                    memory.request_focus(bar);
+                }
+            }
+            _ => {
+                if let Some(first) = list.first() {
+                    memory.request_focus(*first);
+                }
+            }
+        });
+    }
+
     fn assistant_bar(&mut self, ui: &mut Ui) {
         let look = self.look;
+        let ctx = ui.ctx().clone();
         let mood = self.mood();
-        // Fixed columns, so long messages never push the button or clock away.
-        // With little room the buttons are lower and the clock is left out, so that
-        // there is still space to read.
-        let tight = ui.available_width() < 760.0 * look.scale;
-        let press = |ui: &mut Ui, label: &str, style: Style| {
-            if tight {
-                let fill = if style == Style::Main { (look.accent, look.ink) } else { (look.navigation, look.on_dark) };
-                widgets::small(ui, &look, label, fill.0, fill.1).clicked()
-            } else {
-                widgets::button(ui, &look, None, label, style).clicked()
+        // Fixed columns, so long messages never push the buttons or clock away.
+        // With little room the clock and Say it again are left out, so that there
+        // is still space to read.
+        let tight = ui.available_width() < 800.0 * look.scale;
+        let speaking = self.is_speaking() || self.aloud.is_reading();
+        let mut buttons: Vec<(Option<Icon>, &str, bool)> = Vec::new();
+        if speaking {
+            buttons.push((None, "Stop speaking", true));
+        } else {
+            buttons.push((Some(Icon::Speaker), "Read this page", false));
+            if !tight {
+                buttons.push((None, "Say it again", false));
             }
-        };
-        let (button, clock) = if tight { (145.0 * look.scale, 0.0) } else { (292.0 * look.scale, 104.0 * look.scale) };
-        let talk = if !self.can_talk() { 0.0 } else if tight { 92.0 * look.scale } else if self.is_talking() { 128.0 * look.scale } else { 94.0 * look.scale };
+        }
+        // Companion's own page has a much larger one.
+        let has_own = self.on_stage() && !self.is_talking() && !self.chat.meeting && self.chat.turns.is_empty();
+        if self.can_talk() && !has_own && !self.chat.meeting {
+            buttons.push((Some(Icon::Microphone), if self.is_talking() { "End talk" } else { "Talk" }, !speaking));
+        }
+        let gap = 10.0;
+        ui.spacing_mut().item_spacing.x = gap;
+        let wide = |ui: &Ui| buttons.iter().map(|(icon, label, _)| widgets::small_width(ui, &look, icon.is_some() && !tight, label) + gap).sum::<f32>();
+        let (buttons_wide, clock) = (wide(ui), if tight { 0.0 } else { 104.0 * look.scale });
         let height = ui.available_height();
-        let text = ui.available_width() - button - talk - clock - 3.0 * ui.spacing().item_spacing.x - 14.0;
-        let column = Layout::top_down(Align::Min);
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(vec2(text, height), column, |ui| {
+        let orb = if tight { 0.0 } else { (44.0 * look.scale.min(1.25)).min(height) };
+        let text = ui.available_width() - buttons_wide - clock - orb - 3.0 * gap;
+        let mut pressed = None;
+        ui.horizontal_centered(|ui| {
+            if orb > 0.0 {
+                let (area, _) = ui.allocate_exact_size(egui::Vec2::splat(orb), egui::Sense::hover());
+                widgets::face(ui.painter(), area.expand(orb * 0.18), look.accent, look.on_accent, mood, ui.input(|i| i.time) as f32);
+            }
+            ui.allocate_ui_with_layout(vec2(text, height), Layout::top_down(Align::Min), |ui| {
                 ui.set_min_width(text);
-                ui.spacing_mut().item_spacing.y = 2.0;
-                let state = format!("Your assistant: {}", mood.label());
-                ui.label(RichText::new(state).font(look.bold(17.0)).color(look.accent_words));
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.label(RichText::new(format!("Companion: {}", mood.label())).font(look.bold(17.0)).color(look.accent_words));
                 // The bar grows for long answers, and very long ones can be scrolled.
-                let used = ui.min_rect().height() + 4.0;
-                let words = ScrollArea::vertical().id_salt("caption").max_height(height - used).show(ui, |ui| {
-                    ui.label(RichText::new(&self.caption).font(look.text(19.0)).color(look.on_dark))
+                let used = ui.min_rect().height() + 2.0;
+                let words = ScrollArea::vertical().id_salt("caption").max_height((height - used).max(20.0)).show(ui, |ui| {
+                    // What is already written large is not written twice. It is still announced.
+                    let shown = if self.on_stage() && !self.chat.turns.is_empty() && self.chat.unsure.is_none() && !self.is_talking() {
+                        "My answer is above."
+                    } else if self.is_beside() && !tight {
+                        "My answer is beside the page."
+                    } else {
+                        self.caption.as_str()
+                    };
+                    let shown = ui.label(RichText::new(shown).font(look.text(19.0)).color(look.on_dark));
+                    shown.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &self.caption));
+                    shown
                 });
                 self.bar_height = 24.0 + used + words.content_size.y + 2.0;
-                let words = words.inner;
                 // Screen readers announce each new message by themselves.
-                ui.ctx().accesskit_node_builder(words.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                ui.ctx().accesskit_node_builder(words.inner.id, |node| node.set_live(egui::accesskit::Live::Polite));
             });
-            ui.allocate_ui_with_layout(vec2(button, height), Layout::right_to_left(Align::Min), |ui| {
-                ui.set_min_size(vec2(button, height));
-                self.voice_buttons(ui, tight);
-            });
-            ui.allocate_ui_with_layout(vec2(talk, height), Layout::top_down(Align::Max), |ui| {
-                ui.set_min_size(vec2(talk, height));
-                let ctx = ui.ctx().clone();
-                if !self.can_talk() {
-                    // Nothing goes here.
-                } else if self.is_talking() {
-                    if press(ui, "End talk", Style::Main) {
-                        self.end_talking("Goodbye. Press Talk whenever you need me.");
-                    }
-                } else if press(ui, "Talk", Style::Main) {
-                    self.start_talking(&ctx);
+            self.parts.2.clear();
+            for (index, (icon, label, main)) in buttons.iter().enumerate() {
+                let (fill, ink) = look.accent_if(*main);
+                let shown = widgets::small_with(ui, &look, icon.filter(|_| !tight), label, fill, ink);
+                self.parts.2.push(shown.id);
+                if index == 0 {
+                    self.parts.1 = Some(shown.id);
                 }
-            });
+                if shown.clicked() {
+                    pressed = Some(*label);
+                }
+            }
             if tight {
                 return;
             }
-            ui.allocate_ui_with_layout(vec2(clock, height), column, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
+            ui.allocate_ui_with_layout(vec2(clock, height), Layout::top_down(Align::Max), |ui| {
+                ui.set_min_width(clock);
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.add_space(((height - if self.battery.is_some() { 48.0 } else { 26.0 } * look.scale) / 2.0).max(0.0));
                 // Home has a much larger clock of its own.
                 if self.page != Page::Home || !self.settings.setup_done {
                     let time = Local::now().format("%-I:%M %p").to_string();
@@ -1150,11 +1283,19 @@ impl App {
                         (_, true) => "Charging".to_owned(),
                         _ => format!("Battery {}%", battery.percent),
                     };
-                    let colour = if low { look.warning } else { look.on_dark_soft };
-                    ui.label(RichText::new(text).font(look.text(16.0)).color(colour));
+                    let (font, colour) = if low { (look.bold(16.0), look.danger_words) } else { (look.text(16.0), look.on_dark_soft) };
+                    ui.label(RichText::new(text).font(font).color(colour));
                 }
             });
         });
+        match pressed {
+            Some("Stop speaking") => self.stop_reading(),
+            Some("Read this page") => self.read_screen(&ctx),
+            Some("Say it again") => self.read_aloud(self.caption()),
+            Some("End talk") => self.end_talking("Goodbye. Press Talk whenever you need me."),
+            Some("Talk") => self.start_talking(&ctx),
+            _ => {}
+        }
     }
 
     fn dialog(&mut self, ctx: &egui::Context) {
@@ -1295,32 +1436,52 @@ impl App {
             Tone::Yellow => (YELLOW, Color32::BLACK, Some(Icon::Desktop)),
             Tone::Red => (look.danger, Color32::WHITE, Some(Icon::Power)),
         };
-        let frame = Frame::new().fill(fill).stroke(Stroke::new(5.0, ink)).corner_radius(18).inner_margin(Margin::same(34));
+        let frame = Frame::new().fill(fill).stroke(if tone == Tone::Calm { Stroke::new(3.0, look.accent_words) } else { Stroke::new(5.0, ink) }).corner_radius(18).inner_margin(Margin::same(30));
         let big = tone != Tone::Calm;
+        // Questions about what Companion may do are asked by its face, with
+        // what it promises in lines of their own.
+        let face = match dialog {
+            Dialog::LookIn(_) | Dialog::Share { .. } | Dialog::UseLink { .. } | Dialog::KnowFaces => Some("I need a yes from you"),
+            Dialog::AddMoney { .. } => Some("Is this right?"),
+            Dialog::SearchWeb(_) => Some("Asking"),
+            _ => None,
+        };
+        let promises: &[&str] = match dialog {
+            Dialog::LookIn(_) if !self.chat.looking.as_ref().is_some_and(crate::chat::Looking::is_for_ai) => &["Only to answer this one question", "It stays on this computer", "It is locked again straight afterwards"],
+            _ => &[],
+        };
         let modal = egui::Modal::new(egui::Id::unique("question")).frame(frame).backdrop_color(Color32::from_black_alpha(200)).show(ctx, |ui| {
-            ui.set_width(if big { 760.0 } else { 560.0 });
+            ui.set_width((if big || face.is_some() { 760.0f32 } else { 620.0 }).min(ctx.content_rect().width() - 90.0));
+            if let Some(word) = face {
+                crate::pages::companion::asking(ui, &look, word);
+            }
             ui.horizontal(|ui| {
                 if let Some(icon) = icon {
                     let (area, _) = ui.allocate_exact_size(egui::Vec2::splat(72.0), egui::Sense::hover());
                     icon.paint(ui.painter(), area, ink);
                 }
-                let size = if big { 38.0 } else { 28.0 };
+                let size = if big { 38.0 } else if face.is_some() { 32.0 } else { 28.0 };
                 ui.add(egui::Label::new(RichText::new(title).font(look.bold(size)).color(ink)).wrap());
             });
-            ui.label(RichText::new(&text).font(look.text(if big { 24.0 } else { 20.0 })).color(ink));
-            ui.add_space(8.0);
-            for (index, (label, style)) in choices.iter().enumerate() {
-                let style = match (tone, style) {
-                    // White on white would hide the button, so plain ones are outlined.
-                    (Tone::Calm, Style::Plain) => Style::Outline,
-                    (Tone::Calm, style) => *style,
-                    (Tone::Yellow, Style::Main) => Style::Bold,
-                    _ => Style::Plain,
-                };
-                if widgets::button(ui, &look, None, label, style).clicked() {
-                    picked = Some(index);
-                }
+            if promises.is_empty() {
+                ui.label(RichText::new(&text).font(look.text(if big { 24.0 } else { 20.0 })).color(ink));
+            } else {
+                ui.label(RichText::new(format!("You asked: “{}”", self.chat.turns.iter().rev().find(|turn| turn.mine).map_or("", |turn| turn.text.as_str()))).font(look.text(20.0)).color(ink));
+                crate::pages::companion::ticks(ui, &look, promises);
             }
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                for (index, (label, style)) in choices.iter().enumerate() {
+                    let style = match (tone, style) {
+                        (Tone::Calm, style) => *style,
+                        (Tone::Yellow, Style::Main) => Style::Bold,
+                        _ => Style::Plain,
+                    };
+                    if widgets::button(ui, &look, None, label, style).clicked() {
+                        picked = Some(index);
+                    }
+                }
+            });
         });
         if modal.should_close() {
             picked = Some(choices.len() - 1);

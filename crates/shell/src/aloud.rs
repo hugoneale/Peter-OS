@@ -1,7 +1,7 @@
 //! Reads any screen out loud, one piece at a time, with the place marked. It uses
 //! what the screen says about itself, so it works everywhere, websites included.
 
-use crate::{app::App, needs::{self, Helper, Line}, widgets};
+use crate::{app::App, needs::{self, Helper, Line}};
 use companion_core::settings::Steady;
 use eframe::egui::{self, Context, Key, Rect, StrokeKind, accesskit::NodeId};
 use std::time::{Duration, Instant};
@@ -193,24 +193,5 @@ impl App {
     pub fn is_the_page(ui: &egui::Ui) {
         let id = ui.unique_id().accesskit_id();
         ui.ctx().with_plugin(|helper: &mut Helper| helper.page = Some(id));
-    }
-
-    /// Say it again and Read this page, side by side.
-    pub fn voice_buttons(&mut self, ui: &mut egui::Ui, tight: bool) {
-        let look = self.look;
-        let ctx = ui.ctx().clone();
-        let press = |ui: &mut egui::Ui, label: &str| widgets::small(ui, &look, label, look.navigation, look.on_dark).clicked();
-        if self.is_speaking() || self.aloud.is_reading() {
-            if widgets::small(ui, &look, "Stop speaking", look.accent, look.ink).clicked() {
-                self.stop_reading();
-            }
-            return;
-        }
-        if !tight && press(ui, "Say it again") {
-            self.read_aloud(self.caption());
-        }
-        if press(ui, "Read this page") {
-            self.read_screen(&ctx);
-        }
     }
 }

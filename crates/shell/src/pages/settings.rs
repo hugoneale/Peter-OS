@@ -86,8 +86,8 @@ impl Choices {
 }
 
 const THEMES: [(&str, &str, Theme); 3] = [
-    ("Evening", "Dark blue with light writing. Restful for the eyes", Theme::Evening),
     ("Daylight", "Light and airy with dark writing", Theme::Daylight),
+    ("Evening", "Dark blue with light writing. Restful for the eyes", Theme::Evening),
     ("Strong contrast", "Black and white, with clear edges", Theme::Strong),
 ];
 const LETTERS: [(&str, &str, Lettering); 3] = [
@@ -250,27 +250,33 @@ impl App {
         self.settings_part = Some(part);
     }
 
+    /// The name of a part of Settings, with the way back. Returns whether to go back.
+    fn settings_header(&mut self, ui: &mut Ui, part: Part) -> bool {
+        let look = self.look;
+        let about = if part == Part::Assistant { "You don't need an AI." } else { Part::ALL.iter().find(|one| one.0 == part).map_or("", |one| one.3) };
+        widgets::header(ui, &look, part.title(), about, |ui| {
+            if part == Part::Assistant {
+                self.ai_answers(ui);
+            }
+            widgets::small_with(ui, &look, Some(Icon::Back), "Back to Settings", look.navigation, look.on_dark).clicked()
+        })
+    }
+
     pub fn settings_page(&mut self, ui: &mut Ui) {
         let look = self.look;
         if let Some(part) = self.settings_part {
             if self.pin.is_showing_code() {
                 widgets::heading(ui, &look, part.title());
-            } else if widgets::heading_with_back(ui, &look, part.title(), 34.0, "Back to Settings") {
+            } else if self.settings_header(ui, part) {
                 self.settings_part = None;
                 self.pin = Default::default();
             }
             return self.settings_part_page(ui, part);
         }
-        widgets::heading(ui, &look, "Settings");
-        widgets::words(ui, &look, "Choose what you would like to change. Changes are saved for you.");
+        widgets::header(ui, &look, "Settings", "Choose what you would like to change. Changes are saved for you.", |_| ());
         let tiles = Part::ALL.map(|(_, icon, title, about)| Tile { icon: Some(icon), title, about, kind: Kind::Open });
-        if let Some(index) = layout::tiles(ui, &look, 260.0, 4, &tiles) {
+        if let Some(index) = layout::filled(ui, &look, 380.0, 3, &tiles, 8.0, 130.0) {
             self.settings_part = Some(Part::ALL[index].0);
-        }
-        ui.add_space(8.0);
-        let label = format!("Go back to {}", platform::NORMAL_DESKTOP);
-        if widgets::button(ui, &look, None, &label, Style::Plain).clicked() {
-            self.dialog = Some(Dialog::ReturnToWindows);
         }
     }
 
@@ -369,7 +375,7 @@ impl App {
                     let part = download.progress();
                     let text = if part > 0.995 { "Nearly ready. Unpacking…".to_owned() } else { format!("{:.0}% has arrived", part * 100.0) };
                     widgets::ink(ui, &look, &text, 20.0, true);
-                    ui.add(ProgressBar::new(part).desired_height(22.0).fill(look.good));
+                    ui.add(ProgressBar::new(part).desired_height(22.0).fill(look.accent));
                 } else if widgets::button(ui, &look, Some(Icon::Speaker), "Get the realistic voice", Style::Main).clicked() {
                     self.get_voice(&ctx);
                 }

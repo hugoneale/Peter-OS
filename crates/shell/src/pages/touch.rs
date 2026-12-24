@@ -159,18 +159,11 @@ impl App {
             }
             leave = widgets::button(ui, &look, None, "Stop without saving", Style::Outline).clicked();
         });
-        ui.horizontal_wrapped(|ui| {
-            for tool in Tool::ALL {
-                let on = touch.tool == tool;
-                let words = if on { format!("• {}", tool.name()) } else { tool.name().to_owned() };
-                let shown = widgets::small(ui, &look, &words, if on { look.surface } else { look.navigation }, if on { look.ink } else { look.on_dark });
-                shown.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, tool.name()));
-                if shown.clicked() {
-                    touch.tool = tool;
-                    touch.frame = touch.changes.keep;
-                }
-            }
-        });
+        let tools = Tool::ALL.map(|tool| (tool.name(), touch.tool == tool));
+        if let Some(index) = widgets::segments(ui, &look, Role::RadioButton, &tools) {
+            touch.tool = Tool::ALL[index];
+            touch.frame = touch.changes.keep;
+        }
         controls(ui, &look, touch, &mut said);
         if touch.failed {
             widgets::words(ui, &look, "I can't change this kind of picture.");
@@ -220,7 +213,7 @@ fn controls(ui: &mut Ui, look: &crate::theme::Look, touch: &mut Touch, said: &mu
                     move_side(&mut touch.frame, side, to);
                 }
             }
-            if touch.frame != touch.changes.keep && widgets::small(ui, look, "Cut it here", look.accent, look.ink).clicked() {
+            if touch.frame != touch.changes.keep && widgets::small(ui, look, "Cut it here", look.accent, look.on_accent).clicked() {
                 let frame = touch.frame;
                 touch.change(|changes| changes.keep = frame);
                 touch.tool = Tool::Light;
@@ -232,7 +225,7 @@ fn controls(ui: &mut Ui, look: &crate::theme::Look, touch: &mut Touch, said: &mu
         }
         Tool::Light => {
             let on = touch.changes.better;
-            if widgets::small(ui, look, if on { "As it was" } else { "Make it better for me" }, look.accent, look.ink).clicked() {
+            if widgets::small(ui, look, if on { "As it was" } else { "Make it better for me" }, look.accent, look.on_accent).clicked() {
                 touch.change(|changes| changes.better ^= true);
             }
             for (name, by) in [("Brighter", 1), ("Darker", -1)] {

@@ -80,10 +80,10 @@ impl App {
             ui.add_space(12.0);
             if online.has_wifi && online.wifi_on {
                 let looking = self.around.is_looking();
-                if widgets::small(ui, &look, if looking { "Looking…" } else { "Look for networks" }, look.accent, look.ink).clicked() && !looking {
+                if widgets::small(ui, &look, if looking { "Looking…" } else { "Look for networks" }, look.accent, look.on_accent).clicked() && !looking {
                     self.look_for_networks(&ctx);
                 }
-            } else if online.has_wifi && widgets::small(ui, &look, "Switch the Wi-Fi on", look.accent, look.ink).clicked() {
+            } else if online.has_wifi && widgets::small(ui, &look, "Switch the Wi-Fi on", look.accent, look.on_accent).clicked() {
                 match companion_platform::switch_wifi(true) {
                     Ok(()) => {
                         self.around.ask_again();

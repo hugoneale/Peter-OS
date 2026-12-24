@@ -3,25 +3,49 @@ use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId,
 use std::sync::Arc;
 
 /// Colours and sizes for the current settings. Every text and background pair
-/// used together has a contrast of at least 7 to 1 for body text.
+/// used together has a contrast of at least 7 to 1.
 #[derive(Clone, Copy)]
 pub struct Look {
+    /// Behind everything.
     pub background: Color32,
+    /// Buttons that are not the main one, and the bar at the bottom.
     pub navigation: Color32,
     pub surface: Color32,
+    /// A quieter part of a panel.
     pub ink: Color32,
     pub ink_soft: Color32,
+    /// Words on the background and on ordinary buttons.
     pub on_dark: Color32,
     pub on_dark_soft: Color32,
+    /// The main button, and whatever is chosen.
     pub accent: Color32,
-    /// The accent as words on the background.
+    pub on_accent: Color32,
+    /// The accent as words and pictures.
     pub accent_words: Color32,
+    /// The accent as a quiet fill, with ordinary words on it.
+    pub accent_faint: Color32,
+    /// The edges of things that can be pressed.
     pub accent_soft: Color32,
+    /// The edges of things that can't.
+    pub line: Color32,
     pub good: Color32,
+    /// The ring around whatever the keyboard is on.
     pub warning: Color32,
+    /// News that should not be missed.
+    pub alert: Color32,
+    pub on_alert: Color32,
+    /// Always with white words on it.
     pub danger: Color32,
-    /// How solid the panels are over the background picture.
-    pub panel_strength: f32,
+    pub danger_words: Color32,
+    pub danger_faint: Color32,
+    /// The list on the left.
+    pub rail: Color32,
+    pub on_rail: Color32,
+    pub rail_line: Color32,
+    /// The place in the list that is open.
+    pub here: Color32,
+    pub on_here: Color32,
+    /// How wide the edges of panels are.
     pub outline: f32,
     pub scale: f32,
     /// How much room is left between things, where 1 is usual.
@@ -29,24 +53,39 @@ pub struct Look {
     menu: MenuColours,
 }
 
+const fn rgb(colour: u32) -> Color32 {
+    Color32::from_rgb((colour >> 16) as u8, (colour >> 8) as u8, colour as u8)
+}
+
 impl Look {
     pub fn new(settings: &Settings) -> Self {
-        let normal = Self {
-            background: Color32::from_rgb(11, 23, 48),
-            navigation: Color32::from_rgb(17, 33, 65),
-            surface: Color32::from_rgb(250, 246, 238),
-            ink: Color32::from_rgb(20, 29, 43),
-            ink_soft: Color32::from_rgb(62, 73, 89),
-            on_dark: Color32::from_rgb(250, 248, 243),
-            on_dark_soft: Color32::from_rgb(200, 212, 230),
-            accent: Color32::from_rgb(98, 208, 197),
-            accent_words: Color32::from_rgb(98, 208, 197),
-            accent_soft: Color32::from_rgb(91, 127, 168),
-            good: Color32::from_rgb(24, 92, 58),
-            warning: Color32::from_rgb(244, 187, 78),
-            danger: Color32::from_rgb(146, 24, 28),
-            panel_strength: 0.86,
-            outline: 0.0,
+        let day = Self {
+            background: rgb(0xeef0ee),
+            navigation: Color32::WHITE,
+            surface: Color32::WHITE,
+            ink: rgb(0x131f2e),
+            ink_soft: rgb(0x3b4858),
+            on_dark: rgb(0x131f2e),
+            on_dark_soft: rgb(0x3b4858),
+            accent: rgb(0x0a4f4c),
+            on_accent: Color32::WHITE,
+            accent_words: rgb(0x0a4f4c),
+            accent_faint: rgb(0xdcefec),
+            accent_soft: rgb(0x6b7886),
+            line: rgb(0xc3cbd1),
+            good: rgb(0x17543a),
+            warning: rgb(0xd97800),
+            alert: rgb(0xffe08a),
+            on_alert: rgb(0x131f2e),
+            danger: rgb(0x8c1519),
+            danger_words: rgb(0x8c1519),
+            danger_faint: rgb(0xfbe6e4),
+            rail: rgb(0x10233c),
+            on_rail: Color32::WHITE,
+            rail_line: rgb(0x33496a),
+            here: Color32::WHITE,
+            on_here: rgb(0x10233c),
+            outline: 1.0,
             scale: settings.text_scale,
             gap: match settings.spacing {
                 Spacing::Close => 0.65,
@@ -56,35 +95,74 @@ impl Look {
             menu: settings.menu,
         };
         match settings.theme {
-            Theme::Evening => normal,
-            Theme::Daylight => Self {
-                background: Color32::from_rgb(244, 239, 229),
-                navigation: Color32::from_rgb(252, 249, 243),
-                surface: Color32::WHITE,
-                on_dark: Color32::from_rgb(20, 29, 43),
-                on_dark_soft: Color32::from_rgb(44, 54, 68),
-                accent_words: Color32::from_rgb(6, 78, 74),
-                accent_soft: Color32::from_rgb(70, 96, 122),
-                warning: Color32::from_rgb(176, 84, 0),
-                ..normal
+            Theme::Daylight => day,
+            Theme::Evening => Self {
+                background: rgb(0x0d1828),
+                navigation: rgb(0x17273c),
+                surface: rgb(0x17273c),
+                ink: rgb(0xf8fafc),
+                ink_soft: rgb(0xcbd6e3),
+                on_dark: rgb(0xf8fafc),
+                on_dark_soft: rgb(0xcbd6e3),
+                accent: rgb(0x7adccf),
+                on_accent: rgb(0x08231f),
+                accent_words: rgb(0x7adccf),
+                accent_faint: rgb(0x173f47),
+                accent_soft: rgb(0x8397b0),
+                line: rgb(0x354963),
+                good: rgb(0xa5e3bb),
+                warning: rgb(0xffc24b),
+                danger_words: rgb(0xffc4bf),
+                danger_faint: rgb(0x4d2229),
+                rail: rgb(0x0a1321),
+                rail_line: rgb(0x2a3c55),
+                here: rgb(0xdff5f1),
+                ..day
             },
             Theme::Strong => Self {
                 background: Color32::BLACK,
                 navigation: Color32::BLACK,
-                surface: Color32::WHITE,
-                ink: Color32::BLACK,
-                ink_soft: Color32::BLACK,
+                surface: Color32::BLACK,
+                ink: Color32::WHITE,
+                ink_soft: Color32::WHITE,
                 on_dark: Color32::WHITE,
                 on_dark_soft: Color32::WHITE,
-                accent: Color32::from_rgb(120, 240, 225),
-                accent_words: Color32::from_rgb(120, 240, 225),
+                accent: rgb(0xffe100),
+                on_accent: Color32::BLACK,
+                accent_words: rgb(0xffe100),
+                accent_faint: Color32::BLACK,
                 accent_soft: Color32::WHITE,
-                panel_strength: 1.0,
+                line: Color32::WHITE,
+                good: Color32::WHITE,
+                warning: rgb(0x00e5ff),
+                alert: Color32::WHITE,
+                on_alert: Color32::BLACK,
+                danger_words: Color32::WHITE,
+                danger_faint: Color32::BLACK,
+                rail: Color32::BLACK,
+                rail_line: Color32::WHITE,
+                here: rgb(0xffe100),
+                on_here: Color32::BLACK,
                 outline: 2.0,
                 menu: MenuColours::Plain,
-                ..normal
+                ..day
             },
         }
+    }
+
+    /// Fill and words for something that may be chosen.
+    pub fn accent_if(&self, on: bool) -> (Color32, Color32) {
+        if on { (self.accent, self.on_accent) } else { (self.surface, self.ink) }
+    }
+
+    /// Around a panel.
+    pub fn edge(&self) -> Stroke {
+        Stroke::new(self.outline, self.line)
+    }
+
+    /// Around something that can be pressed.
+    pub fn press_edge(&self) -> Stroke {
+        Stroke::new(self.outline.max(1.5), self.accent_soft)
     }
 
     /// The colour of one item in the list on the left. Each was checked to keep
@@ -138,10 +216,10 @@ impl Look {
             style.visuals.panel_fill = look.background;
             style.visuals.window_fill = look.surface;
             style.visuals.override_text_color = None;
-            style.visuals.selection.bg_fill = Color32::from_rgb(160, 215, 208);
+            style.visuals.selection.bg_fill = if light { rgb(0xa0d7d0) } else { rgb(0x2b6f7a) };
             style.visuals.selection.stroke = Stroke::new(3.0, look.ink);
             style.visuals.text_cursor.stroke = Stroke::new(3.0, look.ink);
-            style.visuals.text_edit_bg_color = Some(Color32::WHITE);
+            style.visuals.text_edit_bg_color = Some(look.surface);
         });
     }
 }

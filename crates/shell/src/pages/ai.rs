@@ -7,11 +7,33 @@ use crate::{
 };
 use companion_ai::Service;
 use companion_platform as platform;
-use eframe::egui::{Align2, Color32, Context, Event, Rect, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, ViewportCommand, pos2, vec2};
+use eframe::egui::{Align2, Color32, ColorImage, TextureFilter, TextureHandle, TextureOptions, CornerRadius, Context, Event, Rect, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, ViewportCommand, pos2, vec2};
 use std::time::{Duration, Instant};
 
-/// A colour that goes with each company. The companies ask others not to use
-/// their logos without permission, so a tile has the first letter of the name.
+/// The company's own mark, only to show which company a tile is for. Services
+/// that a helper has added have none, and show the first letter of their name.
+fn mark(ctx: &Context, id: &str) -> Option<TextureHandle> {
+    let bytes: &[u8] = match id {
+        "groq" => include_bytes!("../../assets/companies/groq.png"),
+        "chatgpt" | "openai" => include_bytes!("../../assets/companies/openai.png"),
+        "claude" => include_bytes!("../../assets/companies/claude.png"),
+        "gemini" => include_bytes!("../../assets/companies/gemini.png"),
+        "openrouter" => include_bytes!("../../assets/companies/openrouter.png"),
+        "ollama" => include_bytes!("../../assets/companies/ollama.png"),
+        _ => return None,
+    };
+    let place = eframe::egui::Id::unique(("mark of", id));
+    if let Some(known) = ctx.data(|data| data.get_temp::<TextureHandle>(place)) {
+        return Some(known);
+    }
+    let picture = image::load_from_memory(bytes).ok()?.into_rgba8();
+    let picture = ColorImage::from_rgba_unmultiplied([picture.width() as usize, picture.height() as usize], &picture);
+    let texture = ctx.load_texture(format!("mark of {id}"), picture, TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear)));
+    ctx.data_mut(|data| data.insert_temp(place, texture.clone()));
+    Some(texture)
+}
+
+/// A colour that goes with each company.
 fn colour(id: &str) -> Color32 {
     match id {
         "groq" => Color32::from_rgb(240, 120, 80),
@@ -27,6 +49,7 @@ fn colour(id: &str) -> Color32 {
 
 /// What a company's tile says and offers.
 struct Company<'a> {
+    id: &'a str,
     name: &'a str,
     about: &'a str,
     colour: Color32,
@@ -42,43 +65,50 @@ impl Company<'_> {
     fn height(ui: &Ui, look: &Look, width: f32, list: &[Company]) -> f32 {
         let about = |one: &Company| ui.painter().layout(one.about.to_owned(), look.text(16.0), look.ink, width - 92.0).size().y;
         let head = list.iter().map(about).fold(0.0, f32::max) + 27.0 * look.scale;
-        12.0 + head.max(48.0) + 6.0 + 24.0 * look.scale + 6.0 + (18.0 * look.scale * 1.3 + 18.0).max(44.0) + 12.0
+        20.0 + head.max(48.0) + 6.0 + 24.0 * look.scale + 6.0 + (18.0 * look.scale * 1.3 + 18.0).max(44.0) + 12.0
     }
 
     fn show(&self, ui: &mut Ui, look: &Look, size: Vec2) -> Option<usize> {
         let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
         let state = format!("{}. {}. {}. {}", self.name, self.about, self.state, if self.chosen { "Chosen" } else { "Not chosen" });
         response.widget_info(|| eframe::egui::WidgetInfo::labeled(Role::Label, true, &state));
-        let plain = look.outline > 0.0;
-        let fill = if plain { look.surface } else { look.surface.lerp_to_gamma(self.colour, 0.16) };
-        let edge = if self.chosen { Stroke::new(4.0, look.good) } else { Stroke::new(if plain { 2.0 } else { 1.0 }, if plain { look.ink } else { self.colour }) };
-        ui.painter().rect(rect, 14.0, fill, edge, StrokeKind::Inside);
-        let badge = Rect::from_min_size(rect.min + vec2(14.0, 12.0), Vec2::splat(46.0));
-        ui.painter().rect(badge, 12.0, look.surface.lerp_to_gamma(self.colour, 0.6), Stroke::new(1.5, look.ink_soft), StrokeKind::Inside);
-        ui.painter().text(badge.center(), Align2::CENTER_CENTER, self.name.chars().next().unwrap_or('?'), eframe::egui::FontId::new(28.0, look.bold(1.0).family), Color32::from_rgb(20, 29, 43));
+        // The company's own colour is only a band along the top.
+        let edge = if self.chosen { Stroke::new(4.0, look.accent_words) } else { look.edge() };
+        ui.painter().rect(rect, 14.0, look.surface, edge, StrokeKind::Inside);
+        let band = Rect::from_min_size(rect.min, vec2(rect.width(), 7.0));
+        let round = CornerRadius { nw: 14, ne: 14, sw: 0, se: 0 };
+        ui.painter().rect_filled(band, round, if self.chosen { look.accent_words } else { self.colour });
+        let badge = Rect::from_min_size(rect.min + vec2(16.0, 18.0), Vec2::splat(46.0));
+        ui.painter().rect_filled(badge, 11.0, Color32::WHITE.lerp_to_gamma(self.colour, 0.72));
+        let ink = Color32::from_rgb(20, 29, 43);
+        if let Some(mark) = mark(ui.ctx(), self.id) {
+            ui.painter().image(mark.id(), badge.shrink(9.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), ink);
+        } else {
+            ui.painter().text(badge.center(), Align2::CENTER_CENTER, self.name.chars().next().unwrap_or('?'), eframe::egui::FontId::new(28.0, look.bold(1.0).family), ink);
+        }
         let left = badge.right() + 14.0;
         let room = rect.right() - left - 14.0;
         let name = ui.painter().layout(self.name.to_owned(), look.bold(21.0), look.ink, room);
         let about = ui.painter().layout(self.about.to_owned(), look.text(16.0), look.ink_soft, room);
-        let below = rect.top() + 12.0 + name.size().y;
-        ui.painter().galley(pos2(left, rect.top() + 12.0), name, look.ink);
+        let below = rect.top() + 18.0 + name.size().y;
+        ui.painter().galley(pos2(left, rect.top() + 18.0), name, look.ink);
         ui.painter().galley(pos2(left, below), about, look.ink_soft);
         // The sign is a tick or an empty ring, so it never rests on colour alone.
         let tall = (18.0 * look.scale * 1.3 + 18.0).max(44.0);
         let row = rect.bottom() - 12.0 - tall - 6.0 - 12.0 * look.scale;
         let sign = Rect::from_center_size(pos2(rect.left() + 25.0, row), Vec2::splat(18.0));
         if self.connected {
-            ui.painter().circle_filled(sign.center(), 10.0, look.good);
-            Icon::Tick.paint(ui.painter(), sign.shrink(4.0), Color32::WHITE);
+            ui.painter().circle_filled(sign.center(), 10.0, look.accent);
+            Icon::Tick.paint(ui.painter(), sign.shrink(4.0), look.on_accent);
         } else {
             ui.painter().circle_stroke(sign.center(), 9.0, Stroke::new(2.0, look.ink_soft));
         }
         ui.painter().text(pos2(sign.right() + 9.0, row), Align2::LEFT_CENTER, self.state, look.bold(17.0), look.ink);
         if self.chosen {
-            let words = ui.painter().layout_no_wrap("Chosen".into(), look.bold(16.0), Color32::WHITE);
+            let words = ui.painter().layout_no_wrap("Chosen".into(), look.bold(16.0), look.on_accent);
             let pill = Rect::from_min_size(pos2(rect.right() - 14.0 - words.size().x - 20.0, row - words.size().y / 2.0 - 3.0), words.size() + vec2(20.0, 6.0));
-            ui.painter().rect_filled(pill, 7.0, look.good);
-            ui.painter().galley(pill.min + vec2(10.0, 3.0), words, Color32::WHITE);
+            ui.painter().rect_filled(pill, 7.0, look.accent);
+            ui.painter().galley(pill.min + vec2(10.0, 3.0), words, look.on_accent);
         }
         let area = Rect::from_min_max(pos2(rect.left() + 14.0, rect.bottom() - 12.0 - tall), rect.max - vec2(14.0, 12.0));
         let mut pressed = None;
@@ -86,7 +116,7 @@ impl Company<'_> {
         inside.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             for (index, (words, name)) in self.buttons.iter().enumerate() {
-                let (fill, ink) = if index == 0 && !self.chosen { (look.accent, look.ink) } else { (look.surface, look.ink) };
+                let (fill, ink) = look.accent_if(false);
                 let button = widgets::small(ui, look, words, fill, ink);
                 ui.ctx().accesskit_node_builder(button.id, |node| node.set_label(name.as_str()));
                 if button.clicked() {
@@ -123,18 +153,24 @@ pub fn paste_key(ui: &mut Ui, look: &Look, key: &mut String, pasting: &mut Optio
 
 impl App {
     /// Every company on a block, with whether it is connected and chosen.
+    /// What people ask about an AI before they choose one.
+    pub fn ai_answers(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        for (name, sheet) in [("What the AI may see", Sheet::AiSees), ("What it knows", Sheet::AiKnows), ("Its services", Sheet::Links)] {
+            if widgets::small(ui, &look, name, look.navigation, look.on_dark).clicked() {
+                self.open_sheet(sheet);
+            }
+        }
+    }
+
     pub fn ai_page(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        ui.horizontal_wrapped(|ui| {
-            ui.set_row_height(44.0);
+        // Settings has these beside its title; the first setup has them here.
+        if !self.settings.setup_done {
             widgets::words(ui, &look, "You don't need an AI.");
-            for (name, sheet) in [("What the AI may see", Sheet::AiSees), ("What it knows now", Sheet::AiKnows), ("Services it may use", Sheet::Links)] {
-                if widgets::small(ui, &look, name, look.navigation, look.on_dark).clicked() {
-                    self.open_sheet(sheet);
-                }
-            }
-        });
+            ui.horizontal_wrapped(|ui| self.ai_answers(ui));
+        }
         let services = self.brain.services.list.clone();
         let on = self.brain.services.on;
         let mut buttons: Vec<Vec<(&str, String)>> = Vec::new();
@@ -157,6 +193,7 @@ impl App {
             .zip(&buttons)
             .zip(&states)
             .map(|((service, buttons), (chosen, connected))| Company {
+                id: &service.id,
                 name: &service.name,
                 about: service.about(),
                 colour: colour(&service.id),
@@ -169,8 +206,8 @@ impl App {
                 buttons,
             })
             .collect();
-        list.push(Company { name: "No AI", about: "Simple built-in answers only", colour: Color32::from_rgb(160, 160, 160), state: "Always ready", connected: true, chosen: !on, buttons: if on { &none } else { &[] } });
-        list.push(Company { name: "Another AI", about: "For a helper to add", colour: colour(""), state: "Not added", connected: false, chosen: false, buttons: &add });
+        list.push(Company { id: "", name: "No AI", about: "Simple built-in answers only", colour: Color32::from_rgb(160, 160, 160), state: "Always ready", connected: true, chosen: !on, buttons: if on { &none } else { &[] } });
+        list.push(Company { id: "", name: "Another AI", about: "For a helper to add", colour: colour(""), state: "Not added", connected: false, chosen: false, buttons: &add });
         let mut pressed = None;
         let gap = ui.spacing().item_spacing.x;
         let columns = layout::columns(ui.available_width(), 285.0 * look.scale, gap, list.len(), 5);

@@ -62,11 +62,10 @@ impl App {
         if let Some((lesson, step)) = self.lesson {
             return self.show_lesson(ui, lesson, step);
         }
-        widgets::heading(ui, &look, "Help");
-        widgets::words(ui, &look, "You can't break anything by looking around. Home always brings you back.");
+        widgets::header(ui, &look, "Help", "You can't break anything by looking around. Home always brings you back.", |_| ());
         let mut tiles = vec![
             Tile { icon: Some(Icon::Home), title: "What was I doing?", about: "Goes back to the last thing you had open", kind: Kind::Open },
-            Tile { icon: Some(Icon::Lock), title: "Is this a scam?", about: "Check a message, a call or a website", kind: Kind::Open },
+            Tile { icon: Some(Icon::Shield), title: "Is this a scam?", about: "Check a message, a call or a website", kind: Kind::Open },
         ];
         tiles.extend(LESSONS.iter().map(|lesson| Tile { icon: Some(lesson.icon), title: lesson.title, about: lesson.about, kind: Kind::Open }));
         match layout::tiles(ui, &look, 270.0, 3, &tiles) {

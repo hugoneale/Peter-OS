@@ -119,25 +119,14 @@ fn bar(ui: &mut Ui, look: &Look, part: f32, over: bool, words: &str) {
     let (area, response) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::ProgressIndicator, true, words));
     let filled = Rect::from_min_size(area.min, vec2(area.width() * part.clamp(0.0, 1.0), area.height()));
-    ui.painter().rect_filled(filled, 6.0, if over { look.danger } else { look.good });
+    ui.painter().rect_filled(filled, 6.0, if over { look.danger_words } else { look.accent });
     ui.painter().rect_stroke(area, 6.0, Stroke::new(1.5, look.ink_soft), StrokeKind::Inside);
 }
 
 /// A row of choices where one is on, in a panel.
 pub fn pick(ui: &mut Ui, look: &Look, label: &str, choices: &[(&str, bool)]) -> Option<usize> {
-    let mut picked = None;
     widgets::ink(ui, look, label, 18.0, true);
-    ui.horizontal_wrapped(|ui| {
-        for (index, (name, on)) in choices.iter().enumerate() {
-            let words = if *on { format!("• {name}") } else { (*name).to_owned() };
-            let shown = widgets::small(ui, look, &words, if *on { look.accent } else { look.surface }, look.ink);
-            shown.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, *on, *name));
-            if shown.clicked() {
-                picked = Some(index);
-            }
-        }
-    });
-    picked
+    widgets::segments(ui, look, Role::RadioButton, choices)
 }
 
 impl App {
@@ -151,28 +140,16 @@ impl App {
             return;
         }
         let look = self.look;
-        widgets::heading(ui, &look, "My Money");
+        self.money_header(ui);
+        const PARTS: [(&str, Section); 5] = [("This month", Section::Month), ("Regular payments", Section::Bills), ("Budget", Section::Budget), ("Savings", Section::Savings), ("Looking back", Section::Before)];
+        let parts = PARTS.map(|(name, section)| (name, self.money.section == section));
+        if let Some(index) = widgets::segments(ui, &look, Role::Tab, &parts) {
+            self.money = MoneyForm { section: PARTS[index].1, ..MoneyForm::default() };
+            self.list_page = 0;
+        }
         if self.web.bank.is_none() {
             self.bank_row(ui);
         }
-        ui.horizontal_wrapped(|ui| {
-            for (name, section) in [
-                ("This month", Section::Month),
-                ("Regular payments", Section::Bills),
-                ("Budget", Section::Budget),
-                ("Savings", Section::Savings),
-                ("Looking back", Section::Before),
-            ] {
-                let here = self.money.section == section;
-                let words = if here { format!("• {name}") } else { name.to_owned() };
-                let shown = widgets::small(ui, &look, &words, if here { look.surface } else { look.navigation }, if here { look.ink } else { look.on_dark });
-                shown.widget_info(|| WidgetInfo::selected(Role::Tab, true, here, name));
-                if shown.clicked() {
-                    self.money = MoneyForm { section, ..MoneyForm::default() };
-                    self.list_page = 0;
-                }
-            }
-        });
         if self.money.form != Form::None {
             // Beside the bank it stays on the page, so that the bank can be read
             // while typing. Otherwise it is a pop-up.
@@ -187,7 +164,7 @@ impl App {
                 // Closed by mistake, perhaps. What was typed is still there.
                 let mut answer = None;
                 let text = format!("You had not finished: {}", self.money_form_title());
-                widgets::banner(ui, &look, look.warning, look.ink, &text, &["Carry on", "Forget it"], |index| answer = Some(index));
+                widgets::banner(ui, &look, look.alert, look.on_alert, &text, &["Carry on", "Forget it"], |index| answer = Some(index));
                 match answer {
                     Some(0) => self.open_sheet(Sheet::Money),
                     Some(_) => self.money.clear(),
@@ -202,6 +179,28 @@ impl App {
             Section::Savings => self.savings(ui),
             Section::Before => self.looking_back(ui),
         }
+    }
+
+    /// Its name, and what can be written down in the part that is open.
+    fn money_header(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        let month = today().format("%B %Y").to_string();
+        let buttons: &[(&str, Form)] = match self.money.section {
+            Section::Month => &[("Add money received", Form::Entry { old: None, received: true }), ("Add money spent", Form::Entry { old: None, received: false })],
+            Section::Bills => &[("Add regular income", Form::Bill { id: 0, received: true }), ("Add a regular bill", Form::Bill { id: 0, received: false })],
+            Section::Budget if self.ledger.monthly_budget.is_some() => &[("Change my monthly budget", Form::Budget)],
+            Section::Budget => &[("Set a monthly budget", Form::Budget)],
+            _ => &[],
+        };
+        widgets::header(ui, &look, "My Money", &month, |ui| {
+            self.undo_button(ui);
+            for (index, (label, form)) in buttons.iter().enumerate() {
+                let main = index + 1 == buttons.len();
+                if widgets::button(ui, &look, main.then_some(Icon::Add), label, if main { Style::Main } else { Style::Plain }).clicked() {
+                    self.money.open(form.clone());
+                }
+            }
+        });
     }
 
     fn undo_button(&mut self, ui: &mut Ui) {
@@ -242,15 +241,6 @@ impl App {
             } else if coming.money_out > 0 {
                 widgets::ink(ui, &look, &format!("{} of bills are still to come this month.", pounds(coming.money_out)), 20.0, false);
             }
-        });
-        ui.horizontal_wrapped(|ui| {
-            if widgets::button(ui, &look, None, "Add money spent", Style::Main).clicked() {
-                self.money.open(Form::Entry { old: None, received: false });
-            }
-            if widgets::button(ui, &look, None, "Add money received", Style::Plain).clicked() {
-                self.money.open(Form::Entry { old: None, received: true });
-            }
-            self.undo_button(ui);
         });
         let due: Vec<Bill> = self.ledger.bills.iter().filter(|bill| !bill.by_itself && bill.next <= today).cloned().collect();
         if !due.is_empty() {
@@ -296,15 +286,6 @@ impl App {
     fn bills(&mut self, ui: &mut Ui) {
         let look = self.look;
         widgets::words(ui, &look, "Bills, direct debits and pensions. I remind you when each is due, and allow for it in what is left to spend.");
-        ui.horizontal_wrapped(|ui| {
-            if widgets::button(ui, &look, None, "Add a regular bill", Style::Main).clicked() {
-                self.money.open(Form::Bill { id: 0, received: false });
-            }
-            if widgets::button(ui, &look, None, "Add regular income", Style::Plain).clicked() {
-                self.money.open(Form::Bill { id: 0, received: true });
-            }
-            self.undo_button(ui);
-        });
         let bills = self.ledger.bills.clone();
         if bills.is_empty() {
             return widgets::words(ui, &look, "None are written down yet.");
@@ -339,7 +320,7 @@ impl App {
                     let paid = if bill.direction == Direction::In { "It has arrived" } else { "It has been paid" };
                     let mut press = |ui: &mut Ui, label: &str, what: Do| {
                         let style = matches!(what, Do::Paid);
-                        let shown = widgets::small(ui, &look, label, if style { look.accent } else { look.surface }, look.ink);
+                        let shown = widgets::small(ui, &look, label, look.accent_if(style).0, look.accent_if(style).1);
                         ui.ctx().accesskit_node_builder(shown.id, |node| node.set_label(format!("{label}: {}", bill.what)));
                         if shown.clicked() {
                             act = Some((what, bill.clone()));
@@ -390,13 +371,6 @@ impl App {
         let look = self.look;
         let today = today();
         let budget = self.ledger.monthly_budget;
-        ui.horizontal_wrapped(|ui| {
-            let label = if budget.is_some() { "Change my monthly budget" } else { "Set a monthly budget" };
-            if widgets::button(ui, &look, None, label, Style::Main).clicked() {
-                self.money.open(Form::Budget);
-            }
-            self.undo_button(ui);
-        });
         let kinds = self.ledger.by_kind(today);
         let mut change = None;
         widgets::panel(ui, &look, |ui| {
@@ -417,7 +391,7 @@ impl App {
             let (kind, spent, limit) = &all[index];
             ui.vertical(|ui| {
                 ui.set_width(width);
-                Frame::new().fill(look.surface).stroke(Stroke::new(look.outline, look.ink)).corner_radius(13).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
+                Frame::new().fill(look.surface).stroke(look.edge()).corner_radius(13).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 7.0;
                     widgets::ink(ui, &look, kind, 19.0, true);
@@ -473,7 +447,7 @@ impl App {
                 }
                 ui.horizontal_wrapped(|ui| {
                     for (label, out) in [("Add to it", Some(false)), ("Take some out", Some(true)), ("Remove", None)] {
-                        let shown = widgets::small(ui, &look, label, if out == Some(false) { look.accent } else { look.surface }, look.ink);
+                        let shown = widgets::small(ui, &look, label, look.accent_if(out == Some(false)).0, look.accent_if(out == Some(false)).1);
                         ui.ctx().accesskit_node_builder(shown.id, |node| node.set_label(format!("{label}: {}", pot.name)));
                         if shown.clicked() {
                             act = Some((pot.clone(), out));
@@ -534,7 +508,7 @@ impl App {
                     let words = format!("{}: {} in, {} out", start.format("%B"), pounds(total.money_in), pounds(total.money_out));
                     shown.widget_info(|| WidgetInfo::selected(Role::Button, true, *start == month, &words));
                     if *start == month || shown.hovered() || shown.has_focus() {
-                        ui.painter().rect_stroke(column, 8.0, Stroke::new(2.5, if *start == month { look.good } else { look.accent_soft }), StrokeKind::Inside);
+                        ui.painter().rect_stroke(column, 8.0, Stroke::new(2.5, if *start == month { look.accent_words } else { look.accent_soft }), StrokeKind::Inside);
                     }
                     let floor = area.top() + tall;
                     let thick = (column.width() * 0.3).min(44.0);
@@ -544,9 +518,9 @@ impl App {
                         let middle = column.center().x + side * (thick / 2.0 + 2.0);
                         let block = Rect::from_min_max(pos2(middle - thick / 2.0, floor - high), pos2(middle + thick / 2.0, floor));
                         if side < 0.0 {
-                            ui.painter().rect(block, 3.0, look.surface, Stroke::new(3.0, look.good), StrokeKind::Inside);
+                            ui.painter().rect(block, 3.0, look.surface, Stroke::new(3.0, look.accent_words), StrokeKind::Inside);
                         } else {
-                            ui.painter().rect_filled(block, 3.0, look.good);
+                            ui.painter().rect_filled(block, 3.0, look.accent);
                         }
                     }
                     ui.painter().text(pos2(column.center().x, floor + 6.0), egui::Align2::CENTER_TOP, start.format("%b").to_string(), look.bold(17.0), look.ink);
@@ -934,7 +908,7 @@ impl App {
             Share::Budget => {
                 // The way back to the bank stays in the same place.
                 let look = self.look;
-                if widgets::small(ui, &look, "Show the bank again", look.accent, look.ink).clicked() {
+                if widgets::small(ui, &look, "Show the bank again", look.accent, look.on_accent).clicked() {
                     if let Some(bank) = &mut self.web.bank {
                         bank.share = Share::Both;
                     }

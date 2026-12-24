@@ -8,7 +8,7 @@ use crate::{
 };
 use chrono::Utc;
 use companion_feeds::news::{Outlet, Story, Topic};
-use eframe::egui::{Role, Ui, WidgetInfo};
+use eframe::egui::{Role, Ui};
 
 /// "2 hours ago".
 fn ago(story: &Story) -> String {
@@ -43,27 +43,19 @@ impl App {
         let look = self.look;
         let ctx = ui.ctx().clone();
         let (mut aloud, mut again) = (false, false);
-        ui.horizontal_wrapped(|ui| {
-            widgets::heading(ui, &look, "News");
-            ui.add_space(12.0);
-            aloud = !self.news.kept.stories.is_empty() && widgets::small(ui, &look, "Read these to me", look.accent, look.ink).clicked();
+        let fetched = self.news.kept.fetched.map_or_else(String::new, |at| format!("Fetched at {}.", App::fetched(at)));
+        widgets::header(ui, &look, "News", &fetched, |ui| {
             if widgets::small(ui, &look, "Choose who the news is from", look.surface, look.ink).clicked() {
                 self.open_sheet(Sheet::Outlets);
             }
             again = widgets::small(ui, &look, "Look for new headlines", look.surface, look.ink).clicked();
+            aloud = !self.news.kept.stories.is_empty() && widgets::small_with(ui, &look, Some(Icon::Speaker), "Read these to me", look.accent, look.on_accent).clicked();
         });
         let mut topic = self.news.kept.choice.topic;
-        ui.horizontal_wrapped(|ui| {
-            for one in Topic::ALL {
-                let on = topic == one;
-                let words = if on { format!("• {}", one.name()) } else { one.name().to_owned() };
-                let shown = widgets::small(ui, &look, &words, if on { look.surface } else { look.navigation }, if on { look.ink } else { look.on_dark });
-                shown.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, one.name()));
-                if shown.clicked() {
-                    topic = one;
-                }
-            }
-        });
+        let topics = Topic::ALL.map(|one| (one.name(), topic == one));
+        if let Some(index) = widgets::segments(ui, &look, Role::RadioButton, &topics) {
+            topic = Topic::ALL[index];
+        }
         if topic != self.news.kept.choice.topic {
             self.news.kept.choice.topic = topic;
             self.other_news(&ctx);
@@ -103,13 +95,9 @@ impl App {
             self.fetch_news(&ctx);
             self.say("I am looking for new headlines.");
         }
-        let mut about = self.news.kept.fetched.map_or_else(String::new, |at| format!("Fetched at {}. ", App::fetched(at)));
         if !self.news.missing.is_empty() {
             let names: Vec<&str> = self.news.missing.iter().map(|outlet| outlet.name()).collect();
-            about += &format!("Nothing came from {} this time.", names.join(" or "));
-        }
-        if !about.is_empty() {
-            widgets::words(ui, &look, &about);
+            widgets::words(ui, &look, &format!("Nothing came from {} this time.", names.join(" or ")));
         }
     }
 

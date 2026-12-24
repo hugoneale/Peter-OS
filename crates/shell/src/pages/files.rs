@@ -14,7 +14,7 @@ use companion_core::{
     office::Sort,
 };
 use companion_platform::{OfficeApp, has_office};
-use eframe::egui::Ui;
+use eframe::egui::{Role, Ui};
 
 #[derive(Default)]
 pub struct FileList {
@@ -50,7 +50,7 @@ impl App {
         let look = self.look;
         if self.devices.sending.is_some() {
             widgets::heading(ui, &look, "My Files");
-        } else if widgets::heading_with_back(ui, &look, "My Files", 34.0, "Connected devices") {
+        } else if widgets::header(ui, &look, "My Files", "Everything you have saved, in one place.", |ui| widgets::button(ui, &look, Some(Icon::Stick), "Connected devices", Style::Plain).clicked()) {
             self.devices.screen = Screen::List;
         }
         self.copy_panel(ui);
@@ -96,15 +96,13 @@ impl App {
         }
         let look = self.look;
         let ctx = ui.ctx().clone();
-        widgets::heading(ui, &look, "Documents");
-        self.document_kinds(ui);
-        widgets::words(ui, &look, "Write something new, or open something you have already written.");
-        ui.horizontal_wrapped(|ui| {
-            if widgets::button(ui, &look, Some(Icon::Document), "Write a letter", Style::Main).clicked() {
+        widgets::header(ui, &look, "Documents", "Write something new, or open something you have already written.", |ui| {
+            self.office_button(ui, OfficeApp::Word, Style::Plain);
+            if widgets::button(ui, &look, Some(Icon::Add), "Write a letter", Style::Main).clicked() {
                 self.new_letter(&ctx);
             }
-            self.office_button(ui, OfficeApp::Word, Style::Plain);
         });
+        self.document_kinds(ui);
         self.file_rows(ui, Some(Kind::Document));
     }
 
@@ -112,16 +110,11 @@ impl App {
     fn document_kinds(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        ui.horizontal_wrapped(|ui| {
-            for (icon, name, page) in [(Icon::Document, "Letters", Page::Documents), (Icon::Grid, "Spreadsheets", Page::Spreadsheets), (Icon::Slides, "Slides", Page::Presentations)] {
-                let here = self.page == page;
-                let shown = widgets::button(ui, &look, Some(icon), name, if here { Style::Main } else { Style::Outline });
-                ui.ctx().accesskit_node_builder(shown.id, |node| node.set_selected(here));
-                if shown.clicked() && !here {
-                    self.go(page, &ctx);
-                }
-            }
-        });
+        const KINDS: [(&str, Page); 3] = [("Letters", Page::Documents), ("Spreadsheets", Page::Spreadsheets), ("Slides", Page::Presentations)];
+        let kinds = KINDS.map(|(name, page)| (name, self.page == page));
+        if let Some(index) = widgets::segments(ui, &look, Role::Tab, &kinds).filter(|index| !kinds[*index].1) {
+            self.go(KINDS[index].1, &ctx);
+        }
     }
 
     pub fn office_page(&mut self, ui: &mut Ui, app: OfficeApp) {
@@ -130,10 +123,8 @@ impl App {
             OfficeApp::PowerPoint => ("Slides", Kind::Presentation),
             _ => ("Spreadsheets", Kind::Spreadsheet),
         };
-        widgets::heading(ui, &look, title);
+        widgets::header(ui, &look, title, "Open one you already have, or start a new one.", |ui| self.office_button(ui, app, Style::Main));
         self.document_kinds(ui);
-        widgets::words(ui, &look, "Open one you already have, or start a new one.");
-        self.office_button(ui, app, Style::Main);
         self.file_rows(ui, Some(kind));
     }
 
@@ -190,7 +181,7 @@ impl App {
         let act = if sending.is_some() { "Copy" } else { "Open" };
         let abouts: Vec<_> = items.iter().map(|item| format!("In {}, {}", item.folder, day(item.changed))).collect();
         let tiles: Vec<_> = items.iter().zip(&abouts).map(|(item, about)| Tile { icon: Some(super::devices::kind_icon(Some(item.kind))), title: &item.name, about, kind: Act::Action(act) }).collect();
-        if let Some(index) = layout::tiles(ui, &look, 270.0, 5, &tiles) {
+        if let Some(index) = layout::filled(ui, &look, 270.0, 5, &tiles, 64.0, 110.0) {
             let item = &items[index];
             match sending {
                 Some((name, place)) => self.copy_files(vec![item.path.clone()], place, format!("Copying “{}”", item.name), format!("on “{name}”"), &ctx),

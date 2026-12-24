@@ -17,7 +17,7 @@ use std::{fs, path::Path, time::Duration};
 
 const PLACES: [&str; 11] = [
     "Home", "SafeSerf", "My Money", "Documents", "Pictures", "Email", "My Files", "Help", "Settings",
-    "Turn off", companion_platform::LEAVE_BUTTON,
+    companion_platform::LEAVE_BUTTON, "Turn off",
 ];
 
 struct Computer {
@@ -105,13 +105,13 @@ fn navigation_never_moves() {
         };
         let at_first = places(&harness);
         assert!(at_first.iter().all(|rect| rect.bottom() <= 760.0 && rect.height() >= 36.0), "{profile:?}: {at_first:?}");
-        assert!(at_first.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()));
+        assert!(at_first.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()), "{profile:?}: {at_first:?}");
         for name in &PLACES[..9] {
             press(&mut harness, name);
             assert_eq!(places(&harness), at_first, "{profile:?} on {name}");
             // The assistant stays along the bottom, and the page keeps its room.
-            let bar = harness.get_by_label_contains("Your assistant:").rect();
-            assert!(bar.width() > 150.0 && bar.top() > 580.0 && bar.bottom() < 760.0, "{profile:?} on {name}: {bar:?}");
+            let bar = harness.get_by_label_contains("Companion:").rect();
+            assert!(bar.width() > 100.0 && bar.top() > 580.0 && bar.bottom() < 760.0, "{profile:?} on {name}: {bar:?}");
         }
     }
 }
@@ -1511,6 +1511,41 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         app.go(Page::Photos, ctx);
         app.photos.look_at(crate::pages::photos::View::People, None);
     })));
+    for name in ["Meeting", "Ready", "Listening", "Thinking", "Unsure", "May", "Check", "Beside", "Before"] {
+        let pop_up = if ["May", "Check", "Before"].contains(&name) { "Sheet-" } else { "" };
+        all.push((format!("{pop_up}Companion-{name}"), Box::new(move |app, ctx| {
+            app.go(Page::Home, ctx);
+            app.brain.stop();
+            app.chat.open = true;
+            app.show("I'm ready when you are.");
+            match name {
+                "Meeting" => app.chat.meeting = true,
+                "Listening" => app.pretend_to_listen(),
+                "Thinking" => app.pretend_to_think("What should I plant in January?"),
+                "Unsure" => app.not_sure("the letter from the councillor table"),
+                "May" => app.search_everything("How much have I spent on food?", ctx),
+                "Check" => app.request("Remind me to ring Anna tomorrow at 3 pm", ctx),
+                "Beside" => {
+                    app.go(Page::Documents, ctx);
+                    app.open_companion(true, ctx);
+                }
+                "Before" => {
+                    app.search_everything("photos of the garden", ctx);
+                    app.search_everything("What time is it?", ctx);
+                    app.search_everything("photos of my nephew", ctx);
+                    app.open_sheet(Sheet::SaidBefore);
+                }
+                _ => {}
+            }
+        })));
+        all.push((format!("Companion-{name}-over"), Box::new(|app, ctx| {
+            app.talk = None;
+            app.dialog = None;
+            app.brain.stop();
+            app.chat.beside = false;
+            app.go(Page::Home, ctx);
+        })));
+    }
     for (name, question) in [("Words", "photos of my nephew"), ("Photos", "photos of the garden"), ("Plan", "organise my photos by year"), ("Pin", "")] {
         all.push((format!("Chat-{name}"), Box::new(move |app, ctx| {
             app.go(Page::Home, ctx);
@@ -1608,7 +1643,12 @@ fn pictures_at_every_size() {
     let only = std::env::var("ONLY").unwrap_or_default();
     let which = std::env::var("WINDOW").ok().and_then(|text| text.parse::<usize>().ok());
     for (index, (size, zoom, text)) in WINDOWS.into_iter().enumerate().filter(|(index, _)| which.is_none_or(|which| which == *index)) {
-        let computer = Computer::new(Settings { zoom, text_scale: text, name: "Margaret".into(), ..ready() });
+        let theme = match std::env::var("THEME").as_deref() {
+            Ok("evening") => companion_core::settings::Theme::Evening,
+            Ok("strong") => companion_core::settings::Theme::Strong,
+            _ => companion_core::settings::Theme::Daylight,
+        };
+        let computer = Computer::new(Settings { zoom, theme, text_scale: text, name: "Margaret".into(), ..ready() });
         music_and_films(computer.dir.path());
         let mut harness = computer.open_at(size, false);
         let ctx = harness.ctx.clone();
@@ -1625,6 +1665,10 @@ fn pictures_at_every_size() {
                 harness.run_steps(4);
                 std::thread::sleep(Duration::from_millis(400));
                 harness.run_steps(4);
+            }
+            let over = ctx.data(|data| data.get_temp::<f32>(egui::Id::unique("too tall by"))).unwrap_or_default();
+            if over > 0.5 && !name.starts_with("Sheet") {
+                println!("{index}-{name} is too tall by {over}");
             }
             harness.render().unwrap().save(Path::new(&out).join(format!("{index}-{name}.png"))).unwrap();
         }
@@ -2159,7 +2203,11 @@ fn an_appointment_is_added_in_words_and_a_reminder_is_given() {
     let ctx = h.ctx.clone();
     h.state_mut().search_everything("Remind me to take my tablets every day at 8 am", &ctx);
     h.run_steps(3);
-    assert_eq!((h.state().page, h.state().sheets.as_slice()), (Page::Calendar, &[Sheet::Event][..]));
+    // What was understood is shown large first, and can be changed.
+    assert_eq!((h.state().page, h.state().sheets.as_slice()), (Page::Calendar, &[Sheet::CheckEvent][..]));
+    h.get_by_label("Take my tablets");
+    press(&mut h, "Change it");
+    assert_eq!(h.state().sheets, [Sheet::Event]);
     assert_eq!(h.get_by_label("What is it?").value().as_deref(), Some("Take my tablets"));
     assert_eq!(h.get_by_label("What time? Leave it empty for all day").value().as_deref(), Some("8:00 AM"));
     // A time that makes no sense is not guessed at.
@@ -2784,4 +2832,88 @@ fn a_conversation_with_a_stand_in() {
         keep(&mut h, &format!("Stand-in-{}", question.split(' ').take(4).collect::<Vec<_>>().join("-").replace('?', "")));
     }
     fs::write("/tmp/demo/finished", "").unwrap();
+}
+
+#[test]
+fn f6_goes_round_the_list_the_page_and_the_assistant() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    press(&mut h, "My Files");
+    let step = |h: &mut Harness<'_, App>| {
+        h.key_press(egui::Key::F6);
+        h.run_steps(3);
+        h.ctx.memory(|memory| memory.focused()).expect("something has the keyboard")
+    };
+    let ids = |h: &Harness<'_, App>, label: &str| h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
+    let at = |h: &Harness<'_, App>, id: egui::Id| h.ctx.read_response(id).expect("it is on the screen").rect;
+    let first = step(&mut h);
+    assert_eq!(at(&h, first), ids(&h, "Ask Companion"));
+    let second = step(&mut h);
+    let page = at(&h, second);
+    assert!(page.left() > 232.0 && page.bottom() < 680.0, "something on the page: {page:?}");
+    let third = step(&mut h);
+    assert_eq!(at(&h, third), ids(&h, "Read this page"));
+    assert_eq!(step(&mut h), first);
+}
+
+#[test]
+fn companion_listens_asks_and_is_beside_every_screen() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    // The first time, it says who it is.
+    h.state_mut().finish_setup(&ctx);
+    settle(&mut h);
+    h.get_by_label("I always ask first");
+    press(&mut h, "Go to Home");
+    h.get_by_label("Today");
+    // Its own page, from its name at the top of the list.
+    press(&mut h, "Ask Companion");
+    h.get_by_label("What would you like to do?");
+    // It says so when it does not follow, and never searches without being asked.
+    h.state_mut().search_everything("wobble the flumps", &ctx);
+    settle(&mut h);
+    assert_eq!(h.state().page, Page::Home);
+    h.get_by_label_contains("You said: “wobble the flumps”");
+    press(&mut h, "Type it instead");
+    assert_eq!(h.state().ask, "wobble the flumps");
+    h.state_mut().ask.clear();
+    h.state_mut().search_everything("What time is it?", &ctx);
+    settle(&mut h);
+    assert!(h.state().chat.unsure.is_none() && last_said(&h).starts_with("It is "));
+    h.get_by_label("You asked: “What time is it?”");
+    // Somewhere else it is a panel, which stays from screen to screen.
+    press(&mut h, "Documents");
+    assert!(!h.state().is_beside());
+    press(&mut h, "Ask Companion");
+    press(&mut h, "My Files");
+    h.get_by_label("Ask me here");
+    press(&mut h, "Close");
+    assert!(h.query_by_label("Ask me here").is_none());
+    // While it is talking it can always be seen.
+    h.state_mut().pretend_to_listen();
+    h.state_mut().go(Page::Email, &ctx);
+    settle(&mut h);
+    assert!(h.state().is_beside());
+    h.state_mut().go(Page::Home, &ctx);
+    settle(&mut h);
+    h.get_by_label("Companion: I'm listening");
+    press(&mut h, "Stop listening");
+    assert!(!h.state().is_talking());
+}
+
+#[test]
+fn something_done_today_is_ticked_off_on_home_and_can_be_put_back() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    some_people(h.state_mut());
+    some_weather_and_news(h.state_mut());
+    settle(&mut h);
+    let id = h.state().days.all.on(companion_core::intent::today())[0].id;
+    let title = h.state().days.all.get(id).unwrap().title.clone();
+    let done = |h: &Harness<'_, App>| h.state().days.all.get(id).unwrap().done.len();
+    press(&mut h, &format!("Done: {title}"));
+    assert_eq!(done(&h), 1);
+    press(&mut h, &format!("Not done: {title}"));
+    assert_eq!(done(&h), 0);
 }

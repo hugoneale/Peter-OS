@@ -53,8 +53,8 @@ pub enum StartMode {
 /// The colours of the whole program.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Theme {
-    #[default]
     Evening,
+    #[default]
     Daylight,
     Strong,
 }
@@ -246,7 +246,7 @@ impl Default for Settings {
             text_scale: 1.0,
             zoom: 1.0,
             spacing: Spacing::Normal,
-            theme: Theme::Evening,
+            theme: Theme::Daylight,
             background: Background::Farm,
             own_picture: None,
             lettering: Lettering::Clear,
@@ -295,7 +295,7 @@ impl Settings {
     pub fn apply_profile(&mut self, profile: Profile) {
         self.profile = profile;
         self.text_scale = 1.0;
-        self.theme = Theme::Evening;
+        self.theme = Theme::Daylight;
         self.speak = false;
         self.guided = false;
         self.spacing = Spacing::Normal;

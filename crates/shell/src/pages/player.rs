@@ -83,9 +83,10 @@ pub fn knob(ui: &mut Ui, look: &Look, sign: Sign, label: &str, size: Vec2, main:
         None => WidgetInfo::labeled(Role::Button, enabled, label),
     });
     let fill = if main || on == Some(true) { look.accent } else { look.surface };
-    let ink = if enabled { look.ink } else { look.ink.gamma_multiply(0.45) };
+    let ink = if main || on == Some(true) { look.on_accent } else { look.ink };
+    let ink = if enabled { ink } else { ink.gamma_multiply(0.45) };
     let fill = if enabled { widgets::shade(fill, &response) } else { fill.gamma_multiply(0.6) };
-    ui.painter().rect(rect, 14.0, fill, Stroke::new(look.outline.max(1.0), look.ink_soft), StrokeKind::Inside);
+    ui.painter().rect(rect, 14.0, fill, look.press_edge(), StrokeKind::Inside);
     let words = on.map_or_else(|| label.to_owned(), |on| format!("{label}: {}", if on { "On" } else { "Off" }));
     // Very large writing gives way a little, so that all of the word is there.
     let tall = sign != Sign::None && size.y >= 76.0;
@@ -177,7 +178,6 @@ impl App {
 
     fn player_list(&mut self, ui: &mut Ui) {
         let look = self.look;
-        let ctx = ui.ctx().clone();
         widgets::heading(ui, &look, "Music and films");
         let films = self.files.iter().filter(|item| item.kind == Kind::Film).count();
         let music = self.files.iter().filter(|item| item.kind == Kind::Music).count();
@@ -191,19 +191,17 @@ impl App {
         }
         let mut show = false;
         ui.horizontal_wrapped(|ui| {
-            for (tab, name, count) in [(Tab::Films, "Films", films), (Tab::Music, "Music", music), (Tab::Unfinished, "Carry on with", unfinished.len())] {
-                if count == 0 {
-                    continue;
-                }
-                let here = self.player.tab == tab;
-                let shown = widgets::button(ui, &look, None, &format!("{name} ({count})"), if here { Style::Main } else { Style::Outline });
-                ctx.accesskit_node_builder(shown.id, |node| node.set_selected(here));
-                if shown.clicked() {
-                    self.player.tab = tab;
-                    self.player.album = None;
-                    self.player.sought.clear();
-                    self.list_page = 0;
-                }
+            let tabs: Vec<(Tab, String)> = [(Tab::Films, "Films", films), (Tab::Music, "Music", music), (Tab::Unfinished, "Carry on with", unfinished.len())]
+                .into_iter()
+                .filter(|(_, _, count)| *count > 0)
+                .map(|(tab, name, count)| (tab, format!("{name} ({count})")))
+                .collect();
+            let shown: Vec<_> = tabs.iter().map(|(tab, name)| (name.as_str(), self.player.tab == *tab)).collect();
+            if let Some(index) = widgets::segments(ui, &look, Role::Tab, &shown) {
+                self.player.tab = tabs[index].0;
+                self.player.album = None;
+                self.player.sought.clear();
+                self.list_page = 0;
             }
             if self.player.on.is_some() {
                 show = widgets::button(ui, &look, None, "Back to what is on", Style::Plain).clicked();
@@ -456,7 +454,7 @@ impl App {
                 }
                 None => {
                     painter.rect_filled(cover, 10.0, look.accent);
-                    Icon::Music.paint(&painter, cover.shrink(side * 0.28), look.ink);
+                    Icon::Music.paint(&painter, cover.shrink(side * 0.28), look.on_accent);
                 }
             }
             let left = cover.right() + 22.0;
@@ -589,7 +587,7 @@ impl App {
         let part = (shown / length).clamp(0.0, 1.0) as f32;
         let spot = pos2(track.left() + track.width() * part, track.center().y);
         painter.rect(track, 9.0, look.surface, Stroke::new(1.5, look.ink_soft), StrokeKind::Outside);
-        painter.rect_filled(Rect::from_min_max(track.min, pos2(spot.x, track.bottom())), 9.0, look.good);
+        painter.rect_filled(Rect::from_min_max(track.min, pos2(spot.x, track.bottom())), 9.0, look.accent);
         painter.circle(spot, 15.0, look.accent, Stroke::new(3.0, look.ink));
         painter.text(pos2(rect.left(), rect.center().y), Align2::LEFT_CENTER, clock(shown), look.bold(19.0), ink);
         painter.text(pos2(rect.right(), rect.center().y), Align2::RIGHT_CENTER, clock(length), look.bold(19.0), ink);

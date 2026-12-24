@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.14.0-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.15.0-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -19,6 +19,27 @@ it by itself. If it is not there:
 
 To remove it: `companion-desktop --uninstall`, then `sudo dnf remove companion-desktop`.
 Letters and money records are kept.
+
+## How it looks, and Companion itself
+
+Every screen is laid out the same way: its name at the top left, its buttons at
+the top right with the main one last, choices joined in one strip with a tick on
+the one that is on, and pages to turn instead of long lists to scroll. New users
+start on the light look. The evening look and strong contrast are in Settings.
+Somebody who already uses Companion keeps the look they have.
+
+**Companion** is a face at the top of the menu. On Home it takes the whole page,
+and on any other screen it opens as a panel at the side. It is always doing one of
+five things, each with its own shape and its own word: ready, asking, listening,
+thinking or speaking. Before it looks at money or email it asks, each time. Before
+it adds a reminder it shows what it understood. When it does not follow, it says
+so, and offers what may have been meant.
+
+With the keyboard, **F6** goes between the menu, the page and Companion, **F8**
+reads the page aloud, and **Escape** closes a pop-up.
+
+The AI companies' marks belong to those companies, and only show which tile is
+whose. They come from `@lobehub/icons-static-svg` (MIT).
 
 ## SafeSerf
 

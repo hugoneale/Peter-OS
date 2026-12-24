@@ -10,7 +10,7 @@ use crate::{
     theme::Look,
     typing,
     web::key_name,
-    widgets::{self, Style},
+    widgets::{self, Icon, Style},
 };
 use companion_core::{
     browse::{Key, Mouse},
@@ -85,8 +85,8 @@ fn number([red, green, blue]: [u8; 3]) -> String {
 
 /// A tool that may be on, which it says in more ways than its colour.
 fn tool(ui: &mut Ui, look: &Look, name: &str, on: bool) -> bool {
-    let words = if on { format!("• {name}") } else { name.to_owned() };
-    let shown = widgets::small(ui, look, &words, if on { look.surface } else { look.navigation }, if on { look.ink } else { look.on_dark });
+    let (fill, ink) = look.accent_if(on);
+    let shown = widgets::small_with(ui, look, on.then_some(Icon::Tick), name, fill, ink);
     shown.widget_info(|| WidgetInfo::selected(Role::Button, true, on, name));
     shown.clicked()
 }
@@ -145,7 +145,7 @@ fn scroll_bar(ui: &mut Ui, look: &Look, rect: Rect, across: bool, at: f64, shown
     let size = ((shown / whole) as f32 * length).max(56.0).min(length);
     let start = (at / (whole - shown).max(1.0)) as f32 * (length - size);
     let handle = if across { Rect::from_min_size(rect.min + vec2(start, 0.0), vec2(size, rect.height())) } else { Rect::from_min_size(rect.min + vec2(0.0, start), vec2(rect.width(), size)) };
-    painter.rect(handle.shrink(3.0), 7.0, widgets::shade(look.surface, &response), Stroke::new(1.5, look.ink), StrokeKind::Inside);
+    painter.rect(handle.shrink(3.0), 7.0, widgets::shade(look.accent_faint, &response), Stroke::new(1.5, look.ink), StrokeKind::Inside);
     widgets::focus_ring(ui, look, &response, 8.0);
     let pointer = response.interact_pointer_pos().filter(|_| response.is_pointer_button_down_on() || response.clicked())?;
     let along = if across { pointer.x - rect.left() } else { pointer.y - rect.top() };
@@ -208,7 +208,7 @@ impl App {
                 node.set_role(egui::accesskit::Role::Heading);
                 node.set_label(title.as_str());
             });
-            finish = widgets::small(ui, &look, "Finish", look.accent, look.ink).clicked();
+            finish = widgets::small(ui, &look, "Finish", look.accent, look.on_accent).clicked();
             if undo && widgets::small(ui, &look, "Undo", look.navigation, look.on_dark).clicked() {
                 self.desk.change("Undo", &[]);
             }
@@ -287,7 +287,7 @@ impl App {
                     if tool(ui, &look, "This slide…", false) {
                         open = Some(Tools::Slide);
                     }
-                    if widgets::small(ui, &look, "Show them large", look.accent, look.ink).clicked() {
+                    if widgets::small(ui, &look, "Show them large", look.accent, look.on_accent).clicked() {
                         self.after_saving(After::Show);
                         self.say("I am getting your slides ready.");
                     }
@@ -515,7 +515,7 @@ impl App {
                 let response = ui.interact(rect, Id::unique(("heading", is_column, index)), Sense::CLICK);
                 response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{} {name}", if is_column { "Column" } else { "Row" })));
                 ui.painter().rect(rect, 0.0, widgets::shade(if on { look.accent } else { look.surface }, &response), Stroke::new(1.0, look.ink_soft), StrokeKind::Inside);
-                ui.painter().with_clip_rect(rect).text(rect.center(), Align2::CENTER_CENTER, &name, font.clone(), look.ink);
+                ui.painter().with_clip_rect(rect).text(rect.center(), Align2::CENTER_CENTER, &name, font.clone(), if on { look.on_accent } else { look.ink });
                 if response.clicked() {
                     pick = Some((is_column, index));
                 }
@@ -1105,7 +1105,7 @@ impl App {
                     to -= 1;
                 }
                 ui.label(egui::RichText::new(format!("Slide {} of {}", show.page + 1, show.pages)).font(look.bold(19.0)).color(Color32::WHITE));
-                if to + 1 < show.pages && widgets::small(ui, &look, "Next ›", look.accent, look.ink).clicked() {
+                if to + 1 < show.pages && widgets::small(ui, &look, "Next ›", look.accent, look.on_accent).clicked() {
                     to += 1;
                 }
                 stop = widgets::small(ui, &look, "Stop showing", look.surface, look.ink).clicked();

@@ -44,6 +44,10 @@ pub enum Sheet {
     Story,
     /// Something in the calendar, being added or changed.
     Event,
+    /// Whether what was asked for has been understood.
+    CheckEvent,
+    /// Everything said to Companion and by it.
+    SaidBefore,
     /// The id of what it is about, and the day.
     Reminder(u64, chrono::NaiveDate),
     /// Somebody being added or changed.
@@ -135,6 +139,8 @@ impl App {
             Sheet::JournalDates => ("Which days?".into(), 960.0),
             Sheet::Outlets => ("Who the news is from".into(), 760.0),
             Sheet::Event => (self.event_title().into(), 1000.0),
+            Sheet::CheckEvent => ("Shall I remind you?".into(), 800.0),
+            Sheet::SaidBefore => ("What we said before".into(), 860.0),
             Sheet::Reminder(..) => ("A reminder for you".into(), 760.0),
             Sheet::Story => ("News".into(), 860.0),
             Sheet::Person => (if self.circle.form.id == 0 { "Add somebody".into() } else { "Change this".into() }, 900.0),
@@ -171,7 +177,7 @@ impl App {
         let tallest = screen.y - 48.0 - 2.0 * pad;
         let back = self.sheets.len() > 1;
         let mut close = false;
-        let frame = Frame::new().fill(look.background).stroke(Stroke::new(3.0, look.accent_words)).corner_radius(18).inner_margin(Margin::same(pad as i8));
+        let frame = Frame::new().fill(look.background).stroke(Stroke::new(2.0, look.accent_soft)).corner_radius(18).inner_margin(Margin::same(pad as i8));
         let modal = egui::Modal::new(egui::Id::unique(("sheet", sheet))).frame(frame).backdrop_color(Color32::from_black_alpha(185)).show(ctx, |ui| {
             Self::is_the_page(ui);
             ui.set_width(width);
@@ -179,6 +185,11 @@ impl App {
             ui.set_max_height(tallest);
             let top = ui.cursor().top();
             close = widgets::heading_with_back(ui, &look, &title, 28.0, if back { "Back" } else { "Close" });
+            // The line runs from edge to edge, under the name and Close.
+            let line = ui.cursor().top();
+            let edge = ui.max_rect().x_range().expand(pad);
+            ui.painter().with_clip_rect(ctx.content_rect()).hline(edge, line, look.edge());
+            ui.add_space(10.0);
             let used = ui.cursor().top() - top;
             ScrollArea::vertical().id_salt(sheet).max_height((tallest - used).max(120.0)).auto_shrink([false, true]).show(ui, |ui| {
                 self.sheet_inside(ui, sheet);
@@ -237,6 +248,8 @@ impl App {
             Sheet::Outlets => self.outlets_sheet(ui),
             Sheet::Story => self.story_sheet(ui),
             Sheet::Event => self.event_sheet(ui),
+            Sheet::CheckEvent => self.check_event_sheet(ui),
+            Sheet::SaidBefore => self.said_before_sheet(ui),
             Sheet::Person => self.person_sheet(ui),
             Sheet::Reach(id) => self.reach_sheet(ui, id),
             Sheet::AskHelp(id) => self.ask_help_sheet(ui, id),
