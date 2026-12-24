@@ -11,6 +11,7 @@ Small releases, each usable on its own.
 | 0.5 | Email inside Companion for BT, Gmail, Outlook, Yahoo and others, with several accounts to switch between |
 | 0.6 | The print window, our own PDF viewer, "Is this a scam?" |
 | 0.7 | Weather and a weather journal. News. Calendar and reminders, with what is coming up shown on Home. Simple photo editor |
+| 0.7.5 | My Money as a full budget program, with large buttons to each bank's own website |
 | 0.8 | Letters, spreadsheets and slides, on LibreOffice's engine behind our own simple screens |
 | 0.9 | Trusted helper, video calls, and simple controls for Wi-Fi and volume |
 | 0.10 | Add-on store with the first four guides |
@@ -126,6 +127,22 @@ backup has happened for a month. Restoring shows what will come back first.
   allows 360 requests a day, far more than one person needs. Companion opens the
   page, shows each step, and has a Paste button, as it does for the AI.
 
+## 0.7.5 My Money, in full
+
+- **The whole budget**: regular bills and income, savings goals, debts, what is
+  left to spend, simple charts with the numbers beside them, and printing.
+- **My banks.** The user picks their banks from a list, and each becomes a large
+  button that opens that bank's own website in SafeSerf, where they sign in
+  themselves. Companion never signs in for them, never moves money, and the AI
+  still asks before it reads a bank's page.
+
+## 0.5 Money and email lock themselves
+
+- Money and email are encrypted without the user doing anything.
+- They lock when the user leaves them, and after a short time unused. The time
+  can be changed, and leaving can be made not to lock.
+- A lock needs a PIN, so Companion asks for one when either is first opened.
+
 ## 0.7 News
 
 - Headlines from BBC News and other outlets, chosen by the user, with a short
@@ -206,8 +223,9 @@ after a yes.
 on the left, with the photograph, document or page it is about on the right. Back
 to Home is always one press.
 
-**Email and money** are read only while those parts are open, so they stay out of
-the index unless that is changed on purpose.
+**Email and money** may be looked in from Home to answer a question, but only
+after the user has said yes, and it asks every single time. They are never part
+of the saved search index, and are locked again afterwards.
 
 ## 0.10 Add-on store
 
