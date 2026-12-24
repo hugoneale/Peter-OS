@@ -410,6 +410,7 @@ impl Printing {
         let paper = paper * (room.x / paper.x).min(room.y / paper.y);
         let (rect, response) = ui.allocate_exact_size(paper, Sense::hover());
         ui.painter().rect_filled(rect, 2.0, Color32::WHITE);
+        ui.painter().rect_stroke(rect, 2.0, egui::Stroke::new(1.5, look.ink_soft), egui::StrokeKind::Outside);
         let whole = self.changes.size == Size::AsItIs || matches!(self.changes.size, Size::LargePrint(_));
         let inside = if whole { rect } else { rect.shrink(paper.x * 0.04) };
         if let Some(picture) = &self.picture {

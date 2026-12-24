@@ -294,7 +294,7 @@ pub fn room_left(ui: &Ui, below: f32) -> f32 {
 /// still on the screen.
 pub fn lines_that_fit(ui: &Ui, look: &Look, below: f32) -> usize {
     let line = 22.0 * look.scale * 1.27;
-    ((room_left(ui, below + 44.0) / line).floor().max(0.0) as usize).max(5)
+    ((room_left(ui, below + 44.0) / line).floor().max(0.0) as usize).max(4)
 }
 
 /// Columns, rows and the size of each, for pictures that fill what is left of the page.

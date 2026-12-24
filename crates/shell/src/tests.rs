@@ -790,7 +790,8 @@ fn email_works_with_a_real_mail_server() {
     add(&mut h, "bob@post.test", "Bob", "blue boat");
     wait(&mut h, "Bin collection");
     wait(&mut h, "Re: Sunday lunch");
-    press(&mut h, "All my email");
+    h.get_by_label("All my email").click();
+    h.run_steps(3);
     wait(&mut h, "Sunday lunch");
     shot(&mut h, "all");
     let list = h.query_all_by_label_contains("in post.test").count();
