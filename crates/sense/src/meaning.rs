@@ -20,6 +20,15 @@ fn place(word: &str) -> Option<usize> {
     WORDS.get(word).or_else(|| WORDS.get(word.strip_suffix('s')?)).copied()
 }
 
+pub fn is_word(word: &str) -> bool {
+    place(word).is_some()
+}
+
+/// The commonest word that will do.
+pub fn commonest(will_do: impl Fn(&str) -> bool) -> Option<String> {
+    include_str!("../data/words.txt").lines().find(|word| will_do(word)).map(str::to_owned)
+}
+
 /// From nearly 0 for "the" to 1 for a word that is seldom used.
 pub fn weight(word: &str) -> f32 {
     place(word).map_or(1.0, |rank| rank as f32 / (rank as f32 + 400.0))

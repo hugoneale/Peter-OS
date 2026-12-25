@@ -15,7 +15,11 @@ use companion_core::{
 };
 use companion_platform::{OfficeApp, has_office};
 use eframe::egui::{Frame, Margin, Role, Ui};
-use std::path::Path;
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 /// The kinds down the side of My Files.
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +60,9 @@ pub struct FileList {
     group: Group,
     text: String,
     base: Search,
+    /// Files that are about what was typed, and when the last letter was typed.
+    about: HashSet<PathBuf>,
+    typed_at: Option<Instant>,
 }
 
 impl FileList {
@@ -72,7 +79,7 @@ impl FileList {
     }
 
     pub fn shows(&self, item: &Item) -> bool {
-        Search { text: self.text.clone(), ..self.base }.matches(item)
+        Search { text: self.text.clone(), ..self.base }.matches(item) || self.about.contains(&item.path)
     }
 
     fn is_filtered(&self) -> bool {
@@ -103,11 +110,25 @@ impl App {
         }
         let (files, before) = (&self.files, &self.words.before);
         let typed = self.list.text.clone();
-        let looked = widgets::search(ui, &look, "Look for a file. Type a word from its name", &mut self.list.text, false, &|typed| suggest::for_files(typed, files, before));
+        let looked = widgets::search(ui, &look, "Look for a file. Type its name, or what it is about", &mut self.list.text, false, &|typed| suggest::for_files(typed, files, before));
         if typed != self.list.text {
             // What is typed is looked for in all of them, from the first page.
             self.list.group = Group::Everything;
             self.list_page = 0;
+            self.list.about.clear();
+            self.list.typed_at = Some(Instant::now());
+        }
+        // Names are looked through at once, and what is inside after a short rest.
+        const REST: Duration = Duration::from_millis(300);
+        if let Some(rested) = self.list.typed_at.map(|at| at.elapsed()) {
+            if rested < REST {
+                ui.ctx().request_repaint_after(REST - rested);
+            } else {
+                self.list.typed_at = None;
+                if self.list.text.trim().chars().count() > 2 && self.list.base == Search::default() {
+                    self.list.about = self.files_about(&self.list.text);
+                }
+            }
         }
         if looked && !self.list.text.trim().is_empty() {
             let text = self.list.text.clone();

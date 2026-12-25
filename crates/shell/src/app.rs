@@ -408,6 +408,8 @@ impl App {
                 self.go(page, ctx);
                 self.say(if page == Page::Scam { "Tell me what happened. There is no hurry.".to_owned() } else { format!("Here is {}.", page_name(page)) });
             }
+            // Everything with those words, or that means the same, and not only files.
+            Intent::Find(search) if search.when.is_none() && !search.text.is_empty() && (self.show_found(&search.text, search.kind, false, ctx) || search.kind.is_some() && self.show_found(&search.text, None, false, ctx)) => {}
             Intent::Find(search) => {
                 self.go(Page::Files, ctx);
                 self.list.search(search);

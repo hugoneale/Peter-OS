@@ -1658,7 +1658,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
             app.go(Page::Home, ctx);
         })));
     }
-    for (name, question) in [("Words", "photos of my nephew"), ("Photos", "photos of the garden"), ("Plan", "organise my photos by year"), ("Pin", "")] {
+    for (name, question) in [("Words", "photos of my nephew"), ("Photos", "photos of the garden"), ("Plan", "organise my photos by year"), ("Found", "find the garden"), ("Pin", "")] {
         all.push((format!("Chat-{name}"), Box::new(move |app, ctx| {
             app.go(Page::Home, ctx);
             if question.is_empty() {
@@ -2311,7 +2311,7 @@ fn every_box_is_offered_what_belongs_in_it() {
     before.searched(Where::Web, "news for gardeners", chrono::Utc::now());
     before.visited("Newsagents near me", "https://www.example.org/shops", chrono::Utc::now());
     assert_eq!(titles(for_web("news", &before, &Default::default(), &Live::default())), ["news for gardeners", "BBC News", "Newsagents near me"]);
-    assert_eq!(titles(for_home("money", &[], &before)), ["Open My Money"]);
+    assert_eq!(titles(for_home("money", &[], &before, &[])), ["Open My Money"]);
 }
 
 #[test]
@@ -3167,6 +3167,91 @@ fn every_part_of_my_money_gives_the_same_amounts() {
 }
 
 #[test]
+fn one_search_finds_everything_without_an_ai() {
+    use companion_core::{calendar::Event, guides::Guide, people::Person};
+    let computer = Computer::new(ready());
+    papers_and_people(&computer);
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    {
+        let app = h.state_mut();
+        app.circle.people.keep(Person { name: "Anna Smith".into(), who: "Daughter".into(), phone: "01632 960 118".into(), email: "anna@garden.test".into(), ..Person::default() });
+        app.circle.people.keep(Person { name: "Linda".into(), who: "Friend".into(), phone: "01632 960 204".into(), ..Person::default() });
+        let day = companion_core::intent::today() + chrono::Days::new(9);
+        app.days.all.keep(Event { title: "Dentist".into(), ..Event::new(day) });
+        app.guides.shelf.added.push(Guide::Cooking);
+        assert!(!app.brain.is_connected());
+    }
+    for _ in 0..200 {
+        h.run_steps(1);
+        if h.state().recall.left() == 0 && h.state().recall.index().entries.len() >= 6 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    // Other words for the same thing, words spelt wrong, and what is inside a letter.
+    for (asked, answer) in [
+        ("teeth", "Dentist"),
+        ("dentits", "Dentist"),
+        ("Ana Smith", "Anna Smith"),
+        ("daughter", "Anna Smith"),
+        ("power bill", "Electricity bill March"),
+        ("optician", "Eye clinic"),
+        ("gas used", "Scan 0012"),
+        ("wallpaper", "Colours and pictures"),
+        ("garden", "Garden"),
+        ("lodger", ""),
+    ] {
+        let found: Vec<String> = h.state_mut().find_everything(asked, None).into_iter().map(|one| one.title).collect();
+        let right = if answer.is_empty() { found.is_empty() } else { found.first().is_some_and(|first| first == answer) };
+        assert!(right, "{asked}: {found:?}");
+    }
+
+    assert_eq!(h.state_mut().find_everything("garden", None).len(), 1);
+
+    // From the box on Home to the place on the page, and back to the list.
+    ask_home(&mut h, "energy");
+    keep(&mut h, "Found-energy");
+    assert!(last_said(&h).starts_with("I found "), "{}", last_said(&h));
+    press(&mut h, "Open Scan 0012");
+    std::thread::sleep(Duration::from_millis(800));
+    settle(&mut h);
+    keep(&mut h, "Found-inside");
+    press(&mut h, "Back to what I found");
+    h.get_by_label("Open Scan 0012");
+    ask_home(&mut h, "dentits");
+    press(&mut h, "Open Dentist");
+    assert!(h.state().page == Page::Calendar && h.state().days.day > companion_core::intent::today());
+    press(&mut h, "Home");
+    ask_home(&mut h, "daughter");
+    keep(&mut h, "Found-person");
+    press(&mut h, "Open Anna Smith");
+    assert_eq!(h.state().page, Page::People);
+    h.state_mut().close_sheets(&ctx);
+
+    // Money and email are offered, and still need a yes.
+    press(&mut h, "Home");
+    ask_home(&mut h, "energy");
+    press(&mut h, "Look in my money");
+    assert!(matches!(h.state().dialog, Some(crate::app::Dialog::LookIn(crate::chat::Private::Money))));
+    press(&mut h, "No");
+
+    // My Files finds what a file is about as well as its name.
+    press(&mut h, "My Files");
+    until_files(&mut h);
+    let label = "Look for a file. Type its name, or what it is about";
+    h.get_by_label(label).focus();
+    h.run_steps(2);
+    h.get_by_label(label).type_text("optician");
+    h.run_steps(2);
+    std::thread::sleep(Duration::from_millis(350));
+    settle(&mut h);
+    h.get_by_label("Open Eye clinic");
+    assert!(h.query_by_label("Open Garden").is_none());
+    keep(&mut h, "Files-optician");
+}
+
+#[test]
 fn money_and_email_are_only_looked_in_after_a_yes() {
     let computer = Computer::new(ready());
     let mut h = computer.open();
@@ -3282,7 +3367,7 @@ fn files_are_sorted_by_kind_down_the_side() {
     h.get_by_label("Open Household");
     assert!(h.query_by_label("Open Garden").is_none());
     // Typing looks in all of them, whichever kind was chosen.
-    let label = "Look for a file. Type a word from its name";
+    let label = "Look for a file. Type its name, or what it is about";
     h.get_by_label(label).focus();
     h.run_steps(2);
     h.get_by_label(label).type_text("garden");

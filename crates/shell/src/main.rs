@@ -15,6 +15,7 @@ mod context;
 mod devices;
 mod email;
 mod finish;
+mod find;
 mod games;
 mod guides;
 mod layout;

@@ -9,7 +9,7 @@ pub mod email;
 pub mod files;
 mod games;
 pub mod guides;
-mod help;
+pub mod help;
 pub mod home;
 pub mod internet;
 pub mod letter;

@@ -55,7 +55,17 @@ const LESSONS: [Lesson; 4] = [
     },
 ];
 
+/// The name of each lesson, in order.
+pub fn lessons() -> impl Iterator<Item = (&'static str, Icon)> {
+    LESSONS.iter().map(|lesson| (lesson.title, lesson.icon))
+}
+
 impl App {
+    pub fn open_lesson(&mut self, index: usize) {
+        self.lesson = Some((index, 0));
+        self.say(LESSONS[index].steps[0]);
+    }
+
     pub fn help_page(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
@@ -72,8 +82,7 @@ impl App {
             Some(0) => return self.what_was_i_doing(&ctx),
             Some(1) => return self.check_for_scam(Default::default(), None, &ctx),
             Some(index) => {
-                self.lesson = Some((index - 2, 0));
-                self.say(LESSONS[index - 2].steps[0]);
+                self.open_lesson(index - 2);
             }
             None => {}
         }

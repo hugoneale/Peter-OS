@@ -390,7 +390,7 @@ impl App {
         }
     }
 
-    fn open_entry(&mut self, date: NaiveDate) {
+    pub fn open_entry(&mut self, date: NaiveDate) {
         self.weather.entry = Entry::new(date, &self.weather.journal);
         self.open_sheet(Sheet::JournalDay);
     }

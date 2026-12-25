@@ -3,13 +3,13 @@
 
 use crate::{
     app::{App, Mood, page_name},
-    chat::{Shown, Turn},
+    chat::{Private, Shown, Turn},
     layout,
     suggest,
     theme::Look,
     widgets::{self, Icon, Style},
 };
-use companion_core::{files::Item, intent::Page};
+use companion_core::{files::Item, intent::{Intent, Page}};
 use eframe::egui::{self, Context, CornerRadius, Frame, Margin, Role, ScrollArea, Stroke, Ui, WidgetInfo, vec2};
 
 pub fn bubble(ui: &mut Ui, look: &Look, turn: &Turn) {
@@ -127,9 +127,10 @@ impl App {
                     pressed = "hear";
                 }
             });
+            let names = self.own_names(&self.ask);
             let (before, files) = (&self.words.before, &self.files);
             let ready = std::mem::take(&mut self.chat.type_now);
-            if widgets::search_beside(ui, &look, "Ask something else", "Ask", &mut self.ask, ready, &|typed| suggest::for_home(typed, files, before)) {
+            if widgets::search_beside(ui, &look, "Ask something else", "Ask", &mut self.ask, ready, &|typed| suggest::for_home(typed, files, before, &names)) {
                 pressed = "ask";
             }
         });
@@ -154,11 +155,15 @@ impl App {
         match &mut shown {
             Shown::Nothing => {}
             Shown::Photos { title, items } => {
-                let mut every = false;
+                let (mut every, mut back) = (false, false);
                 ui.horizontal_wrapped(|ui| {
                     widgets::subheading(ui, &look, title);
                     every = widgets::small(ui, &look, "Open Pictures", look.navigation, look.on_dark).clicked();
+                    back = self.back_to_found(ui);
                 });
+                if back {
+                    return self.chat.show(Shown::Found);
+                }
                 let open = self.some_photos(ui, items, &mut at);
                 if every || open.is_some() {
                     self.go(Page::Photos, ctx);
@@ -168,12 +173,17 @@ impl App {
                     return;
                 }
             }
+            Shown::Found => return self.found_list(ui, &mut at, ctx),
             Shown::Paper(paper) => {
-                let mut open = false;
+                let (mut open, mut back) = (false, false);
                 ui.horizontal_wrapped(|ui| {
                     widgets::subheading(ui, &look, paper.title());
                     open = widgets::small(ui, &look, "Open it large", look.navigation, look.on_dark).clicked();
+                    back = self.back_to_found(ui);
                 });
+                if back {
+                    return self.chat.show(Shown::Found);
+                }
                 paper.show_beside(ui, &look, self.settings.reading);
                 if open {
                     let path = paper.path().to_owned();
@@ -254,6 +264,59 @@ impl App {
         if matches!(self.chat.shown, Shown::Nothing) {
             self.chat.shown = shown;
             self.chat.at = at;
+        }
+    }
+
+    fn back_to_found(&self, ui: &mut Ui) -> bool {
+        let look = self.look;
+        !self.chat.found.is_empty() && widgets::small_with(ui, &look, Some(Icon::Back), "Back to what I found", look.surface, look.ink).clicked()
+    }
+
+    /// What was found, a page at a time, and where else to look.
+    fn found_list(&mut self, ui: &mut Ui, at: &mut usize, ctx: &Context) {
+        let look = self.look;
+        self.chat.shown = Shown::Found;
+        widgets::subheading(ui, &look, "What I found");
+        let elsewhere = 130.0 * look.scale;
+        let each = layout::rows_that_fit(ui, widgets::file_height(ui, &look) + 4.0, 2, elsewhere + 60.0 * look.scale);
+        let pages = self.chat.found.len().div_ceil(each);
+        *at = (*at).min(pages.max(1) - 1);
+        let mut open = None;
+        widgets::panel(ui, &look, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            for thing in self.chat.found.iter().skip(*at * each).take(each) {
+                if widgets::file(ui, &look, thing.icon, &thing.title, &thing.about, "Open").clicked() {
+                    open = Some(thing.to.clone());
+                }
+            }
+        });
+        layout::page_turner(ui, &look, at, pages);
+        self.chat.at = *at;
+        if let Some(to) = open {
+            return self.open_found(to, ctx);
+        }
+        widgets::ink(ui, &look, "Not there? I can also look here.", 18.0, false);
+        let mut pressed = "";
+        ui.horizontal_wrapped(|ui| {
+            let mut small = |icon, label: &str, does| {
+                if widgets::small_with(ui, &look, Some(icon), label, look.surface, look.ink).clicked() {
+                    pressed = does;
+                }
+            };
+            small(Icon::Mail, "Look in my email", "email");
+            small(Icon::Money, "Look in my money", "money");
+            small(Icon::Globe, "Search the internet", "web");
+            if self.brain.is_connected() {
+                small(Icon::Assistant, &format!("Ask {}", self.brain.name()), "ai");
+            }
+        });
+        let sought = self.chat.sought.clone();
+        match pressed {
+            "email" => self.may_look(Private::Email, sought, None, ctx),
+            "money" => self.may_look(Private::Money, sought, None, ctx),
+            "web" => self.carry_out(Intent::SearchWeb(sought), ctx),
+            "ai" => self.ask_ai(&sought, ctx),
+            _ => {}
         }
     }
 

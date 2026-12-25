@@ -9,7 +9,7 @@ use crate::{
 use chrono::Local;
 use companion_core::words::Where;
 use companion_core::{
-    files::{Item, Search},
+    files::Item,
     calendar::{clock, day_said},
     intent::{self, Intent, Page},
     weather::sky,
@@ -117,8 +117,9 @@ impl App {
     fn home_search(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context) {
         let look = self.look;
         let label = if self.brain.is_connected() { "Ask me anything, or search your files and the internet" } else { "Search your files and the internet, or tell me what to do" };
+        let names = self.own_names(&self.ask);
         let (files, before) = (&self.files, &self.words.before);
-        let go = widgets::search(ui, &look, label, &mut self.ask, false, &|typed| suggest::for_home(typed, files, before));
+        let go = widgets::search(ui, &look, label, &mut self.ask, false, &|typed| suggest::for_home(typed, files, before, &names));
         if go {
             let text = std::mem::take(&mut self.ask);
             self.search_everything(&text, ctx);
@@ -136,10 +137,10 @@ impl App {
             return;
         }
         let known = intent::understand(text, intent::today()) != Intent::Unknown;
-        let search = Search { text: text.trim().to_lowercase(), ..Search::default() };
-        if self.files.iter().any(|item| search.matches(item)) && !known {
-            self.carry_out(Intent::Find(search), ctx);
-        } else if known || self.brain.is_connected() {
+        if !known && self.show_found(text, None, self.brain.is_connected(), ctx) {
+            return;
+        }
+        if known || self.brain.is_connected() {
             self.request(text, ctx);
         } else if self.chat.open {
             // Asked of Companion, and not typed into the box for searching.
