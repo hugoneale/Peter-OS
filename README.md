@@ -52,7 +52,11 @@ window of its own, so a bad page cannot take the desktop down with it.
 - **Cookies** are asked about once, in Companion's own words. After that the
   questions websites put up are answered for you. Where a website offers no way to
   say no, you are told.
-
+- **"Are you a robot?"** is always answered by the user, on the page. If a website
+  asks again and again, a line above the page offers to let the check remember the
+  user with a cookie, on that website only, or to open the page in Firefox. Cookies
+  of advertisers stay blocked there. The SafeSerf start page can take it back.
+  Some checks may still refuse SafeSerf, because websites decide for themselves.
 - Always asks for the protected version of a site. A link to one without it opens
   only after a warning. A site with a faulty certificate cannot be opened.
 - Stops at addresses that imitate well-known names, and warns about pages that

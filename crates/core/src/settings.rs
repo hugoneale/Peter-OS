@@ -214,6 +214,8 @@ pub struct Settings {
     pub ai_sees_web: bool,
     /// Websites whose passwords must not be offered to be kept.
     pub never_save: Vec<String>,
+    /// Websites whose robot checks may keep cookies.
+    pub robot_checks: Vec<String>,
     /// How websites' cookie questions are answered.
     pub cookies: Cookies,
     /// Web pages larger or smaller than usual. 1 is as the website meant.
@@ -258,6 +260,7 @@ impl Default for Settings {
             ai_reads_web: true,
             ai_sees_web: false,
             never_save: Vec::new(),
+            robot_checks: Vec::new(),
             cookies: Cookies::NotChosen,
             web_size: 1.0,
             signed_in: Vec::new(),

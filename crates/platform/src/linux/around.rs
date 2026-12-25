@@ -274,6 +274,27 @@ fn caller() -> Option<&'static str> {
     ["firefox", "google-chrome", "chromium-browser", "chromium", "microsoft-edge"].into_iter().find(|name| on_path(name))
 }
 
+/// The name of another browser on this computer, for a website that does not
+/// work in SafeSerf.
+pub fn other_browser() -> Option<&'static str> {
+    Some(match caller()? {
+        "firefox" => "Firefox",
+        "google-chrome" => "Chrome",
+        "microsoft-edge" => "Edge",
+        _ => "Chromium",
+    })
+}
+
+pub fn open_in_other_browser(address: &str) -> Result<()> {
+    let program = caller().ok_or("This needs Firefox, which is free. A helper can install it from Software.")?;
+    if !super::is_safe_address(address) {
+        return Err("That web address does not look right, so I have not opened it.".into());
+    }
+    let mut open = command(program);
+    open.arg(address);
+    if super::launch(open) { Ok(()) } else { Err("I could not open the other browser.".into()) }
+}
+
 pub fn can_call() -> bool {
     caller().is_some()
 }

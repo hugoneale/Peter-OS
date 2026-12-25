@@ -299,6 +299,7 @@ impl App {
         };
         app.load_background(ctx);
         ctx.add_plugin(crate::needs::Helper::default());
+        app.web.set_checks(&app.settings.robot_checks);
         app.web.set_looks(app.settings.needs.page_colours, app.settings.text_scale);
         if app.settings.speak {
             app.speech.warm();

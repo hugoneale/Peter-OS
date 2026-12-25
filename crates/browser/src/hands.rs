@@ -99,7 +99,7 @@ pub fn typed(view: &WebView, text: &str) {
 }
 
 /// The keyboard is, or is no longer, being used in the page.
-pub fn focus(window: &gtk::OffscreenWindow, view: &WebView, on: bool) {
+pub fn focus(window: &gtk::Window, view: &WebView, on: bool) {
     let Some(own) = window.window() else { return };
     if on {
         view.grab_focus();

@@ -41,6 +41,15 @@ pub fn set_brightness(_: u8) -> Result<()> {
     Err(ELSEWHERE.into())
 }
 
+/// SafeSerf's pages open in the usual browser on Windows already.
+pub fn other_browser() -> Option<&'static str> {
+    None
+}
+
+pub fn open_in_other_browser(address: &str) -> Result<()> {
+    super::open_web(address)
+}
+
 pub fn can_call() -> bool {
     false
 }

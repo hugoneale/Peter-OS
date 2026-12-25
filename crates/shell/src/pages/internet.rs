@@ -8,7 +8,7 @@ use crate::{
     widgets::{self, Icon, Style},
 };
 use companion_core::words::Where;
-use companion_core::{browse::{Command, PartKind, CookieQuestion, Cookies, Tab, host}, intent::Page, web};
+use companion_core::{browse::{Command, PartKind, CookieQuestion, Cookies, RobotCheck, Tab, host}, intent::Page, web};
 use eframe::egui::{Align, Color32, Key, Layout, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 
 /// Something the user did in the row of tabs or buttons.
@@ -365,6 +365,52 @@ impl App {
         }
     }
 
+    /// Help with a check for robots that keeps coming back. The user always
+    /// answers the check itself, on the page.
+    fn robot_banner(&mut self, ui: &mut Ui, page: &crate::web::Page, check: RobotCheck, since: std::time::Instant) {
+        /// A check that is still there after this long is not going well.
+        const LONG: std::time::Duration = std::time::Duration::from_secs(45);
+        let Some(site) = host(&page.address).map(str::to_owned) else { return };
+        let Some(times) = self.web.robots.get(&site).copied().flatten() else { return };
+        if times < 2 && since.elapsed() < LONG {
+            ui.ctx().request_repaint_after(LONG.saturating_sub(since.elapsed()));
+            return;
+        }
+        let look = self.look;
+        let allowed = self.settings.robot_checks.contains(&site);
+        let other = companion_platform::other_browser();
+        let mut answers = Vec::new();
+        if check == RobotCheck::Inside && !allowed && page.address.starts_with("https://") {
+            answers.push("Let it remember me here".to_owned());
+        }
+        let allow = !answers.is_empty();
+        answers.extend(other.map(|name| format!("Open in {name}")));
+        answers.push("Hide this".into());
+        let text = match (allow, other) {
+            (true, _) => "This website keeps checking that you are a person. Letting the check remember you uses a cookie, only on this website.",
+            (false, Some(_)) => "This website keeps checking that you are a person. It may work better in your other browser.",
+            (false, None) => "This website keeps checking that you are a person. It may work better in Firefox, which a helper can install.",
+        };
+        let mut answer = None;
+        widgets::banner(ui, &look, look.accent, look.on_accent, text, &answers.iter().map(String::as_str).collect::<Vec<_>>(), |choice| answer = Some(choice));
+        let Some(answer) = answer else { return };
+        if allow && answer == 0 {
+            self.settings.robot_checks.push(site.clone());
+            self.settings_changed(ui.ctx());
+            self.web.set_checks(&self.settings.robot_checks);
+            self.web.robots.insert(site.clone(), Some(0));
+            self.web.tell(&Command::Reload { tab: page.tab });
+            self.say(format!("The check can remember you on {} now. You can change this on the SafeSerf start page.", site.trim_start_matches("www.")));
+        } else if answer + 1 == answers.len() {
+            self.web.robots.insert(site, None);
+        } else {
+            match companion_platform::open_in_other_browser(&page.address) {
+                Ok(()) => self.say(format!("I am opening this page in {}. Press the Home button on the screen to come back here.", other.unwrap_or("your other browser"))),
+                Err(why) => self.say(why),
+            }
+        }
+    }
+
     /// Questions about this page, one line each, above it.
     pub fn banners(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context) {
         let look = self.look;
@@ -385,6 +431,9 @@ impl App {
         }
         if let Some(question) = page.cookies {
             self.cookie_banner(ui, page.tab, question, ctx);
+        }
+        if let Some((check, since)) = page.robot {
+            self.robot_banner(ui, &page, check, since);
         }
         if let Some(offer) = self.web.offer.clone() {
             let text = format!("Shall I remember your password for {}?", offer.host);
@@ -488,6 +537,24 @@ impl App {
                 self.open_sheet(Sheet::Choose(Group::Cookies));
             }
         });
+        let checks = self.settings.robot_checks.clone();
+        if !checks.is_empty() {
+            widgets::panel(ui, &look, |ui| {
+                widgets::ink(ui, &look, "Checks that you are a person", 22.0, true);
+                widgets::ink(ui, &look, "These websites may use a cookie to remember that you passed.", 20.0, false);
+                ui.horizontal_wrapped(|ui| {
+                    for site in &checks {
+                        let name = format!("Stop on {}", site.trim_start_matches("www."));
+                        if widgets::button(ui, &look, None, &name, Style::Outline).clicked() {
+                            self.settings.robot_checks.retain(|allowed| allowed != site);
+                            self.settings_changed(&ctx);
+                            self.web.set_checks(&self.settings.robot_checks);
+                            self.say("The check can't use a cookie there any more.");
+                        }
+                    }
+                });
+            });
+        }
         if !self.web.is_possible() {
             widgets::words(ui, &look, &format!("For now, pages open in {}.", companion_platform::BROWSER));
         }

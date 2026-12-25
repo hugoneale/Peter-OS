@@ -313,6 +313,49 @@ fn favourites_can_be_taken_out_and_stay_out() {
     harness.get_by_label_contains("GOV.UK, favourite");
 }
 
+/// A page that asks whether somebody is a robot, for the time given.
+fn robot_check(app: &mut App, check: companion_core::browse::RobotCheck, times: u32) {
+    app.web.pages = vec![crate::web::Page { tab: 1, address: "https://www.shop.test/chairs".into(), title: "Chairs".into(), robot: Some((check, std::time::Instant::now())), ..Default::default() }];
+    app.web.current = Some(1);
+    app.web.robots = [("www.shop.test".to_owned(), Some(times))].into();
+}
+
+#[test]
+fn a_robot_check_that_keeps_coming_back_gets_help_only_if_the_user_says_so() {
+    use companion_core::browse::RobotCheck;
+    const ALLOW: &str = "Let it remember me here";
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    press(&mut harness, "SafeSerf");
+    // One check is ordinary, and nothing is said about it.
+    robot_check(harness.state_mut(), RobotCheck::Inside, 1);
+    harness.run_steps(3);
+    assert!(harness.query_by_label(ALLOW).is_none());
+    robot_check(harness.state_mut(), RobotCheck::Inside, 2);
+    harness.run_steps(3);
+    assert!(harness.state().settings.robot_checks.is_empty(), "never by itself");
+    press(&mut harness, ALLOW);
+    assert_eq!(harness.state().settings.robot_checks, ["www.shop.test"]);
+    // A website's own check can keep cookies already.
+    harness.state_mut().settings.robot_checks.clear();
+    robot_check(harness.state_mut(), RobotCheck::Own, 2);
+    harness.run_steps(3);
+    assert!(harness.query_by_label(ALLOW).is_none());
+    press(&mut harness, "Hide this");
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Hide this").is_none());
+    // It is kept, and can be taken back.
+    harness.state_mut().settings.robot_checks.push("www.shop.test".into());
+    let ctx = harness.ctx.clone();
+    harness.state_mut().settings_changed(&ctx);
+    settle(&mut harness);
+    drop(harness);
+    let mut harness = computer.open();
+    press(&mut harness, "SafeSerf");
+    press(&mut harness, "Stop on shop.test");
+    assert!(harness.state().settings.robot_checks.is_empty());
+}
+
 #[test]
 fn private_web_pages_need_a_yes_and_no_page_is_offered_when_turned_off() {
     let computer = Computer::new(ready());
@@ -1462,6 +1505,15 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         some_people(app);
         app.open_settings(Part::Around, ctx);
     })));
+    all.push(("Internet-robot-check".into(), Box::new(|app, ctx| {
+        app.go(Page::Internet, ctx);
+        robot_check(app, companion_core::browse::RobotCheck::Inside, 2);
+    })));
+    all.push(("Internet-checks-allowed".into(), Box::new(|app, ctx| {
+        app.go(Page::Internet, ctx);
+        app.web.pages.clear();
+        app.settings.robot_checks = vec!["www.shop.test".into()];
+    })));
     for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News, Page::Calendar, Page::People, Page::Player, Page::Games, Page::Hobbies] {
         all.push((format!("{page:?}"), Box::new(move |app, ctx| {
             app.go(page, ctx);
@@ -1873,6 +1925,36 @@ fn any_screen_can_be_read_aloud_from_top_to_bottom() {
     let heard = read(&mut h);
     println!("{heard:#?}");
     assert!(heard.iter().any(|line| line.contains("Very large")) && heard.iter().all(|line| !line.contains("Reading band")));
+}
+
+/// Needs a display, SafeSerf, and `shop.test` serving a page that has a frame of
+/// `check.hcaptcha.com` in it. A pretend Firefox on the PATH is opened too.
+#[test]
+#[ignore]
+fn a_robot_check_can_be_allowed_and_opened_elsewhere_from_the_page() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open_with_web(true);
+    let ctx = h.ctx.clone();
+    let wait = |h: &mut Harness<'_, App>, seconds: f32| {
+        for _ in 0..(seconds * 30.0) as u32 {
+            std::thread::sleep(Duration::from_millis(33));
+            h.run_steps(1);
+        }
+    };
+    h.state_mut().visit("https://shop.test/", &ctx);
+    wait(&mut h, 4.0);
+    assert!(h.query_by_label("Let it remember me here").is_none(), "asked once is ordinary");
+    let tab = h.state().web.current.unwrap();
+    h.state_mut().web.tell(&companion_core::browse::Command::Reload { tab });
+    wait(&mut h, 3.0);
+    if let Ok(out) = std::env::var("SHOTS") {
+        h.render().unwrap().save(Path::new(&out).join("robot-check.png")).unwrap();
+    }
+    press(&mut h, "Open in Firefox");
+    press(&mut h, "Let it remember me here");
+    wait(&mut h, 3.0);
+    assert_eq!(h.state().settings.robot_checks, ["shop.test"]);
+    assert!(h.query_by_label("Let it remember me here").is_none());
 }
 
 /// Needs a display, SafeSerf, and `garden.test` serving the page below.

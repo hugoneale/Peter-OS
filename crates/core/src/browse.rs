@@ -96,6 +96,9 @@ pub enum Command {
     TakePicture { tab: Tab },
     /// How to answer the cookie questions that websites ask, from now on.
     Cookies(Cookies),
+    /// Websites whose robot checks may keep cookies. Every other website inside a
+    /// page still may not.
+    AllowChecks(Vec<String>),
     /// Presses the button of the cookie question on this page.
     AnswerCookies { tab: Tab, yes: bool },
     /// While on, tells the screen about text the user copies.
@@ -136,7 +139,17 @@ pub enum Event {
     PdfSaved { tab: Tab, path: std::path::PathBuf, ok: bool },
     /// This page is asking about cookies, and nothing has been pressed.
     CookieQuestion { tab: Tab, question: CookieQuestion },
+    /// The page is asking whether the user is a robot, or no longer is.
+    RobotCheck { tab: Tab, check: Option<RobotCheck> },
     Copied(String),
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RobotCheck {
+    /// By another website inside the page, which may need cookies to remember it.
+    Inside,
+    /// By the website itself, which can keep cookies already.
+    Own,
 }
 
 /// A box for one line on a website.

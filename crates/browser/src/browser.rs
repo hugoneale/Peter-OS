@@ -1,7 +1,7 @@
-use crate::hands::{self, Held};
+use crate::{checks, hands::{self, Held}, unseen};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use companion_core::{
-    browse::{Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_PAGE_TAB, Key, Login, PageColours, PageBox, Part, Question, Tab, host},
+    browse::{Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_PAGE_TAB, Key, Login, PageColours, PageBox, Part, Question, RobotCheck, Tab, host},
     files::Kind,
     safety,
 };
@@ -27,7 +27,7 @@ const APART: &str = "companion";
 const MOST_TABS: usize = 12;
 
 struct Browser {
-    window: gtk::OffscreenWindow,
+    window: gtk::Window,
     shown: Cell<Tab>,
     size: Cell<(u32, u32)>,
     held: Cell<Held>,
@@ -56,6 +56,12 @@ struct Browser {
     tried: Rc<RefCell<HashMap<String, String>>>,
     watching: Cell<bool>,
     cookies: Cell<Cookies>,
+    /// Websites whose robot checks may keep cookies, because the user said so.
+    checks: RefCell<Vec<String>>,
+    /// Takes cookies away from everybody but the checks. Nothing is allowed before it is ready.
+    rule: RefCell<Option<checks::Rule>>,
+    /// Cookies of other websites are getting through to that rule now.
+    allowing: Cell<bool>,
     downloads: PathBuf,
 }
 
@@ -83,7 +89,7 @@ pub fn run() {
     }
     let Ok(canvas) = std::fs::OpenOptions::new().write(true).open(canvas) else { return };
     let browser = Rc::new(Browser::new(Path::new(data), downloads.into(), canvas, !rest.iter().any(|a| a == "--without-sandbox")));
-    browser.start();
+    browser.start(Path::new(data));
     BROWSER.with(|slot| *slot.borrow_mut() = Some(browser));
     std::thread::spawn(|| {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -116,7 +122,7 @@ impl Browser {
             cookies.set_accept_policy(CookieAcceptPolicy::NoThirdParty);
             cookies.set_persistent_storage(&folder("cookies.sqlite"), webkit2gtk::CookiePersistentStorage::Sqlite);
         }
-        let window = gtk::OffscreenWindow::new();
+        let window = unseen::window();
         let stack = gtk::Stack::new();
         window.add(&stack);
         Self {
@@ -142,11 +148,25 @@ impl Browser {
             tried: Rc::default(),
             watching: Cell::new(false),
             cookies: Cell::default(),
+            checks: RefCell::default(),
+            rule: RefCell::default(),
+            allowing: Cell::new(false),
             downloads,
         }
     }
 
-    fn start(self: &Rc<Self>) {
+    fn start(self: &Rc<Self>, data: &Path) {
+        let browser = Rc::downgrade(self);
+        checks::make(&data.join("rules"), move |rule| {
+            let Some(browser) = browser.upgrade() else { return };
+            for view in browser.pages.borrow().values() {
+                if let Some(scripts) = view.user_content_manager() {
+                    rule.add_to(&scripts);
+                }
+            }
+            *browser.rule.borrow_mut() = Some(rule);
+            browser.mind_cookies();
+        });
         // The page's window is never on the screen, and some parts of GTK ask the
         // screen about it. By default an answer of "no such window" would stop the
         // program. SAFETY: called once, after GTK has started.
@@ -220,6 +240,7 @@ impl Browser {
             Command::Show { tab, width, height, zoom } => {
                 let Some(view) = self.view(tab) else { return };
                 self.shown.set(tab);
+                self.mind_cookies();
                 view.set_zoom_level(zoom);
                 self.stack.set_visible_child(&view);
                 self.size.set((width.max(1), height.max(1)));
@@ -230,7 +251,14 @@ impl Browser {
                 self.stack.set_size_request(width as i32, height as i32);
                 self.has_changed();
             }
-            Command::Hide => self.shown.set(0),
+            Command::Hide => {
+                self.shown.set(0);
+                self.mind_cookies();
+            }
+            Command::AllowChecks(sites) => {
+                *self.checks.borrow_mut() = sites;
+                self.mind_cookies();
+            }
             Command::Taken => {
                 self.waiting.set(false);
                 if self.changed.replace(false) {
@@ -362,7 +390,7 @@ impl Browser {
             return;
         }
         let (width, height) = self.size.get();
-        let (Some(surface), Ok(mut picture)) = (self.window.surface(), cairo::ImageSurface::create(cairo::Format::Rgb24, width as i32, height as i32)) else { return };
+        let (Some(surface), Ok(mut picture)) = (unseen::picture(&self.window), cairo::ImageSurface::create(cairo::Format::Rgb24, width as i32, height as i32)) else { return };
         if self.window.allocated_width() != width as i32 || self.window.allocated_height() != height as i32 {
             // Still changing size. Another picture follows when it has.
             return;
@@ -477,6 +505,22 @@ impl Browser {
         print.print();
     }
 
+    /// Lets a robot check keep its cookies while the user is on a website where
+    /// they have allowed it, and at no other time.
+    fn mind_cookies(&self) {
+        let address = self.view(self.shown.get()).and_then(|view| view.uri()).unwrap_or_default();
+        let allow = self.rule.borrow().is_some() && address.starts_with("https://") && host(&address).is_some_and(|site| self.checks.borrow().iter().any(|allowed| allowed == site));
+        if self.allowing.replace(allow) == allow {
+            return;
+        }
+        if let Some(manager) = self.context.website_data_manager() {
+            manager.set_itp_enabled(!allow);
+        }
+        if let Some(cookies) = self.context.cookie_manager() {
+            cookies.set_accept_policy(if allow { CookieAcceptPolicy::Always } else { CookieAcceptPolicy::NoThirdParty });
+        }
+    }
+
     fn answer_cookies(&self, view: &WebView) {
         let rule = match self.cookies.get() {
             Cookies::Essential => "no",
@@ -515,8 +559,12 @@ impl Browser {
             &[],
             &[],
         ));
+        scripts.add_script(&UserScript::new(include_str!("frames.js"), UserContentInjectedFrames::AllFrames, UserScriptInjectionTime::Start, &[], &[]));
         scripts.add_style_sheet(&UserStyleSheet::new(include_str!("bars.css"), UserContentInjectedFrames::AllFrames, UserStyleLevel::User, &[], &[]));
         scripts.register_script_message_handler_in_world(APART, APART);
+        if let Some(rule) = &*self.rule.borrow() {
+            rule.add_to(&scripts);
+        }
         let mut builder = WebView::builder().user_content_manager(&scripts);
         builder = match opener {
             Some(opener) => builder.related_view(opener),
@@ -564,15 +612,18 @@ impl Browser {
             if event == LoadEvent::Committed {
                 count.set(0);
                 tell(&Event::PasswordBox { tab, there: false });
+                tell(&Event::RobotCheck { tab, check: None });
             }
             changed(view);
             if event == LoadEvent::Started || event == LoadEvent::Redirected {
                 if let Some(browser) = browser.upgrade() {
                     browser.check_address(tab, view);
+                    browser.mind_cookies();
                 }
             }
             if event == LoadEvent::Committed || event == LoadEvent::Finished {
                 if let Some(browser) = browser.upgrade() {
+                    browser.mind_cookies();
                     browser.answer_cookies(view);
                 }
                 let name = format!("window.companionTab = {tab}; window.companionLook?.(true)");
@@ -773,6 +824,14 @@ impl Browser {
         let Some(view) = self.pages.borrow().get(&tab).cloned() else { return };
         if let Some(there) = message["box"].as_bool() {
             return tell(&Event::PasswordBox { tab, there });
+        }
+        if message["robot"].is_string() {
+            let check = match message["robot"].as_str() {
+                Some("inside") => Some(RobotCheck::Inside),
+                Some("own") => Some(RobotCheck::Own),
+                _ => None,
+            };
+            return tell(&Event::RobotCheck { tab, check });
         }
         if message["typing"].is_object() {
             if let Ok(place) = serde_json::from_value::<PageBox>(message["typing"].clone()) {

@@ -8,12 +8,32 @@
     const before = all.slice(0, all.indexOf(password)).filter((box) => seen(box) && ['text', 'email', 'tel', 'number'].includes(box.type));
     return before.pop();
   };
-  let there = false;
+  // ---- Is the page asking whether somebody is a robot? ----
+  const CHECKS = /^https:\/\/(www\.google\.com\/recaptcha\/|www\.recaptcha\.net\/|challenges\.cloudflare\.com\/|([\w-]+\.)*(hcaptcha|captcha-delivery|arkoselabs|funcaptcha|px-captcha|geetest)\.com\/|([\w-]+\.)*(px-cloud|perimeterx)\.net\/)/;
+  const ROBOT = /are you (a )?(human|robot|real person)|not a (ro)?bot\b|(verify|confirm|check(ing)?|make sure|prove)( that)? you( are|.re) (a )?(human|real person|not a)|unusual traffic|press (and|&) hold/i;
+  const large = (box) => {
+    const area = box.getBoundingClientRect();
+    return area.width >= 120 && area.height >= 50 && getComputedStyle(box).visibility !== 'hidden';
+  };
+  const robotCheck = () => {
+    // Many pages have a small sign of a check that never asks anything.
+    const inside = [...document.querySelectorAll('iframe[src], .cf-turnstile, .h-captcha, .g-recaptcha, #px-captcha')]
+      .some((box) => (box.tagName !== 'IFRAME' || CHECKS.test(box.src)) && !box.closest('.grecaptcha-badge') && box.dataset.size !== 'invisible' && large(box));
+    if (inside) return 'inside';
+    // A page with little else on it, and not a story about robots.
+    const body = document.body;
+    if (!body || document.getElementsByTagName('*').length > 500) return '';
+    const text = `${document.title} ${body.innerText}`;
+    return text.length < 1500 && ROBOT.test(text) ? 'own' : '';
+  };
+  let there = false, asked = '';
   const look = window.companionLook = (again) => {
     if (!window.companionTab) return;
     const now = !!passwordBox();
     // A page that is gone back to remembers what it said, but nobody else does.
     if (now !== there || (again === true && now)) tell({ box: (there = now) });
+    const check = robotCheck();
+    if (check !== asked || (again === true && check)) tell({ robot: (asked = check) });
   };
   let waiting = 0;
   new MutationObserver(() => {

@@ -5,7 +5,11 @@
 #[cfg(target_os = "linux")]
 mod browser;
 #[cfg(target_os = "linux")]
+mod checks;
+#[cfg(target_os = "linux")]
 mod hands;
+#[cfg(target_os = "linux")]
+mod unseen;
 
 fn main() {
     #[cfg(target_os = "linux")]

@@ -2,7 +2,7 @@
 //! where on the screen the page goes.
 
 use crate::{app::App, widgets::{self, Style}};
-use companion_core::browse::{PageColours, Part, PartKind, Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_TAB, Favourites, Key, Login, Logins, PageBox, Question, Tab, host};
+use companion_core::browse::{PageColours, Part, PartKind, Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_TAB, Favourites, Key, Login, Logins, PageBox, Question, RobotCheck, Tab, host};
 use eframe::egui::{self, Context, Rect};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -25,6 +25,8 @@ pub struct Page {
     pub private: bool,
     pub warning: Option<String>,
     pub cookies: Option<CookieQuestion>,
+    /// The page is asking whether the user is a robot, since this moment.
+    pub robot: Option<(RobotCheck, Instant)>,
     pub stopped: Option<Stopped>,
 }
 
@@ -120,6 +122,11 @@ pub struct Web {
     pub question: Option<(Question, String, String)>,
     pub wants_files: Option<(bool, String)>,
     cookies: Cookies,
+    /// Websites whose robot checks may keep cookies.
+    checks: Vec<String>,
+    /// How often a website has asked whether the user is a robot, since SafeSerf
+    /// was opened. None once the user has said not to mention it there.
+    pub robots: std::collections::HashMap<String, Option<u32>>,
     pub large: bool,
     /// A question about the page, while the box for one is open.
     pub asking: Option<String>,
@@ -140,6 +147,8 @@ impl Web {
     pub fn new(folder: PathBuf, downloads: PathBuf, possible: bool, favourites: Favourites, cookies: Cookies) -> Self {
         Self {
             cookies,
+            checks: Vec::new(),
+            robots: Default::default(),
             folder,
             downloads,
             possible,
@@ -223,6 +232,7 @@ impl Web {
         self.running = Some(Running { canvas, child, commands, events });
         self.shown = None;
         self.tell(&Command::Cookies(self.cookies));
+        self.tell(&Command::AllowChecks(self.checks.clone()));
         self.tell(&Command::Looks { colours: self.looks.0, smallest: self.looks.1 });
         true
     }
@@ -245,6 +255,11 @@ impl Web {
     pub fn set_cookies(&mut self, cookies: Cookies) {
         self.cookies = cookies;
         self.tell(&Command::Cookies(cookies));
+    }
+
+    pub fn set_checks(&mut self, sites: &[String]) {
+        self.checks = sites.to_vec();
+        self.tell(&Command::AllowChecks(self.checks.clone()));
     }
 
     pub fn tell(&mut self, command: &Command) {
@@ -629,6 +644,16 @@ impl App {
                     page.cookies = question;
                 }
             }
+            Event::RobotCheck { tab, check } => {
+                let Some(page) = self.web.pages.iter_mut().find(|page| page.tab == tab) else { return };
+                let new = page.robot.is_none();
+                page.robot = check.map(|check| (check, page.robot.map_or_else(Instant::now, |(_, since)| since)));
+                if let Some(site) = host(&page.address).filter(|_| new && check.is_some()) {
+                    if let Some(times) = self.web.robots.entry(site.to_owned()).or_insert(Some(0)) {
+                        *times += 1;
+                    }
+                }
+            }
             Event::Frame { tab, top, bottom, width, height, whole } => self.web.painted(tab, top..bottom, [width, height], whole, ctx),
             Event::Outline { tab, parts } => {
                 if self.web.watched == Some(tab) {
@@ -659,6 +684,8 @@ impl App {
         if self.web.start(ctx) {
             self.web.tell(&Command::ForgetEverything);
             self.settings.signed_in.clear();
+            self.settings.robot_checks.clear();
+            self.web.set_checks(&[]);
             self.settings_changed(ctx);
             for tab in self.web.pages.iter().map(|page| page.tab).collect::<Vec<_>>() {
                 self.web.close_tab(tab);
