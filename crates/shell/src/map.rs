@@ -295,6 +295,11 @@ impl Pieces {
         Self { folder, shared: Shared::default(), done: None, pieces: HashMap::new(), pictures: HashMap::new(), failed: HashMap::new(), trouble: None, drawn_as: None, round: 0, come: 0 }
     }
 
+    /// Those that are in the memory now, to draw on paper.
+    pub fn here(&self) -> HashMap<Key, Arc<Piece>> {
+        self.pieces.iter().map(|(key, (piece, _))| (*key, piece.clone())).collect()
+    }
+
     pub fn piece(&self, key: Key) -> Option<&Piece> {
         self.pieces.get(&key).map(|(piece, _)| &**piece)
     }
@@ -454,7 +459,7 @@ fn work(shared: &Shared, send: &Sender<Done>, net: &maps::Pieces, folder: &Path,
 
 /// From the disk when it was fetched in the last month, and otherwise afresh. An
 /// old one is better than none when there is no internet.
-fn fetch(net: &maps::Pieces, folder: &Path, key: Key) -> Result<Piece, Trouble> {
+pub fn fetch(net: &maps::Pieces, folder: &Path, key: Key) -> Result<Piece, Trouble> {
     const STRANGE: Trouble = "Part of the map could not be read. I will try again.";
     let place = folder.join(key.z.to_string()).join(key.x.to_string());
     let file = place.join(key.y.to_string());

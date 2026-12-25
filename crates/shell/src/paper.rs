@@ -6,7 +6,7 @@ use crate::{
     theme::{self, Look},
     widgets::{self, Icon, Style},
 };
-use companion_paper::{Changes, Fonts, Ink, Paragraph, RgbImage, Sheets, Size, Source, Trouble};
+use companion_paper::{Changes, Fonts, Ink, Paragraph, RgbImage, Sheets, Show, Size, Source, Trouble};
 use companion_platform::{self as platform, Paper, PrintJob, Printer};
 use eframe::egui::{
     self, Align, Color32, ColorImage, Context, Frame, Layout, Rect, Role, ScrollArea, Sense, Stroke, TextureHandle, TextureOptions, Ui,
@@ -23,6 +23,8 @@ use std::{
 
 /// Wide enough for the preview to be read on a large screen.
 const PREVIEW: u32 = 1000;
+/// A sheet of A4, in millimetres.
+const UPRIGHT: egui::Vec2 = vec2(210.0, 297.0);
 
 pub struct Printing {
     icon: Icon,
@@ -145,7 +147,7 @@ impl App {
         self.print(icon, from, title, Source::Words(words), ctx);
     }
 
-    fn fonts(&self) -> Fonts {
+    pub fn fonts(&self) -> Fonts {
         let (regular, bold, _) = theme::letters(self.settings.lettering);
         let (spare, _, _) = theme::letters(companion_core::settings::Lettering::Familiar);
         Fonts { regular, bold, spare }
@@ -238,6 +240,12 @@ impl App {
         }
     }
 
+    /// What would come out of the printer now, once it is ready.
+    #[cfg(test)]
+    pub fn sheets_to_print(&self) -> Option<Arc<Sheets>> {
+        self.printing.as_ref().filter(|printing| printing.making.is_none()).and_then(|printing| printing.sheets.clone())
+    }
+
     pub fn is_printing(&self) -> bool {
         self.printers.job.is_some()
     }
@@ -258,7 +266,9 @@ impl App {
                 ui.set_height(area.height() - 36.0);
                 printing.top(ui, &look, &mut press);
                 let room = ui.available_height();
-                let left = (ui.available_width() * 0.46).min(room * 0.74 + 40.0);
+                let shape = printing.paper();
+                let part = if printing.is_sideways() { 0.56 } else { 0.46 };
+                let left = (ui.available_width() * part).min(room * shape.x / shape.y + 40.0);
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(vec2(left, room), Layout::top_down(Align::Center), |ui| printing.preview(ui, &look, &mut press));
                     ui.allocate_ui_with_layout(vec2(ui.available_width(), room), Layout::top_down(Align::Min), |ui| {
@@ -376,6 +386,14 @@ impl Printing {
         self.drawing = Some(away(move || sheets.draw(sheet, PREVIEW).as_ref().map(image), ctx));
     }
 
+    fn is_sideways(&self) -> bool {
+        matches!(self.source, Source::Plan(_)) && !self.changes.upright
+    }
+
+    fn paper(&self) -> egui::Vec2 {
+        if self.is_sideways() { UPRIGHT.yx() } else { UPRIGHT }
+    }
+
     fn count(&self) -> usize {
         self.sheets.as_ref().map_or(1, |sheets| sheets.count())
     }
@@ -404,9 +422,9 @@ impl Printing {
         let count = self.count();
         let turning = if count > 1 { 70.0 * look.scale + 40.0 } else { 34.0 };
         let room = vec2(ui.available_width() - 20.0, ui.available_height() - turning);
-        let shape = self.picture.as_ref().map_or(vec2(210.0, 297.0), TextureHandle::resolution_vec2);
+        let shape = self.picture.as_ref().map_or(self.paper(), TextureHandle::resolution_vec2);
         // The sheet is always the shape of the paper, whatever is on it.
-        let paper = vec2(210.0, 297.0);
+        let paper = self.paper();
         let paper = paper * (room.x / paper.x).min(room.y / paper.y);
         let (rect, response) = ui.allocate_exact_size(paper, Sense::hover());
         ui.painter().rect_filled(rect, 2.0, Color32::WHITE);
@@ -466,10 +484,37 @@ impl Printing {
         if let Some(trouble) = self.trouble {
             widgets::words(ui, look, trouble.words());
         }
+        if let Source::Plan(plan) = &self.source {
+            // Both at once, because what helps most is further down.
+            let easier = (Size::LargePrint(18.0), Ink::Stronger);
+            let on = (self.changes.size, self.changes.ink) == easier;
+            ui.add_space(6.0);
+            if widgets::choice(ui, look, "Easier to read", "Larger words and stronger colours. More choices are below", on, false).clicked() {
+                (self.changes.size, self.changes.ink) = if on { Default::default() } else { easier };
+                self.sheet = 0;
+            }
+            widgets::subheading(ui, look, "Which way round");
+            for (name, about, upright) in [("Landscape", "The paper on its side. The map is wider", false), ("Portrait", "The paper upright, like a letter", true)] {
+                if widgets::choice(ui, look, name, about, self.changes.upright == upright, true).clicked() {
+                    self.changes.upright = upright;
+                    self.sheet = 0;
+                }
+            }
+            if plan.both {
+                widgets::subheading(ui, look, "What to print");
+                for (name, show) in [("The map and the words", Show::Both), ("Only the map", Show::Picture), ("Only the words", Show::Words)] {
+                    if widgets::choice(ui, look, name, "", self.changes.show == show, true).clicked() {
+                        self.changes.show = show;
+                        self.sheet = 0;
+                    }
+                }
+            }
+        }
         let picture = matches!(self.source, Source::Picture(_) | Source::Drawing(_));
         if !picture {
             widgets::subheading(ui, look, "How big");
-            let words = matches!(self.source, Source::Words(_));
+            let map = matches!(self.source, Source::Plan(_));
+            let words = matches!(self.source, Source::Words(_)) || map;
             let mut sizes = vec![("As it is", "", Size::AsItIs)];
             if !words {
                 sizes.push(("Fill the page", "A little larger, using up the empty edges", Size::FillPage));

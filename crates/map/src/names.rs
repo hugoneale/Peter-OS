@@ -236,6 +236,65 @@ pub fn names(piece: &Piece, key: Key) -> Vec<Name> {
     all
 }
 
+/// Where on the picture a name goes.
+pub struct Placed<'a, T> {
+    pub name: &'a Name,
+    /// The middle of its words.
+    pub middle: [f32; 2],
+    /// The thing itself, when it is drawn as a dot above its name.
+    pub dot: Option<[f32; 2]>,
+    /// Whatever the measuring gave.
+    pub words: T,
+}
+
+/// Chooses the names that fit, the most important first. One that would lie on
+/// another, or on what is `taken` (left, top, right and bottom), is left out.
+/// `points` is how wide the whole world is on this picture.
+pub fn place<'a, T>(names: impl IntoIterator<Item = &'a Name>, at: impl Fn([f64; 2]) -> [f32; 2], points: f64, inside: [f32; 4], mut taken: Vec<[f32; 4]>, mut measure: impl FnMut(&Name) -> ([f32; 2], T)) -> Vec<Placed<'a, T>> {
+    let order = |class: Class| match class {
+        Class::Country => 0,
+        Class::City => 1,
+        Class::Town => 2,
+        Class::Village => 3,
+        Class::Road => 4,
+        Class::Quarter => 5,
+        Class::Water => 6,
+        Class::Thing(_) => 7,
+        Class::House => 8,
+    };
+    let mut names: Vec<&Name> = names.into_iter().collect();
+    names.sort_by(|a, b| order(a.class).cmp(&order(b.class)).then(a.rank.total_cmp(&b.rank)));
+    let mut placed: Vec<Placed<T>> = Vec::new();
+    for name in names {
+        let there = at(name.at);
+        if there[0] < inside[0] || there[0] > inside[2] || there[1] < inside[1] || there[1] > inside[3] {
+            continue;
+        }
+        let again = if name.class == Class::Road { 330.0 } else { 260.0 };
+        if placed.iter().any(|one| one.name.text == name.text && away(one.dot.unwrap_or(one.middle), there) < again) {
+            continue;
+        }
+        let ([wide, tall], words) = measure(name);
+        if name.class == Class::Road && f64::from(wide) > name.room * points {
+            continue;
+        }
+        let dot = matches!(name.class, Class::Thing(_)).then_some(there);
+        let middle = if dot.is_some() { [there[0], there[1] + 7.0 + tall / 2.0] } else { there };
+        let (sin, cos) = name.angle.sin_cos();
+        let half = [(wide * cos.abs() + tall * sin.abs()) / 2.0 + 4.0, (wide * sin.abs() + tall * cos.abs()) / 2.0 + 1.0];
+        let mut area = [middle[0] - half[0], middle[1] - half[1], middle[0] + half[0], middle[1] + half[1]];
+        if dot.is_some() {
+            area[1] = there[1] - 5.0;
+        }
+        if taken.iter().any(|other| area[0] < other[2] && area[2] > other[0] && area[1] < other[3] && area[3] > other[1]) {
+            continue;
+        }
+        taken.push(area);
+        placed.push(Placed { name, middle, dot, words });
+    }
+    placed
+}
+
 /// The town, city or village that a spot is in, as well as can be told from where
 /// their names are written.
 pub fn town_at<'a>(pieces: impl IntoIterator<Item = (Key, &'a Piece)>, spot: Spot) -> Option<String> {

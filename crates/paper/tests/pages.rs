@@ -37,7 +37,7 @@ fn every_change_makes_pages_that_can_be_printed() {
     std::fs::write(&file, words("Bill", &letter(), &Style { fonts: FONTS, size: 14.0, line: 1.4 })).unwrap();
     let source = Source::Pdf(file);
     let count = |size, ink, colours_apart| {
-        let sheets = Sheets::new("Bill", &source, Changes { size, ink, colours_apart }, FONTS, dir.path()).unwrap();
+        let sheets = Sheets::new("Bill", &source, Changes { size, ink, colours_apart, ..Changes::default() }, FONTS, dir.path()).unwrap();
         let out = dir.path().join("out.pdf");
         let all: Vec<usize> = (0..sheets.count()).collect();
         sheets.save(&out, &all).unwrap();
