@@ -439,7 +439,8 @@ impl Printing {
             egui::Image::new(picture).paint_at(ui, Rect::from_center_size(rect.center(), size));
         }
         if self.making.is_some() || self.picture.is_none() {
-            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Getting it ready…", look.bold(20.0), look.ink_soft);
+            let state = if self.making.is_none() && self.trouble.is_some() { "Not ready to print" } else { "Getting it ready…" };
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, state, look.bold(20.0), look.ink_soft);
         }
         response.widget_info(|| WidgetInfo::labeled(Role::Image, true, format!("Sheet {} of {count}, as it will be printed", self.sheet + 1)));
         widgets::words(ui, look, &format!("Sheet {} of {count}", self.sheet + 1));
