@@ -1,6 +1,7 @@
 //! The weather forecast and the news, fetched only when somebody has asked for
 //! them. Everything that comes back is treated as untrusted.
 
+pub mod maps;
 pub mod news;
 pub mod norway;
 pub mod weather;

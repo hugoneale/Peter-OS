@@ -19,6 +19,7 @@ companion_paper.workspace = true
 companion_feeds.workspace = true
 companion_mail.workspace = true
 companion_sense.workspace = true
+companion_map.workspace = true
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 chrono.workspace = true
 serde.workspace = true
