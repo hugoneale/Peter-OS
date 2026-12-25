@@ -271,7 +271,7 @@ impl App {
                     self.say("I have taken this page out of your favourites.");
                 } else {
                     self.web.favourites.add(&page.title, &page.address);
-                    self.say("This page is in your favourites now. You will see it when you open SafeSerf or a new tab.");
+                    self.say("This page is in your favourites now. You will see it when you open Internet, or a new tab.");
                 }
                 self.save_favourites();
             }
@@ -340,8 +340,8 @@ impl App {
             self.settings_changed(ctx);
             self.web.set_cookies(rule);
             return self.say(match rule {
-                Cookies::Essential => "I will only allow the cookies that websites need. You can change this on the SafeSerf start page.",
-                Cookies::Accept => "I will accept cookies for you. You can change this on the SafeSerf start page.",
+                Cookies::Essential => "I will only allow the cookies that websites need. You can change this on the first page of Internet.",
+                Cookies::Accept => "I will accept cookies for you. You can change this on the first page of Internet.",
                 _ => "I will ask you on each website.",
             });
         }
@@ -400,7 +400,7 @@ impl App {
             self.web.set_checks(&self.settings.robot_checks);
             self.web.robots.insert(site.clone(), Some(0));
             self.web.tell(&Command::Reload { tab: page.tab });
-            self.say(format!("The check can remember you on {} now. You can change this on the SafeSerf start page.", site.trim_start_matches("www.")));
+            self.say(format!("The check can remember you on {} now. You can change this on the first page of Internet.", site.trim_start_matches("www.")));
         } else if answer + 1 == answers.len() {
             self.web.robots.insert(site, None);
         } else {
@@ -494,7 +494,7 @@ impl App {
         let look = self.look;
         let ctx = ui.ctx().clone();
         ui.spacing_mut().item_spacing = vec2(14.0, 12.0);
-        widgets::heading(ui, &look, "SafeSerf");
+        widgets::heading(ui, &look, "Internet");
         let (before, favourites, live) = (&self.words.before, &self.web.favourites, &self.words.live);
         let go = widgets::search(ui, &look, WEB_SEARCH, &mut self.web.looking_for, self.web.ready_to_type > 0, &|typed| suggest::for_web(typed, before, favourites, live));
         if self.web.ready_to_type > 0 {
@@ -561,7 +561,7 @@ impl App {
         widgets::panel(ui, &look, |ui| {
             widgets::ink(ui, &look, "Staying safe", 22.0, true);
             for rule in [
-                "SafeSerf checks for common tricks, but it can't catch them all.",
+                "I check for common tricks, but I can't catch them all.",
                 "Your bank will never ask for your full password or PIN by phone, text or email.",
                 "If a page tells you to hurry, stop. Close it and ask someone you trust.",
             ] {
@@ -572,7 +572,7 @@ impl App {
 
     fn passwords_page(&mut self, ui: &mut Ui) {
         let look = self.look;
-        if widgets::button(ui, &look, None, "Back to SafeSerf", Style::Outline).clicked() {
+        if widgets::button(ui, &look, None, "Back to Internet", Style::Outline).clicked() {
             self.web.view = View::Pages;
             self.web.logins = None;
             return;
@@ -607,7 +607,8 @@ impl App {
                         widgets::ink(ui, &look, &login.host, 20.0, true);
                         widgets::ink(ui, &look, if login.user.is_empty() { "No name saved" } else { &login.user }, 18.0, false);
                         if showing == Some(index) {
-                            widgets::ink(ui, &look, &login.password, 24.0, true);
+                            // Never in the letters of a title, so that each one is easy to tell apart.
+                            ui.label(RichText::new(&login.password).font(look.bold(24.0)).color(look.ink));
                         }
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

@@ -16,6 +16,8 @@ pub enum Sheet {
     Places,
     Choose(Group),
     Name,
+    /// Shown once to whoever had other colours before the Paper theme came.
+    TryPaper,
     /// The company it is about is the current one.
     ConnectAi,
     EditAi,
@@ -123,6 +125,7 @@ impl App {
             Sheet::Places => ("Where would you like to go?".into(), 900.0),
             Sheet::Choose(group) => (self.group(group).title.to_owned(), 860.0),
             Sheet::Name => ("Your name".into(), 560.0),
+            Sheet::TryPaper => ("A new look, if you would like it".into(), 760.0),
             Sheet::ConnectAi => (format!("Connect to {}", self.brain.name()), 820.0),
             Sheet::EditAi => (self.brain.name(), 820.0),
             Sheet::AiModel => (format!("Which {} model?", self.brain.name()), 900.0),
@@ -212,6 +215,10 @@ impl App {
             if self.sheets.is_empty() {
                 self.sheets_closed(ctx);
             }
+            if sheet == Sheet::TryPaper {
+                self.settings.seen_paper = true;
+                self.settings_changed(ctx);
+            }
             if let Sheet::Reminder(id, date) = sheet {
                 self.reminder_seen(id, date, None, false);
             }
@@ -229,6 +236,7 @@ impl App {
                     self.sheets.pop();
                 }
             }
+            Sheet::TryPaper => self.try_paper_sheet(ui),
             Sheet::ConnectAi => self.connect_ai(ui),
             Sheet::EditAi => self.edit_ai(ui),
             Sheet::AiModel => self.choose_model(ui),

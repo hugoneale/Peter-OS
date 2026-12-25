@@ -85,7 +85,8 @@ impl Choices {
     }
 }
 
-const THEMES: [(&str, &str, Theme); 3] = [
+const THEMES: [(&str, &str, Theme); 4] = [
+    ("Paper", "Writing paper and ink, in the style of the 1940s", Theme::Paper),
     ("Daylight", "Light and airy with dark writing", Theme::Daylight),
     ("Evening", "Dark blue with light writing. Restful for the eyes", Theme::Evening),
     ("Strong contrast", "Black and white, with clear edges", Theme::Strong),
@@ -169,7 +170,7 @@ impl App {
             Group::Steady => ("Steady my presses", Icon::Lock, "For hands that shake. It also stops a letter being typed again and again when a key is held.", options(&STEADY, &settings.needs.steady), String::new()),
             Group::Resting => ("Press by resting", Icon::Tick, "Hold the pointer still over something and it is pressed for you. A ring shows when.", options(&RESTING, &settings.needs.rest_to_press), format!("After {} seconds", settings.needs.rest_to_press)),
             Group::Pointer => ("Size of the pointer", Icon::Eye, "", options(&POINTERS, &settings.needs.pointer), String::new()),
-            Group::PageColours => ("Colours of websites", Icon::Globe, "Banks and other websites in SafeSerf.", options(&PAGE_COLOURS, &settings.needs.page_colours), String::new()),
+            Group::PageColours => ("Colours of websites", Icon::Globe, "Banks and other websites.", options(&PAGE_COLOURS, &settings.needs.page_colours), String::new()),
         };
         Choices { title, icon, about, options, by_hand }
     }
@@ -304,8 +305,8 @@ impl App {
         if self.settings == *before {
             return;
         }
-        if self.settings.lettering != before.lettering {
-            install_fonts(ctx, self.settings.lettering);
+        if self.settings.lettering != before.lettering || self.settings.theme != before.theme {
+            install_fonts(ctx, self.settings.lettering, self.settings.theme);
         }
         self.settings_changed(ctx);
         if self.settings.needs.page_colours != before.needs.page_colours || self.settings.text_scale != before.text_scale {

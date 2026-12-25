@@ -542,10 +542,10 @@ impl App {
             for page in old.iter().filter(|page| !page.address.is_empty()) {
                 self.web.open(&page.address, true, false, ctx);
             }
-            self.say("SafeSerf had a problem and has started again. Your pages are coming back.");
+            self.say("Your web pages stopped, so I have started them again. They are coming back.");
         } else {
             self.web.faults.clear();
-            self.say("One of those pages keeps stopping SafeSerf, so I have closed them. You can carry on with a different page.");
+            self.say("One of those pages keeps stopping the others, so I have closed them. You can carry on with a different page.");
         }
     }
 
@@ -1049,7 +1049,7 @@ impl App {
             return self.say("I could not get this page ready to print.");
         }
         let (title, site) = self.web.page().map(|page| (page.title.clone(), host(&page.address).unwrap_or_default().to_owned())).unwrap_or_default();
-        self.print(crate::widgets::Icon::Globe, format!("SafeSerf, {site}"), &title, companion_paper::Source::Pdf(path.into()), ctx);
+        self.print(crate::widgets::Icon::Globe, format!("Internet, {site}"), &title, companion_paper::Source::Pdf(path.into()), ctx);
     }
 
     // ---- Passwords --------------------------------------------------------

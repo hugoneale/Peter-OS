@@ -272,7 +272,7 @@ impl App {
             Tile { icon: Some(Icon::Keyboard), title: "Offer me words", about: "Press a word, or the Tab key, to put it in", kind: Kind::Switch(words) },
             Tile { icon: Some(Icon::Tick), title: "Check my spelling", about: "Underlines words I don’t know in letters and emails", kind: Kind::Switch(spelling) },
             Tile { icon: Some(Icon::Backup), title: "Remember my searches", about: "Offers what you looked for before. Kept on this computer", kind: Kind::Switch(searches) },
-            Tile { icon: Some(Icon::Globe), title: "Ideas from the internet", about: "Sends what you type in SafeSerf’s search to DuckDuckGo, as you type it", kind: Kind::Switch(live) },
+            Tile { icon: Some(Icon::Globe), title: "Ideas from the internet", about: "Sends what you type in the Internet search to DuckDuckGo, as you type it", kind: Kind::Switch(live) },
         ];
         if let Some(index) = layout::tiles(ui, &look, 270.0, 2, &tiles) {
             let typing = &mut self.settings.typing;

@@ -408,7 +408,7 @@ impl App {
             self.ai_promises(ui, &service);
         }
         let tiles = [
-            Tile { icon: Some(Icon::Globe), title: "Read web pages", about: "The words on the page you have open in SafeSerf, when you ask about it", kind: Kind::Switch(self.settings.ai_reads_web) },
+            Tile { icon: Some(Icon::Globe), title: "Read web pages", about: "The words on the page you have open in Internet, when you ask about it", kind: Kind::Switch(self.settings.ai_reads_web) },
             Tile { icon: Some(Icon::Photo), title: "Look at web pages", about: "A picture of the page too. I will ask you each time", kind: Kind::Switch(self.settings.ai_sees_web) },
         ];
         match layout::tiles(ui, &look, 300.0, 2, &tiles) {

@@ -16,7 +16,7 @@ use egui_kittest::{
 use std::{fs, path::Path, time::Duration};
 
 const PLACES: [&str; 11] = [
-    "Home", "SafeSerf", "My Money", "Documents", "Pictures", "Email", "My Files", "Help", "Settings",
+    "Home", "Internet", "My Money", "Documents", "Pictures", "Email", "My Files", "Help", "Settings",
     companion_platform::LEAVE_BUTTON, "Turn off",
 ];
 
@@ -90,7 +90,7 @@ fn press(harness: &mut Harness<'_, App>, label: &str) {
 }
 
 fn ready() -> Settings {
-    Settings { setup_done: true, pin_offered: true, typing: Typing { large: false, ..Typing::default() }, ..Settings::default() }
+    Settings { setup_done: true, pin_offered: true, seen_paper: true, typing: Typing { large: false, ..Typing::default() }, ..Settings::default() }
 }
 
 #[test]
@@ -303,12 +303,12 @@ fn the_ai_must_ask_before_it_reads_a_letter() {
 fn favourites_can_be_taken_out_and_stay_out() {
     let computer = Computer::new(ready());
     let mut harness = computer.open();
-    press(&mut harness, "SafeSerf");
+    press(&mut harness, "Internet");
     harness.get_by_label_contains("NHS, favourite");
     press(&mut harness, "Remove NHS");
     drop(harness);
     let mut harness = computer.open();
-    press(&mut harness, "SafeSerf");
+    press(&mut harness, "Internet");
     assert!(harness.query_by_label_contains("NHS, favourite").is_none());
     harness.get_by_label_contains("GOV.UK, favourite");
 }
@@ -326,7 +326,7 @@ fn a_robot_check_that_keeps_coming_back_gets_help_only_if_the_user_says_so() {
     const ALLOW: &str = "Let it remember me here";
     let computer = Computer::new(ready());
     let mut harness = computer.open();
-    press(&mut harness, "SafeSerf");
+    press(&mut harness, "Internet");
     // One check is ordinary, and nothing is said about it.
     robot_check(harness.state_mut(), RobotCheck::Inside, 1);
     harness.run_steps(3);
@@ -351,7 +351,7 @@ fn a_robot_check_that_keeps_coming_back_gets_help_only_if_the_user_says_so() {
     settle(&mut harness);
     drop(harness);
     let mut harness = computer.open();
-    press(&mut harness, "SafeSerf");
+    press(&mut harness, "Internet");
     press(&mut harness, "Stop on shop.test");
     assert!(harness.state().settings.robot_checks.is_empty());
 }
@@ -360,7 +360,7 @@ fn a_robot_check_that_keeps_coming_back_gets_help_only_if_the_user_says_so() {
 fn private_web_pages_need_a_yes_and_no_page_is_offered_when_turned_off() {
     let computer = Computer::new(ready());
     let mut harness = computer.open();
-    press(&mut harness, "SafeSerf");
+    press(&mut harness, "Internet");
     let mut show = |address: &str, private: bool| {
         let app = harness.state_mut();
         app.web.pages = vec![crate::web::Page { tab: 1, address: address.into(), title: "Secret title".into(), private, ..Default::default() }];
@@ -681,7 +681,7 @@ fn pictures_of_every_screen() {
 fn a_new_tab_keeps_what_is_typed_in_its_search_box() {
     let computer = Computer::new(ready());
     let mut harness = computer.open();
-    press(&mut harness, "SafeSerf");
+    press(&mut harness, "Internet");
     let app = harness.state_mut();
     app.web.pages = vec![crate::web::Page { tab: 1, address: "https://example.com/".into(), ..Default::default() }, crate::web::Page { tab: 3, ..Default::default() }];
     app.web.current = Some(1);
@@ -1698,7 +1698,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         app.ask = "Write a let".into();
         crate::typing::open(ctx, "Search your files and the internet, or tell me what to do");
     })));
-    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Join, Sheet::Addon(companion_core::guides::Guide::Plants), Sheet::Jobs, Sheet::Recipe] {
+    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::TryPaper, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Join, Sheet::Addon(companion_core::guides::Guide::Plants), Sheet::Jobs, Sheet::Recipe] {
         all.push((format!("Sheet-{sheet:?}").replace(['(', ')'], ""), Box::new(move |app, ctx| {
             app.go(Page::Settings, ctx);
             app.open_sheet(sheet);
@@ -1799,7 +1799,8 @@ fn pictures_at_every_size() {
         let theme = match std::env::var("THEME").as_deref() {
             Ok("evening") => companion_core::settings::Theme::Evening,
             Ok("strong") => companion_core::settings::Theme::Strong,
-            _ => companion_core::settings::Theme::Daylight,
+            Ok("day") => companion_core::settings::Theme::Daylight,
+            _ => companion_core::settings::Theme::Paper,
         };
         let computer = Computer::new(Settings { zoom, theme, text_scale: text, name: "Margaret".into(), ..ready() });
         music_and_films(computer.dir.path());
@@ -1826,6 +1827,68 @@ fn pictures_at_every_size() {
             harness.render().unwrap().save(Path::new(&out).join(format!("{index}-{name}.png"))).unwrap();
         }
     }
+}
+
+#[test]
+fn paper_is_offered_once_to_whoever_was_here_before() {
+    use companion_core::settings::Theme;
+    let before = |theme| Settings { seen_paper: false, theme, text_scale: 1.3, ..ready() };
+    for (answer, theme) in [("Keep what I have", Theme::Evening), ("Close", Theme::Evening), ("Try the paper look", Theme::Paper)] {
+        let computer = Computer::new(before(Theme::Evening));
+        let mut h = computer.open();
+        press(&mut h, answer);
+        assert!(h.state().sheets.is_empty(), "{answer}");
+        assert_eq!((h.state().settings.theme, h.state().settings.text_scale), (theme, 1.3), "{answer}");
+        drop(h);
+        assert!(computer.open().state().sheets.is_empty(), "asked again after {answer}");
+    }
+    // Strong contrast is there for reading, so nobody with it is asked.
+    assert!(Computer::new(before(Theme::Strong)).open().state().sheets.is_empty());
+}
+
+/// The grain only ever darkens a colour, so both ends of it are measured.
+#[test]
+fn words_on_paper_are_easy_to_read() {
+    use crate::{finish::DEPTH, theme::Look};
+    use companion_core::intent::Page;
+    use egui::Color32;
+    let light = |colour: Color32, grain: f32| {
+        let part = |value: u8| {
+            let value = f32::from(value) / 255.0 * grain;
+            if value <= 0.040_45 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * part(colour.r()) + 0.7152 * part(colour.g()) + 0.0722 * part(colour.b())
+    };
+    let look = Look::new(&Settings::default());
+    let sign = Color32::from_rgb(16, 35, 60);
+    let mut pairs = vec![
+        ("chosen", look.on_accent, look.accent), ("menu", look.on_rail, look.rail), ("open place", look.on_here, look.here),
+        ("news", look.on_alert, look.alert), ("danger", Color32::WHITE, look.danger), ("words in danger", look.danger_words, look.danger_faint),
+        ("quiet fill", look.ink, look.accent_faint), ("quiet fill, soft", look.ink_soft, look.accent_faint), ("quiet fill, green", look.accent_words, look.accent_faint),
+    ];
+    for behind in [look.background, look.surface, look.navigation] {
+        for words in [look.ink, look.ink_soft, look.on_dark, look.on_dark_soft, look.accent_words, look.danger_words, look.good] {
+            pairs.push(("words", words, behind));
+        }
+    }
+    for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings] {
+        pairs.push(("menu picture", sign, look.menu_colour(page).unwrap()));
+    }
+    let contrast = |a: Color32, b: Color32| [1.0, 1.0 - DEPTH].map(|grain| {
+        let (a, b) = (light(a, 1.0), light(b, grain));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    });
+    let contrast = |a, b| contrast(a, b).into_iter().fold(f32::MAX, f32::min);
+    let mut wrong: Vec<String> = pairs.into_iter().filter(|(_, a, b)| contrast(*a, *b) < 7.0).map(|(name, a, b)| format!("{name}: {a:?} on {b:?} is {:.2}", contrast(a, b))).collect();
+    // Edges of things to press, and the ring round what the keyboard is on.
+    for (name, line) in [("edge", look.accent_soft), ("ring", look.warning)] {
+        for behind in [look.background, look.surface] {
+            if contrast(line, behind) < 3.0 {
+                wrong.push(format!("{name}: {:.2}", contrast(line, behind)));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
@@ -3305,7 +3368,7 @@ fn a_letter_that_cannot_be_saved_is_not_lost() {
     h.event(egui::Event::Text("The gate is broken.".into()));
     settle(&mut h);
     let ours = |h: &Harness<'_, App>| h.state().letter.as_ref().is_some_and(|letter| letter.text().contains("The gate is broken."));
-    for place in ["SafeSerf", "My Files", "Documents"] {
+    for place in ["Internet", "My Files", "Documents"] {
         press(&mut h, place);
         settle(&mut h);
         assert!(ours(&h), "{place}");

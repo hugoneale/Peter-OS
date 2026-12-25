@@ -203,7 +203,7 @@ impl App {
             ui.set_row_height(46.0);
             let short: String = title.chars().take(20).collect();
             let short = if short == title { short } else { format!("{short}…") };
-            let name = ui.label(egui::RichText::new(short).font(look.bold(26.0)).color(look.on_dark));
+            let name = ui.label(egui::RichText::new(short).font(look.title(26.0)).color(look.on_dark));
             ctx.accesskit_node_builder(name.id, |node| {
                 node.set_role(egui::accesskit::Role::Heading);
                 node.set_label(title.as_str());

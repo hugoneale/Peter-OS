@@ -42,6 +42,7 @@ install -Dm644 %{companion_source}/assets/icon.png %{buildroot}%{_datadir}/icons
 install -Dm644 %{companion_source}/crates/core/data/ABOUT.md %{buildroot}%{_datadir}/licenses/companion-desktop/words.md
 install -Dm644 %{companion_source}/crates/sense/data/NOTICE %{buildroot}%{_datadir}/licenses/companion-desktop/meanings-and-faces.txt
 install -Dm644 %{companion_source}/assets/AtkinsonHyperlegible-OFL.txt %{buildroot}%{_datadir}/licenses/companion-desktop/AtkinsonHyperlegible-OFL.txt
+install -Dm644 %{companion_source}/assets/LibreBaskerville-OFL.txt %{buildroot}%{_datadir}/licenses/companion-desktop/LibreBaskerville-OFL.txt
 
 for font in OpenDyslexic LiberationSans; do
   install -Dm644 %{companion_source}/assets/$font-LICENSE.txt %{buildroot}%{_datadir}/licenses/companion-desktop/$font-LICENSE.txt

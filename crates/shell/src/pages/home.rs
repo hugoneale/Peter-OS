@@ -83,7 +83,7 @@ impl App {
         let grow = 1.0 / look.scale.sqrt();
         let (clock, line) = if wide { (58.0, 28.0) } else { (40.0, 24.0) };
         let lay = |text: &str, size: f32, room: f32| {
-            let one = |size| ui.painter().layout_no_wrap(text.to_owned(), look.bold(size), look.on_rail);
+            let one = |size| ui.painter().layout_no_wrap(text.to_owned(), look.title(size), look.on_rail);
             let words = one(size);
             // On one line, however large the writing is.
             if words.size().x > room { one(size * room / words.size().x * 0.98) } else { words }

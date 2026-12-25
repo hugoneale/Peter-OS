@@ -355,7 +355,7 @@ impl App {
             if whole && widgets::small(ui, &look, "‹ Month before", look.navigation, look.on_dark).clicked() {
                 self.show_month(from.checked_sub_months(Months::new(1)));
             }
-            ui.label(RichText::new(title).font(look.bold(24.0)).color(look.on_dark));
+            ui.label(RichText::new(title).font(look.title(24.0)).color(look.on_dark));
             if whole && to < today() && widgets::small(ui, &look, "Next month ›", look.navigation, look.on_dark).clicked() {
                 self.show_month(from.checked_add_months(Months::new(1)));
             }

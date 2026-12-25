@@ -122,7 +122,7 @@ impl App {
                 self.read_aloud(&format!("{}. {}", story.headline, story.summary));
             }
         });
-        widgets::words(ui, &look, &format!("It opens in SafeSerf, on {}.", story.outlet.site()));
+        widgets::words(ui, &look, &format!("It opens in Internet, on {}.", story.outlet.site()));
     }
 
     pub fn outlets_sheet(&mut self, ui: &mut Ui) {

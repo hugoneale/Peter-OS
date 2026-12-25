@@ -587,7 +587,7 @@ impl App {
         let look = self.look;
         ui.spacing_mut().item_spacing.y = 4.0;
         let subject = if message.subject.trim().is_empty() { "No subject" } else { message.subject.trim() };
-        let name = ui.label(RichText::new(subject).font(look.bold(26.0)).color(look.ink));
+        let name = ui.label(RichText::new(subject).font(look.title(26.0)).color(look.ink));
         ui.ctx().accesskit_node_builder(name.id, |node| {
             node.set_role(egui::accesskit::Role::Heading);
             node.set_label(subject);

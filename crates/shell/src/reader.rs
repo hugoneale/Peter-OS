@@ -482,7 +482,7 @@ impl Reader {
             if widgets::button(ui, look, None, "Back", Style::Main).clicked() {
                 press = Some(Press::Back);
             }
-            let title = egui::Label::new(RichText::new(&self.title).font(look.bold(24.0)).color(look.on_dark)).truncate();
+            let title = egui::Label::new(RichText::new(&self.title).font(look.title(24.0)).color(look.on_dark)).truncate();
             let shown = ui.add(title);
             ui.ctx().accesskit_node_builder(shown.id, |node| node.set_role(egui::accesskit::Role::Heading));
         });

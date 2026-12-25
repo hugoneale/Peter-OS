@@ -348,7 +348,7 @@ impl App {
         for (icon, page) in crate::app::PLACES.iter().chain(&crate::app::MORE).filter(|(_, page)| near(crate::app::page_name(*page)) > 0).take(1) {
             guesses.push(Guess { icon: *icon, title: format!("Open {}", crate::app::page_name(*page)), about: String::new(), intent: Intent::Go(*page) });
         }
-        guesses.push(Guess { icon: Icon::Globe, title: "Look for it on the internet".into(), about: "In SafeSerf".into(), intent: Intent::SearchWeb(heard.to_owned()) });
+        guesses.push(Guess { icon: Icon::Globe, title: "Look for it on the internet".into(), about: "On the Internet page".into(), intent: Intent::SearchWeb(heard.to_owned()) });
         guesses
     }
 
