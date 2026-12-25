@@ -16,7 +16,7 @@
 //! Companion, both need a paid service or a server of our own. Only the addresses
 //! below would change.
 
-use crate::{NO_ANSWER, Trouble, agent, body, norway::CONTACT, weather};
+use crate::{NO_ANSWER, Trouble, agent, body, weather};
 use companion_core::{
     map::{How, Line, Spot, Step, Stop, Way, distance},
     weather::postcode,
@@ -39,9 +39,10 @@ pub const ABOUT: &str = "https://www.openstreetmap.org/copyright";
 const REFUSED: Trouble = "The free map service is busy, and has asked me to wait. Please try again later.";
 const STRANGE: Trouble = "The map service sent something I can't read. Please try again later.";
 
+/// Only the name of the program. The contact address was given for the forecast,
+/// and none of these services asks for one.
 fn who() -> String {
-    let contact = CONTACT.map(str::trim).filter(|contact| !contact.is_empty()).map_or_else(String::new, |contact| format!(" {contact}"));
-    format!("CompanionDesktop/{}{contact}", env!("CARGO_PKG_VERSION"))
+    concat!("CompanionDesktop/", env!("CARGO_PKG_VERSION")).to_owned()
 }
 
 // ---- Pieces of the map ----------------------------------------------------

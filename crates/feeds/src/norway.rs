@@ -16,7 +16,7 @@ pub const ABOUT: &str = "https://api.met.no/doc/License";
 /// An email address or website where the makers of Companion can be reached. It is
 /// sent with every request, because MET Norway blocks programs that leave it out.
 /// It is given when the program is built, and is never the user's own address.
-pub(crate) const CONTACT: Option<&str> = option_env!("COMPANION_CONTACT");
+const CONTACT: Option<&str> = option_env!("COMPANION_CONTACT");
 
 /// They asked us to stop, so they are left alone for much longer.
 pub const REFUSED: Trouble = "The free forecast is not available at the moment. I will try again later.";
