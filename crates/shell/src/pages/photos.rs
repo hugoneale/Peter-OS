@@ -459,7 +459,12 @@ impl App {
             Some(chosen) => format!("Press each photograph you want. {} chosen.", chosen.len()),
             None => format!("{when}. Press one to see it larger."),
         });
-        let now = layout::pictures(ui, &look, photos.len(), 0.0);
+        let mut now = layout::pictures(ui, &look, photos.len(), 0.0);
+        if photos.len() > now.0 * now.1 {
+            // The numbers of the pages go beneath, so each row gives up a little.
+            let numbers = 44.0 + ui.spacing().item_spacing.y - 20.0;
+            now = layout::pictures(ui, &look, photos.len(), numbers / now.1 as f32);
+        }
         if now != (columns, rows, size) {
             ui.data_mut(|data| data.insert_temp(place, now));
             ui.ctx().request_repaint();

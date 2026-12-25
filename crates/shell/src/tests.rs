@@ -1845,7 +1845,7 @@ fn pictures_at_every_size() {
         for (name, go) in everywhere().into_iter().filter(|(name, _)| name.contains(&only)) {
             go(harness.state_mut(), &ctx);
             harness.run_steps(6);
-            if name.starts_with("Change-") {
+            if name.starts_with("Change-") || name.contains("picture") {
                 std::thread::sleep(Duration::from_millis(700));
                 harness.run_steps(4);
                 std::thread::sleep(Duration::from_millis(400));
