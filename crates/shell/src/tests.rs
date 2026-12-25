@@ -2936,6 +2936,79 @@ fn home_answers_from_the_users_own_files() {
     assert_eq!(h.state().recall.names.0[0].name, "Tom");
 }
 
+/// The same amount is given wherever it is shown, said or sent.
+#[test]
+fn every_part_of_my_money_gives_the_same_amounts() {
+    use companion_core::money::{Bill, Every, pounds};
+    use chrono::{Datelike, Days, Months};
+    use crate::pages::money::Section;
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    h.set_size(egui::vec2(1920.0, 1080.0));
+    let ctx = h.ctx.clone();
+    let today = companion_core::intent::today();
+    let last_month = today.with_day(1).unwrap() - Days::new(3);
+    h.state_mut().go(Page::Money, &ctx);
+    let bill = |what: &str, pence, every, next: chrono::NaiveDate| Bill { id: 0, what: what.into(), pence, direction: Direction::Out, kind: "Home".into(), every, next, day: next.day(), by_itself: false };
+    let ledger = &mut h.state_mut().ledger;
+    ledger.add(today, "Tesco", 9_240, Direction::Out);
+    ledger.add(today, "Cat food", 700, Direction::Out);
+    ledger.add_kind(today, "Food for next door's cat", 500, Direction::Out, "Gifts and family");
+    ledger.set_budget(Some(60_000));
+    ledger.set_limit("Food", Some(24_000));
+    ledger.set_limit("Home", Some(50_000));
+    // Due every week since the first, so that several are waiting at once.
+    ledger.keep_bill(bill("Garden help", 2_500, Every::Week, today.with_day(1).unwrap()));
+    ledger.keep_bill(bill("Rent", 4_000, Every::Month, last_month));
+    let times = i64::from((today.with_day(1).unwrap() + Months::new(1) - Days::new(1)).day().div_ceil(7));
+    let rent = 4_000;
+    let to_come = 2_500 * times + rent;
+    let free = pounds(60_000 - 10_440 - to_come);
+    assert!(h.state_mut().money_changed());
+    settle(&mut h);
+
+    h.get_by_label_contains(&format!("Free to spend: {free}"));
+    h.get_by_label_contains(&format!("Bills to come: {}", pounds(to_come)));
+    h.get_by_label(&format!("{free} free of £600.00"));
+    h.get_by_label(&format!("Home: {} of £500.00", pounds(to_come)));
+    keep(&mut h, "Money-agrees");
+    h.state_mut().money.section = Section::Budget;
+    settle(&mut h);
+    h.get_by_label_contains(&format!("{free} of your £600.00 budget is free to spend after bills. The amounts below come to £740.00."));
+    h.get_by_label(&format!("Home: {} of £500.00", pounds(to_come)));
+    keep(&mut h, "Money-agrees-budget");
+    h.state_mut().request("How much have I spent this month?", &ctx);
+    settle(&mut h);
+    let said = h.state().caption().to_owned();
+    assert!(said.contains("£104.40") && said.contains(&free), "{said}");
+    let sent = h.state().read_part("money").unwrap();
+    assert!(sent.contains("£104.40 out") && sent.contains(&pounds(to_come)) && sent.contains(&free), "{sent}");
+
+    // The two budgets differ, and one press brings them together.
+    h.state_mut().money.section = Section::Budget;
+    settle(&mut h);
+    press(&mut h, "Make my budget £740.00");
+    assert_eq!(h.state().ledger.monthly_budget, Some(74_000));
+    assert!(h.query_by_label("Make my budget £740.00").is_none());
+    h.state_mut().ledger.undo();
+
+    // Paying does not change what is free, even for last month's rent.
+    h.state_mut().money.section = Section::Month;
+    settle(&mut h);
+    press(&mut h, "It has been paid: Rent");
+    h.get_by_label_contains(&format!("Free to spend: {free}"));
+    press(&mut h, "It has been paid: Garden help");
+    h.get_by_label_contains(&format!("Free to spend: {free}"));
+    h.get_by_label(&format!("{free} free of £600.00"));
+
+    // Food is what the budget calls food, asked about from Home too.
+    h.state_mut().go(Page::Home, &ctx);
+    h.run_steps(3);
+    ask_home(&mut h, "How much have I spent on food?");
+    press(&mut h, "Yes, this once");
+    assert!(last_said(&h).contains("£99.40"), "{}", last_said(&h));
+}
+
 #[test]
 fn money_and_email_are_only_looked_in_after_a_yes() {
     let computer = Computer::new(ready());

@@ -433,8 +433,9 @@ impl App {
                 if !self.ledger_open {
                     return self.say("Please type your PIN first. Then I can show you.");
                 }
-                let spent = self.ledger.month(intent::today()).money_out;
-                self.say(format!("You have written down {} of spending this month. I can only count what has been entered here.", pounds(spent)));
+                let totals = self.ledger.totals(intent::today());
+                let free = totals.free_in_words().map(|free| format!(", and {free}")).unwrap_or_default();
+                self.say(format!("You have written down {} of spending this month{free}. I can only count what has been entered here.", pounds(totals.money_out)));
             }
             Intent::WhatWasIDoing => self.what_was_i_doing(ctx),
             Intent::TextSize { bigger } => {

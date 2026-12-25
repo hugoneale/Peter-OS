@@ -86,15 +86,19 @@ impl Bill {
         (0..4).find_map(|less| first.with_day(self.day.saturating_sub(less).max(1))).unwrap_or(first)
     }
 
-    /// Every date up to and including `until`, starting with the next one.
-    fn dates(&self, until: NaiveDate) -> Vec<NaiveDate> {
-        let mut dates = Vec::new();
-        let mut date = self.next;
-        while date <= until && dates.len() < 60 {
-            dates.push(date);
-            date = self.after(date);
-        }
-        dates
+    /// Every date from the next one on that falls between the two, both included.
+    fn dates(&self, from: NaiveDate, until: NaiveDate) -> Vec<NaiveDate> {
+        // Far more than anybody could be behind with, so that it always ends.
+        std::iter::successors(Some(self.next), |date| Some(self.after(*date))).take(2000).take_while(|date| *date <= until).filter(|date| *date >= from).collect()
+    }
+
+    /// Whether the user is to be asked if it has been paid or has arrived.
+    pub fn is_asked(&self, today: NaiveDate) -> bool {
+        !self.by_itself && self.next <= today
+    }
+
+    pub fn kind(&self) -> &str {
+        if self.kind.is_empty() { kind_of(&self.what, self.direction) } else { &self.kind }
     }
 }
 
@@ -192,6 +196,68 @@ pub struct Ledger {
 pub struct Month {
     pub money_in: i64,
     pub money_out: i64,
+}
+
+/// What one kind of thing has cost in a month.
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct KindTotal {
+    pub kind: String,
+    pub spent: i64,
+    /// Regular bills of this kind that are still due in the month.
+    pub to_come: i64,
+    pub limit: Option<i64>,
+}
+
+impl KindTotal {
+    /// Spent, or already promised to a bill.
+    pub fn used(&self) -> i64 {
+        self.spent + self.to_come
+    }
+
+    /// How far over its amount it is, if it is.
+    pub fn over(&self) -> Option<i64> {
+        self.limit.map(|limit| self.used() - limit).filter(|over| *over > 0)
+    }
+}
+
+/// Every figure about this month. All the screens, and what is said aloud, take
+/// their amounts from here and work nothing out for themselves, so that two of
+/// them can never disagree. The kinds always add up to `used`, and `used` and
+/// `free` always add up to the budget.
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct Totals {
+    pub money_in: i64,
+    pub money_out: i64,
+    /// Bills still due before the month ends.
+    pub to_come: i64,
+    pub budget: Option<i64>,
+    /// The amounts for each kind of thing, added together.
+    pub set: i64,
+    pub kinds: Vec<KindTotal>,
+}
+
+impl Totals {
+    pub fn used(&self) -> i64 {
+        self.money_out + self.to_come
+    }
+
+    /// The budget, less what has been spent and the bills still to be paid. It is
+    /// below nothing when they come to more than the budget.
+    pub fn free(&self) -> Option<i64> {
+        self.budget.map(|budget| budget - self.used())
+    }
+
+    /// What is free, for a sentence: "£20.00 is free to spend".
+    pub fn free_in_words(&self) -> Option<String> {
+        let after = if self.to_come > 0 { " after bills still to come" } else { "" };
+        self.free().map(|free| if free >= 0 { format!("{} is free to spend{after}", pounds(free)) } else { format!("you are {} over your budget{after}", pounds(-free)) })
+    }
+}
+
+/// The first and last days of the month that a day is in.
+fn whole_month(day: NaiveDate) -> (NaiveDate, NaiveDate) {
+    let first = day.with_day(1).unwrap_or(day);
+    (first, first + Months::new(1) - Days::new(1))
 }
 
 impl Ledger {
@@ -303,23 +369,34 @@ impl Ledger {
         done
     }
 
-    /// What is still due in the rest of this month, as money in and money out.
-    pub fn still_to_come(&self, today: NaiveDate) -> Month {
-        let end = today.with_day(1).map_or(today, |first| first + Months::new(1) - Days::new(1));
-        let mut month = Month { money_in: 0, money_out: 0 };
-        for bill in &self.bills {
-            let all = bill.pence * bill.dates(end).len() as i64;
-            match bill.direction {
-                Direction::In => month.money_in += all,
-                Direction::Out => month.money_out += all,
-            }
-        }
-        month
+    /// Every payment still due in this month, the earliest first. One that comes
+    /// each week is there once for each time. One left over from an earlier month
+    /// is not, because it is written down on the day it was due, and so belongs to
+    /// that month.
+    pub fn coming(&self, today: NaiveDate) -> Vec<(NaiveDate, &Bill)> {
+        let (first, last) = whole_month(today);
+        let mut all: Vec<_> = self.bills.iter().flat_map(|bill| bill.dates(first, last).into_iter().map(move |date| (date, bill))).collect();
+        all.sort_by_key(|(date, bill)| (*date, bill.id));
+        all
     }
 
-    /// The budget, less what has been spent and the bills still to be paid.
-    pub fn left_to_spend(&self, today: NaiveDate) -> Option<i64> {
-        Some(self.monthly_budget? - self.month(today).money_out - self.still_to_come(today).money_out)
+    /// Bills from an earlier month that nobody has said were paid.
+    pub fn left_over(&self, today: NaiveDate) -> Vec<&Bill> {
+        let (first, _) = whole_month(today);
+        self.bills.iter().filter(|bill| bill.is_asked(today) && bill.next < first).collect()
+    }
+
+    pub fn totals(&self, today: NaiveDate) -> Totals {
+        let Month { money_in, money_out } = self.month(today);
+        let coming: Vec<_> = self.coming(today).into_iter().map(|(_, bill)| bill).filter(|bill| bill.direction == Direction::Out).collect();
+        Totals {
+            money_in,
+            money_out,
+            to_come: coming.iter().map(|bill| bill.pence).sum(),
+            budget: self.monthly_budget,
+            set: self.limits.values().sum(),
+            kinds: self.kinds(today, &coming),
+        }
     }
 
     // ---- Savings ----------------------------------------------------------
@@ -424,14 +501,30 @@ impl Ledger {
 
     /// What was spent on each kind of thing in a month, with its budget, the
     /// largest first. A kind with a budget is listed even if nothing was spent.
-    pub fn by_kind(&self, day: NaiveDate) -> Vec<(String, i64, Option<i64>)> {
-        let mut kinds: BTreeMap<String, i64> = self.limits.keys().map(|kind| (kind.clone(), 0)).collect();
+    pub fn by_kind(&self, day: NaiveDate) -> Vec<KindTotal> {
+        self.kinds(day, &[])
+    }
+
+    fn kinds(&self, day: NaiveDate, coming: &[&Bill]) -> Vec<KindTotal> {
+        let mut kinds: BTreeMap<&str, (i64, i64)> = self.limits.keys().map(|kind| (kind.as_str(), (0, 0))).collect();
         for entry in self.in_month(day).into_iter().filter(|entry| entry.direction == Direction::Out) {
-            *kinds.entry(entry.kind().to_owned()).or_default() += entry.pence;
+            kinds.entry(entry.kind()).or_default().0 += entry.pence;
         }
-        let mut kinds: Vec<_> = kinds.into_iter().map(|(kind, spent)| (kind.clone(), spent, self.limits.get(&kind).copied())).collect();
-        kinds.sort_by_key(|(_, spent, _)| std::cmp::Reverse(*spent));
+        for bill in coming {
+            kinds.entry(bill.kind()).or_default().1 += bill.pence;
+        }
+        let mut kinds: Vec<_> = kinds.into_iter().map(|(kind, (spent, to_come))| KindTotal { kind: kind.to_owned(), spent, to_come, limit: self.limits.get(kind).copied() }).collect();
+        kinds.sort_by_key(|kind| std::cmp::Reverse(kind.used()));
         kinds
+    }
+
+    /// What was spent in the year up to the end of this month on things that
+    /// `wanted` picks out, the newest first.
+    pub fn spent_lately(&self, today: NaiveDate, wanted: impl Fn(&Entry) -> bool) -> Vec<&Entry> {
+        let (since, (_, last)) = (today - Days::new(365), whole_month(today));
+        let mut entries: Vec<_> = self.entries.iter().filter(|entry| entry.direction == Direction::Out && entry.date > since && entry.date <= last && wanted(entry)).collect();
+        entries.sort_by_key(|entry| std::cmp::Reverse((entry.date, entry.id)));
+        entries
     }
 
     /// The first day of each of the last few months, newest last, with totals.
@@ -511,9 +604,9 @@ mod tests {
     #[test]
     fn regular_payments_keep_their_dates() {
         let monthly = bill("Rent", 100, Every::Month, day(1, 31), false);
-        assert_eq!(monthly.dates(day(5, 31)), [day(1, 31), day(2, 28), day(3, 31), day(4, 30), day(5, 31)]);
+        assert_eq!(monthly.dates(day(1, 1), day(5, 31)), [day(1, 31), day(2, 28), day(3, 31), day(4, 30), day(5, 31)]);
         let four = bill("Pension", 100, Every::FourWeeks, day(12, 4), false);
-        assert_eq!(four.dates(NaiveDate::from_ymd_opt(2027, 1, 31).unwrap()).len(), 3);
+        assert_eq!(four.dates(day(12, 1), NaiveDate::from_ymd_opt(2027, 1, 31).unwrap()).len(), 3);
     }
 
     #[test]
@@ -524,16 +617,73 @@ mod tests {
         ledger.keep_bill(bill("Window cleaner", 1_000, Every::Week, day(12, 10), false));
         ledger.keep_bill(bill("Rent", 40_000, Every::Month, day(12, 5), true));
         // The rent, and the cleaner on the 10th, 17th, 24th and 31st.
-        assert_eq!(ledger.left_to_spend(day(12, 3)), Some(100_000 - 5_000 - 40_000 - 4_000));
+        assert_eq!(ledger.totals(day(12, 3)).free(), Some(100_000 - 5_000 - 40_000 - 4_000));
         assert_eq!(ledger.catch_up(day(12, 6)), ["Rent"]);
         assert_eq!(ledger.month(day(12, 6)).money_out, 45_000);
         assert!(ledger.catch_up(day(12, 6)).is_empty());
         let cleaner = ledger.bills.iter().find(|bill| bill.what == "Window cleaner").unwrap().id;
         ledger.paid(cleaner);
-        assert_eq!(ledger.left_to_spend(day(12, 10)), Some(51_000));
+        assert_eq!(ledger.totals(day(12, 10)).free(), Some(51_000));
         ledger.undo().unwrap();
         assert_eq!((ledger.month(day(12, 10)).money_out, ledger.bills.iter().find(|bill| bill.id == cleaner).unwrap().next), (45_000, day(12, 10)));
-        assert_eq!(ledger.by_kind(day(12, 6))[1], ("Food".into(), 5_000, None));
+        assert_eq!(ledger.by_kind(day(12, 6))[1], KindTotal { kind: "Food".into(), spent: 5_000, to_come: 0, limit: None });
+    }
+
+    /// The kinds come to what is used, and that and what is free to the budget.
+    fn agree(ledger: &Ledger, today: NaiveDate) -> Totals {
+        let totals = ledger.totals(today);
+        assert_eq!(totals.kinds.iter().map(KindTotal::used).sum::<i64>(), totals.used());
+        assert_eq!(totals.kinds.iter().map(|kind| kind.spent).sum::<i64>(), totals.money_out);
+        assert_eq!(totals.budget.zip(totals.free()).map(|(budget, free)| budget - free), totals.budget.map(|_| totals.used()));
+        let listed: i64 = ledger.coming(today).iter().filter(|(_, bill)| bill.direction == Direction::Out).map(|(_, bill)| bill.pence).sum();
+        assert_eq!(listed, totals.to_come);
+        let month = ledger.month(today);
+        assert_eq!((month.money_in, month.money_out), (totals.money_in, totals.money_out));
+        totals
+    }
+
+    #[test]
+    fn the_figures_agree_and_paying_a_bill_changes_nothing_that_is_free() {
+        let mut ledger = Ledger::default();
+        ledger.set_budget(Some(60_000));
+        ledger.set_limit("Home", Some(5_000));
+        ledger.set_limit("Travel", Some(3_000));
+        ledger.add(day(12, 2), "Tesco", 9_240, Direction::Out);
+        ledger.add(day(12, 3), "Pension", 90_000, Direction::In);
+        ledger.keep_bill(bill("Window cleaner", 1_000, Every::Week, day(12, 4), false));
+        ledger.keep_bill(Bill { direction: Direction::In, ..bill("Pension", 90_000, Every::FourWeeks, day(12, 31), false) });
+        ledger.keep_bill(Bill { kind: String::new(), ..bill("Electricity", 8_600, Every::Month, day(12, 28), true) });
+        let today = day(12, 25);
+        let before = agree(&ledger, today);
+        // The cleaner on the 4th, 11th, 18th and 25th.
+        assert_eq!((before.to_come, before.free(), before.set), (12_600, Some(60_000 - 9_240 - 12_600), 8_000));
+        assert_eq!(before.kinds.iter().find(|kind| kind.kind == "Heating and power").map(KindTotal::used), Some(8_600));
+        let cleaner = ledger.bills.iter().find(|bill| bill.what == "Window cleaner").unwrap().id;
+        for _ in 0..4 {
+            ledger.paid(cleaner);
+            assert_eq!(agree(&ledger, today).free(), before.free());
+        }
+        assert_eq!(ledger.totals(today).to_come, 8_600);
+        // Next month's, paid early, belongs to next month.
+        ledger.paid(cleaner);
+        assert_eq!(agree(&ledger, today).free(), before.free());
+        ledger.set_budget(Some(10_000));
+        assert_eq!(agree(&ledger, today).free_in_words().unwrap(), "you are £118.40 over your budget after bills still to come");
+    }
+
+    #[test]
+    fn a_bill_left_over_from_last_month_belongs_to_last_month() {
+        let mut ledger = Ledger::default();
+        ledger.set_budget(Some(10_000));
+        ledger.keep_bill(bill("Rent", 4_000, Every::Month, day(11, 28), false));
+        let today = day(12, 2);
+        assert_eq!((agree(&ledger, today).to_come, ledger.left_over(today).len()), (4_000, 1));
+        ledger.paid(ledger.bills[0].id);
+        assert_eq!((agree(&ledger, today).free(), ledger.month(day(11, 1)).money_out), (Some(6_000), 4_000));
+        assert!(ledger.left_over(today).is_empty());
+        // Even one that nobody has answered for years is counted in this month.
+        ledger.keep_bill(bill("Milk", 100, Every::Week, day(12, 4) - Months::new(60), false));
+        assert!((400..=500).contains(&(agree(&ledger, today).to_come - 4_000)));
     }
 
     #[test]

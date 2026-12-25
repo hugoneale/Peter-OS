@@ -13,7 +13,7 @@ use companion_core::{
     albums::Moved,
     files::{Item, Kind},
     intent::{Page, today},
-    money::{Direction, Ledger, pounds},
+    money::{KINDS, Ledger, pounds},
 };
 use companion_sense::{
     ask::{self, Ask, Who},
@@ -466,20 +466,21 @@ impl App {
 
     fn look_in_money(&mut self, ctx: &Context) {
         let Some(looking) = self.chat.looking.take() else { return };
-        let ledger = self.vault.load::<Ledger>("money").map(|(ledger, _)| ledger).unwrap_or_default();
+        let mut ledger = self.vault.load::<Ledger>("money").map(|(ledger, _)| ledger).unwrap_or_default();
+        // As My Money does when it opens, so that both give the same amounts. It is
+        // not saved, because the user has only said yes to looking.
+        ledger.catch_up(today());
         let wanted = telling(&looking.about);
         let sense = meaning::meaning(&looking.about);
-        let since = today() - chrono::Days::new(365);
-        let mut entries: Vec<_> = ledger
-            .entries
-            .iter()
-            .filter(|entry| entry.date > since && entry.direction == Direction::Out)
-            .filter(|entry| {
-                let words = format!("{} {}", entry.what, entry.kind()).to_lowercase();
-                wanted.iter().any(|word| words.contains(word.trim_end_matches('s'))) || meaning::likeness(&sense, &meaning::meaning(&words)) > 0.6
-            })
-            .collect();
-        entries.sort_by_key(|entry| std::cmp::Reverse(entry.date));
+        // The name of a kind means that kind, so that the budget says the same.
+        let kind = KINDS.iter().find(|kind| telling(kind) == wanted);
+        let entries = ledger.spent_lately(today(), |entry| {
+            if let Some(kind) = kind {
+                return entry.kind() == *kind;
+            }
+            let words = format!("{} {}", entry.what, entry.kind()).to_lowercase();
+            wanted.iter().any(|word| words.contains(word.trim_end_matches('s'))) || meaning::likeness(&sense, &meaning::meaning(&words)) > 0.6
+        });
         let total: i64 = entries.iter().map(|entry| entry.pence).sum();
         let month: i64 = entries.iter().filter(|entry| (entry.date.year(), entry.date.month()) == (today().year(), today().month())).map(|entry| entry.pence).sum();
         let about = &looking.about;

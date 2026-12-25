@@ -24,7 +24,7 @@ pub struct Around {
 const SCREENS: Part = Part { id: "screens", name: "the list of screens", about: "What each screen of this desktop is for", private: false };
 const LETTER: Part = Part { id: "letter", name: "the letter you have open", about: "The words of the letter that is open now", private: true };
 const DOCUMENT: Part = Part { id: "document", name: "this page of the document", about: "The words on the page of the document that is open now", private: true };
-const MONEY: Part = Part { id: "money", name: "this month's money totals", about: "Totals and budget for this month, not single entries", private: true };
+const MONEY: Part = Part { id: "money", name: "this month's money totals", about: "Totals, bills to come and budget for this month, not single entries", private: true };
 const EMAIL: Part = Part { id: "email", name: "the email you have open", about: "The words of the email that is being read or written now", private: true };
 const FILES: Part = Part { id: "files", name: "the names of your newest files", about: "Names of the newest files, not what is in them", private: true };
 const RECENT: Part = Part { id: "recent", name: "what you were last doing", about: "The last thing the user was working on", private: true };
@@ -188,9 +188,9 @@ impl App {
                 None => self.desk.work.as_ref()?.words.clone(),
             },
             "money" => {
-                let month = self.ledger.month(today());
-                let budget = self.ledger.monthly_budget.map_or("not set".to_owned(), pounds);
-                format!("This month: {} in, {} out. Monthly budget: {budget}.", pounds(month.money_in), pounds(month.money_out))
+                let totals = self.ledger.totals(today());
+                let free = totals.free_in_words().map(|free| format!(" So {free}.")).unwrap_or_default();
+                format!("This month: {} in, {} out. Bills still to come this month: {}. Monthly budget: {}.{free}", pounds(totals.money_in), pounds(totals.money_out), pounds(totals.to_come), totals.budget.map_or("not set".to_owned(), pounds))
             }
             "files" => self.files.iter().take(20).map(|file| format!("{} ({})", file.name, file.kind.name())).collect::<Vec<_>>().join("\n"),
             "weather" => {
