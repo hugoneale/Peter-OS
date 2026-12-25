@@ -387,11 +387,11 @@ pub fn focus_ring(ui: &Ui, look: &Look, response: &Response, radius: f32) {
 }
 
 pub fn shade(fill: Color32, response: &Response) -> Color32 {
-    let towards = if fill.intensity() > 0.5 { Color32::BLACK } else { Color32::WHITE };
+    let [_, hovered, pressed] = Look::shades(fill);
     if response.is_pointer_button_down_on() {
-        fill.lerp_to_gamma(towards, 0.2)
+        pressed
     } else if response.hovered() {
-        fill.lerp_to_gamma(towards, 0.09)
+        hovered
     } else {
         fill
     }
@@ -571,7 +571,7 @@ fn any_field(ui: &mut Ui, look: &Look, label: &str, text: &mut String, width: f3
 pub const TITLE: f32 = 32.0;
 
 pub fn heading(ui: &mut Ui, look: &Look, text: &str) {
-    let response = ui.label(RichText::new(text).font(look.bold(TITLE)).color(look.on_dark));
+    let response = ui.label(RichText::new(text).font(look.title(TITLE)).color(look.on_dark));
     response.ctx.accesskit_node_builder(response.id, |node| {
         // Its words count as a name only for a label, so a heading needs them again.
         node.set_role(egui::accesskit::Role::Heading);
@@ -586,7 +586,7 @@ pub fn heading_with_back(ui: &mut Ui, look: &Look, text: &str, size: f32, back: 
         let width = ui.available_width() - end - ui.spacing().item_spacing.x;
         ui.vertical(|ui| {
             ui.set_width(width.max(60.0));
-            let name = ui.label(RichText::new(text).font(look.bold(size)).color(look.on_dark));
+            let name = ui.label(RichText::new(text).font(look.title(size)).color(look.on_dark));
             name.ctx.accesskit_node_builder(name.id, |node| {
                 node.set_role(egui::accesskit::Role::Heading);
                 node.set_label(text);
@@ -599,7 +599,7 @@ pub fn heading_with_back(ui: &mut Ui, look: &Look, text: &str, size: f32, back: 
 
 pub fn subheading(ui: &mut Ui, look: &Look, text: &str) {
     ui.add_space(6.0);
-    let response = ui.label(RichText::new(text).font(look.bold(24.0)).color(look.on_dark));
+    let response = ui.label(RichText::new(text).font(look.title(24.0)).color(look.on_dark));
     response.ctx.accesskit_node_builder(response.id, |node| {
         // Its words count as a name only for a label, so a heading needs them again.
         node.set_role(egui::accesskit::Role::Heading);
@@ -626,7 +626,11 @@ pub fn panel<R>(ui: &mut Ui, look: &Look, add: impl FnOnce(&mut Ui) -> R) -> R {
 }
 
 pub fn ink(ui: &mut Ui, look: &Look, text: &str, size: f32, bold: bool) {
-    let font = if bold { look.bold(size) } else { look.text(size) };
+    let font = match bold {
+        true if size >= 22.0 => look.title(size),
+        true => look.bold(size),
+        false => look.text(size),
+    };
     ui.label(RichText::new(text).font(font).color(look.ink));
 }
 
@@ -687,7 +691,7 @@ pub fn header<R>(ui: &mut Ui, look: &Look, title: &str, about: &str, buttons: im
     let known = ui.data(|data| data.get_temp::<f32>(id));
     let whole = ui.available_width();
     let gap = ui.spacing().item_spacing.x;
-    let name = ui.painter().layout_no_wrap(title.to_owned(), look.bold(TITLE), look.ink).size().x;
+    let name = ui.painter().layout_no_wrap(title.to_owned(), look.title(TITLE), look.ink).size().x;
     let wide = known.unwrap_or(0.0);
     let line = ui.painter().layout_no_wrap(about.to_owned(), look.text(18.0), look.ink).size().x;
     let beside = name.max(line.min(260.0 * look.scale)).min(whole) + wide + 2.0 * gap <= whole;
@@ -877,7 +881,7 @@ pub fn link(ui: &mut Ui, look: &Look, label: &str) -> Response {
 
 /// The name of a panel, alone on its line.
 pub fn title(ui: &mut Ui, look: &Look, text: &str) {
-    let name = ui.label(RichText::new(text).font(look.bold(22.0)).color(look.ink));
+    let name = ui.label(RichText::new(text).font(look.title(22.0)).color(look.ink));
     name.ctx.accesskit_node_builder(name.id, |node| {
         node.set_role(egui::accesskit::Role::Heading);
         node.set_label(text);
@@ -889,7 +893,7 @@ fn title_and<R>(ui: &mut Ui, look: &Look, title: &str, wide: f32, end: impl FnOn
         let room = ui.available_width() - wide - ui.spacing().item_spacing.x;
         ui.allocate_ui_with_layout(vec2(room.max(60.0), 0.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.set_min_width(room.max(60.0));
-            let name = ui.label(RichText::new(title).font(look.bold(22.0)).color(look.ink));
+            let name = ui.label(RichText::new(title).font(look.title(22.0)).color(look.ink));
             name.ctx.accesskit_node_builder(name.id, |node| {
                 node.set_role(egui::accesskit::Role::Heading);
                 node.set_label(title);

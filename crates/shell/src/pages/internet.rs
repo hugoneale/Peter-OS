@@ -494,7 +494,7 @@ impl App {
         let look = self.look;
         let ctx = ui.ctx().clone();
         ui.spacing_mut().item_spacing = vec2(14.0, 12.0);
-        widgets::heading(ui, &look, "SafeSerf");
+        widgets::heading(ui, &look, "Internet");
         let (before, favourites, live) = (&self.words.before, &self.web.favourites, &self.words.live);
         let go = widgets::search(ui, &look, WEB_SEARCH, &mut self.web.looking_for, self.web.ready_to_type > 0, &|typed| suggest::for_web(typed, before, favourites, live));
         if self.web.ready_to_type > 0 {
@@ -607,7 +607,8 @@ impl App {
                         widgets::ink(ui, &look, &login.host, 20.0, true);
                         widgets::ink(ui, &look, if login.user.is_empty() { "No name saved" } else { &login.user }, 18.0, false);
                         if showing == Some(index) {
-                            widgets::ink(ui, &look, &login.password, 24.0, true);
+                            // Never in the letters of a title, so that each one is easy to tell apart.
+                            ui.label(RichText::new(&login.password).font(look.bold(24.0)).color(look.ink));
                         }
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

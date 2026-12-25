@@ -22,7 +22,7 @@ pub fn month_of_days(ui: &mut Ui, look: &Look, shown: &mut NaiveDate, chosen: Na
             *shown = first.checked_add_months(Months::new(1)).unwrap_or(first);
         }
     });
-    ui.label(RichText::new(first.format("%B %Y").to_string()).font(look.bold(23.0)).color(look.on_dark));
+    ui.label(RichText::new(first.format("%B %Y").to_string()).font(look.title(23.0)).color(look.on_dark));
     let gap = 5.0;
     let cell = vec2(((width - 6.0 * gap) / 7.0).floor(), (40.0 * look.scale.sqrt()).max(40.0));
     let mut pressed = None;

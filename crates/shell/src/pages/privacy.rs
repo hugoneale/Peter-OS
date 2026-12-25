@@ -254,7 +254,8 @@ impl App {
         let look = self.look;
         widgets::panel(ui, &look, |ui| {
             widgets::ink(ui, &look, "Your recovery code", 24.0, true);
-            widgets::ink(ui, &look, code, 34.0, true);
+            // Never in the letters of a title, so that each one is easy to tell apart.
+            ui.label(eframe::egui::RichText::new(code).font(look.bold(34.0)).color(look.ink));
             for line in [
                 "Write this down, or print it, and keep it somewhere safe away from the computer.",
                 "It opens your records if you forget your PIN. It will not be shown again.",

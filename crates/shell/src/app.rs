@@ -10,6 +10,7 @@ use crate::{
     reader::{self, Reader},
     pages::{files::FileList, letter::Letter, money::MoneyForm, photos::{self, Photos}, privacy::PinForm, settings::Part},
     sheets::Sheet,
+    finish::Finish,
     theme::{Look, install_fonts},
     weather::{News, Weather},
     web::{View, Web},
@@ -113,7 +114,9 @@ pub struct App {
     pub files_round: u64,
     pub folders: Folders,
     background: Option<egui::TextureHandle>,
-    background_of: Option<(Background, Option<PathBuf>)>,
+    background_of: Option<(Background, Option<PathBuf>, bool)>,
+    /// Made the first time the Paper theme is used.
+    finish: Option<Finish>,
     pub dialog: Option<Dialog>,
     pub ask: String,
     pub web: Web,
@@ -197,6 +200,16 @@ pub struct App {
 }
 
 /// Emptied every time, because what was being printed or read may be private.
+/// The brown of an old photograph.
+fn as_an_old_print(dot: &mut image::Rgba<u8>) {
+    let [r, g, b, _] = dot.0.map(f32::from);
+    let light = (0.35 * r + 0.5 * g + 0.15 * b) / 255.0;
+    // The picture was taken near dusk, and an old print is paler than that.
+    let light = ((light - 0.06) * 2.3).clamp(0.0, 1.0);
+    let mix = |dark: f32, bright: f32| (dark + (bright - dark) * light.powf(0.85)) as u8;
+    dot.0 = [mix(44.0, 250.0), mix(30.0, 238.0), mix(18.0, 208.0), 255];
+}
+
 fn fresh_scratch(data: &Path) -> PathBuf {
     let folder = data.join("scratch");
     let _ = std::fs::remove_dir_all(&folder);
@@ -214,7 +227,7 @@ impl App {
         let store = Store::new(data);
         let (settings, _) = store.load::<Settings>("settings");
         let settings = settings.cleaned();
-        install_fonts(ctx, settings.lettering);
+        install_fonts(ctx, settings.lettering, settings.theme);
         let (mut services, _) = store.load::<companion_ai::Services>("assistant");
         services.complete();
         let (favourites, _) = store.load("favourites");
@@ -234,6 +247,7 @@ impl App {
             folders,
             background: None,
             background_of: None,
+            finish: None,
             dialog: None,
             ask: String::new(),
             words: Words { own: store.load("dictionary").0, before: store.load("typed-before").0, ..Words::default() },
@@ -839,6 +853,43 @@ impl App {
         self.settings_changed(ctx);
     }
 
+    /// Whoever was here before the Paper theme keeps their colours, and is shown
+    /// it once. Strong contrast was chosen to be able to read, so it is left alone.
+    fn offer_paper(&mut self) {
+        if self.settings.seen_paper || !self.settings.setup_done {
+            return;
+        }
+        if matches!(self.settings.theme, Theme::Paper | Theme::Strong) {
+            self.settings.seen_paper = true;
+        } else if self.page == Page::Home && self.sheets.is_empty() && self.dialog.is_none() && !self.chat.is_open() {
+            self.open_sheet(Sheet::TryPaper);
+        }
+    }
+
+    pub fn try_paper_sheet(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        for line in [
+            "Companion can look like writing paper now, with ink, green book cloth and printed titles, in the style of the 1940s.",
+            "The size of your writing and all your other choices stay as they are. You can change back any time in Settings, under Colours and pictures.",
+        ] {
+            widgets::ink(ui, &look, line, 20.0, false);
+        }
+        ui.add_space(8.0);
+        let chosen = ui.horizontal_wrapped(|ui| {
+            let paper = widgets::button(ui, &look, None, "Try the paper look", Style::Main).clicked();
+            let keep = widgets::button(ui, &look, None, "Keep what I have", Style::Outline).clicked();
+            (paper || keep).then_some(paper)
+        });
+        if let Some(paper) = chosen.inner {
+            self.settings.seen_paper = true;
+            self.sheets.pop();
+            if paper {
+                self.settings.theme = Theme::Paper;
+                self.say("This is the paper look. If you would rather have the old colours, they are in Settings, under Colours and pictures.");
+            }
+        }
+    }
+
     fn leave(&mut self, ctx: &egui::Context) {
         self.save_letter();
         self.save_work();
@@ -862,6 +913,7 @@ impl App {
         self.around_work(ctx);
         self.people_work(ctx);
         self.guides_work();
+        self.offer_paper();
         self.recall_work();
         self.chat_work(ctx);
         self.reader_work(ctx);
@@ -947,6 +999,9 @@ impl App {
     /// a plain colour before it reaches any words.
     pub fn paint_banner(&self, ui: &Ui, rect: egui::Rect, words_end: f32) {
         let look = self.look;
+        if look.paper {
+            return self.paint_cover(ui, rect, words_end);
+        }
         let round = 14;
         ui.painter().rect_filled(rect, round, look.rail);
         if let Some(picture) = &self.background {
@@ -971,9 +1026,31 @@ impl App {
         ui.painter().rect_stroke(rect, round, Stroke::new(look.outline, look.rail_line), egui::StrokeKind::Inside);
     }
 
+    /// The same in the Paper theme: a cloth cover with a fine gold line, and the
+    /// picture stuck on it as a print with a white edge.
+    fn paint_cover(&self, ui: &Ui, rect: egui::Rect, words_end: f32) {
+        let look = self.look;
+        let painter = ui.painter();
+        painter.rect_filled(rect, 4, look.rail);
+        painter.rect_stroke(rect.shrink(5.0), 2, Stroke::new(1.5, look.rail_line), egui::StrokeKind::Inside);
+        painter.rect_stroke(rect.shrink(9.0), 1, Stroke::new(0.75, look.rail_line), egui::StrokeKind::Inside);
+        let Some(picture) = &self.background else { return };
+        let room = egui::Rect::from_min_max(egui::pos2(words_end.max(rect.left()), rect.top() + 14.0), rect.max - egui::vec2(16.0, 14.0));
+        if room.width() < 90.0 {
+            return;
+        }
+        let print = egui::Rect::from_min_max(egui::pos2(room.left().max(room.right() - room.height() * 5.5), room.top()), room.max);
+        let mut shadow = egui::epaint::RectShape::filled(print.translate(egui::vec2(0.0, 2.0)), 1, egui::Color32::from_black_alpha(110));
+        shadow.blur_width = 6.0;
+        painter.add(shadow);
+        painter.rect_filled(print, 1, look.surface);
+        let inside = print.shrink(5.0);
+        egui::Image::new(picture).uv(widgets::crop(picture.resolution_vec2(), inside.size())).paint_at(ui, inside);
+    }
+
     fn load_background(&mut self, ctx: &egui::Context) {
         let settings = &self.settings;
-        let wanted = (settings.background, settings.own_picture.clone());
+        let wanted = (settings.background, settings.own_picture.clone(), settings.theme == Theme::Paper);
         if settings.theme == Theme::Strong || settings.background == Background::Plain {
             self.background = None;
             self.background_of = None;
@@ -983,7 +1060,10 @@ impl App {
             return;
         }
         let farm = |bytes: &[u8]| {
-            let picture = image::load_from_memory(bytes).expect("the picture is part of the program").into_rgba8();
+            let mut picture = image::load_from_memory(bytes).expect("the picture is part of the program").into_rgba8();
+            if wanted.2 {
+                picture.pixels_mut().for_each(as_an_old_print);
+            }
             egui::ColorImage::from_rgba_unmultiplied([picture.width() as usize, picture.height() as usize], &picture)
         };
         let picture = match (&wanted.0, &wanted.1) {
@@ -1008,6 +1088,14 @@ impl App {
     }
 
     pub fn draw(&mut self, ui: &mut Ui) {
+        self.draw_everything(ui);
+        if self.look.paper {
+            let ctx = ui.ctx();
+            self.finish.get_or_insert_with(|| Finish::new(ctx)).apply(ctx, &self.look);
+        }
+    }
+
+    fn draw_everything(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.fit_screen(&ctx);
         self.needs_work(&ctx);
@@ -1158,6 +1246,9 @@ impl App {
             .show(ui, |ui| ui.available_rect_before_wrap());
         let whole = shown.response.rect;
         ui.painter().hline(whole.x_range(), whole.top(), look.edge());
+        if look.paper {
+            ui.painter().hline(whole.x_range(), whole.top() + 3.0, look.edge());
+        }
         shown.inner
     }
 
@@ -1197,7 +1288,7 @@ impl App {
         let size = (36.0 * look.scale.min(1.2)).min(top);
         let orb = egui::Rect::from_center_size(egui::pos2(name.left() + 8.0 + size / 2.0, name.top() + size / 2.0), egui::Vec2::splat(size * 1.8));
         widgets::face(ui.painter(), orb, look.here, look.on_here, Mood::Ready, 0.0);
-        ui.painter().text(egui::pos2(orb.center().x + size / 2.0 + 12.0, orb.center().y), egui::Align2::LEFT_CENTER, "Companion", look.bold(20.0), look.on_rail);
+        ui.painter().text(egui::pos2(orb.center().x + size / 2.0 + 12.0, orb.center().y), egui::Align2::LEFT_CENTER, "Companion", look.title(20.0), look.on_rail);
         widgets::focus_ring(ui, &look, &companion, 10.0);
         self.parts.0.push(companion.id);
         if companion.clicked() {
@@ -1675,7 +1766,7 @@ const YELLOW: Color32 = Color32::from_rgb(255, 214, 72);
 pub fn page_name(page: Page) -> &'static str {
     match page {
         Page::Home => "Home",
-        Page::Internet => "SafeSerf",
+        Page::Internet => "Internet",
         Page::Money => "My Money",
         Page::Documents => "Documents",
         Page::Spreadsheets => "Spreadsheets",

@@ -50,6 +50,8 @@ pub struct Look {
     pub scale: f32,
     /// How much room is left between things, where 1 is usual.
     pub gap: f32,
+    /// Drawn as paper and cloth, by `finish`.
+    pub paper: bool,
     menu: MenuColours,
 }
 
@@ -92,10 +94,40 @@ impl Look {
                 Spacing::Normal => 1.0,
                 Spacing::Roomy => 1.5,
             },
+            paper: false,
             menu: settings.menu,
         };
         match settings.theme {
             Theme::Daylight => day,
+            Theme::Paper => Self {
+                background: rgb(0xeadfc6),
+                navigation: rgb(0xf9f3e3),
+                surface: rgb(0xfbf6e9),
+                ink: rgb(0x231c14),
+                ink_soft: rgb(0x453a2c),
+                on_dark: rgb(0x231c14),
+                on_dark_soft: rgb(0x3f3527),
+                accent: rgb(0x1d4a38),
+                on_accent: rgb(0xfdf8ea),
+                accent_words: rgb(0x1a4433),
+                accent_faint: rgb(0xe2e6cf),
+                accent_soft: rgb(0x7b6a4f),
+                line: rgb(0xb9a888),
+                good: rgb(0x174222),
+                warning: rgb(0xb85400),
+                alert: rgb(0xf0cf7a),
+                on_alert: rgb(0x231c14),
+                danger: rgb(0x741717),
+                danger_words: rgb(0x741717),
+                danger_faint: rgb(0xf5dfd2),
+                rail: rgb(0x1f4334),
+                on_rail: rgb(0xfdf8ea),
+                rail_line: rgb(0xb79a5b),
+                here: rgb(0xfbf6e9),
+                on_here: rgb(0x231c14),
+                paper: true,
+                ..day
+            },
             Theme::Evening => Self {
                 background: rgb(0x0d1828),
                 navigation: rgb(0x17273c),
@@ -188,7 +220,12 @@ impl Look {
             [255, 226, 130], [160, 200, 245], [255, 240, 190], [120, 175, 235], [255, 214, 90],
             [195, 220, 250], [255, 232, 160], [140, 190, 240], [222, 232, 245],
         ];
+        const PRINTED: [[u8; 3]; 9] = [
+            [232, 190, 120], [168, 200, 208], [178, 202, 150], [200, 190, 214], [238, 216, 140],
+            [150, 200, 184], [222, 196, 164], [230, 178, 170], [196, 196, 184],
+        ];
         let [r, g, b] = match self.menu {
+            MenuColours::Pastel if self.paper => PRINTED[index],
             MenuColours::Pastel => PASTEL[index],
             MenuColours::ColourBlind => BLUE_AND_YELLOW[index],
             MenuColours::Plain => return None,
@@ -202,6 +239,17 @@ impl Look {
 
     pub fn bold(&self, size: f32) -> FontId {
         FontId::new(size * self.scale, FontFamily::Name("bold".into()))
+    }
+
+    /// For the names of pages and pop-ups.
+    pub fn title(&self, size: f32) -> FontId {
+        FontId::new(size * self.scale, FontFamily::Name("title".into()))
+    }
+
+    /// A colour, and what it becomes with the mouse on it and when it is pressed.
+    pub fn shades(fill: Color32) -> [Color32; 3] {
+        let towards = if fill.intensity() > 0.5 { Color32::BLACK } else { Color32::WHITE };
+        [fill, fill.lerp_to_gamma(towards, 0.09), fill.lerp_to_gamma(towards, 0.2)]
     }
 
     pub fn apply(&self, ctx: &egui::Context) {
@@ -247,7 +295,7 @@ pub fn letters(lettering: Lettering) -> (&'static [u8], &'static [u8], f32) {
     }
 }
 
-pub fn install_fonts(ctx: &egui::Context, lettering: Lettering) {
+pub fn install_fonts(ctx: &egui::Context, lettering: Lettering, theme: Theme) {
     let mut fonts = FontDefinitions::default();
     let (regular, bold, scale) = letters(lettering);
     for (name, data) in [("regular", regular), ("bold", bold)] {
@@ -258,6 +306,14 @@ pub fn install_fonts(ctx: &egui::Context, lettering: Lettering) {
     fallbacks.insert(0, "regular".into());
     let mut bold = fallbacks.clone();
     bold[0] = "bold".into();
+    let mut title = bold.clone();
+    // Someone who has chosen other letters gets them in the titles as well.
+    if theme == Theme::Paper && lettering == Lettering::Clear {
+        let printed = FontData::from_static(include_bytes!("../../../assets/LibreBaskerville-Bold.ttf"));
+        fonts.font_data.insert("title".into(), Arc::new(printed.tweak(egui::FontTweak { scale: 0.82, ..Default::default() })));
+        title.insert(0, "title".into());
+    }
+    fonts.families.insert(FontFamily::Name("title".into()), title);
     fonts.families.insert(FontFamily::Proportional, fallbacks);
     fonts.families.insert(FontFamily::Name("bold".into()), bold);
     ctx.set_fonts(fonts);

@@ -54,7 +54,9 @@ pub enum StartMode {
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Theme {
     Evening,
+    /// Writing paper, ink and book cloth, as in the 1940s.
     #[default]
+    Paper,
     Daylight,
     Strong,
 }
@@ -237,6 +239,9 @@ pub struct Settings {
     pub lock_minutes: u32,
     /// The user has been asked whether they want a PIN, and said not now.
     pub pin_offered: bool,
+    /// The user has been shown the Paper theme, which came after they had chosen
+    /// their colours, or has always had it.
+    pub seen_paper: bool,
 }
 
 impl Default for Settings {
@@ -248,7 +253,7 @@ impl Default for Settings {
             text_scale: 1.0,
             zoom: 1.0,
             spacing: Spacing::Normal,
-            theme: Theme::Daylight,
+            theme: Theme::Paper,
             background: Background::Farm,
             own_picture: None,
             lettering: Lettering::Clear,
@@ -273,6 +278,7 @@ impl Default for Settings {
             know_faces: false,
             lock_minutes: 2,
             pin_offered: false,
+            seen_paper: false,
         }
     }
 }
@@ -298,7 +304,7 @@ impl Settings {
     pub fn apply_profile(&mut self, profile: Profile) {
         self.profile = profile;
         self.text_scale = 1.0;
-        self.theme = Theme::Daylight;
+        self.theme = Theme::Paper;
         self.speak = false;
         self.guided = false;
         self.spacing = Spacing::Normal;
