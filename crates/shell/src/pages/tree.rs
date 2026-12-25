@@ -10,7 +10,7 @@ use crate::{
     widgets::{self, Icon},
 };
 use companion_core::{
-    family::{Family, ME, Near},
+    family::{Family, ME, Near, known_through, whose},
     people::{Person, Tie},
 };
 use eframe::egui::{self, Align2, Color32, Mesh, Rect, Role, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, text::LayoutJob, vec2};
@@ -378,7 +378,10 @@ impl App {
             self.change_person(person);
             self.circle.how.clear();
             self.circle.choosing.clear();
-            self.open_sheet(Sheet::Relate);
+            // The form asks whose they are by itself when it knows what to ask.
+            if whose(&self.circle.form.who).is_none() {
+                self.open_sheet(Sheet::Relate);
+            }
         }
     }
 
@@ -386,13 +389,24 @@ impl App {
     pub fn add_kin_sheet(&mut self, ui: &mut Ui, to: u64) {
         const KIN: [&str; 9] = ["Mother", "Father", "Husband", "Wife", "Partner", "Brother", "Sister", "Son", "Daughter"];
         let look = self.look;
-        let tiles: Vec<Tile> = KIN.iter().map(|kin| Tile { icon: Some(Icon::People), title: kin, about: "", kind: Kind::Open }).collect();
-        if let Some(index) = layout::tiles(ui, &look, 200.0, 3, &tiles) {
-            let person = if to == ME { Person { who: KIN[index].to_owned(), ..Person::default() } } else { Person { ties: vec![Tie { to, how: KIN[index].to_lowercase() }], ..Person::default() } };
+        // Grandchildren, cousins and the rest are in the list on the form.
+        let more = (to == ME).then_some("Somebody else");
+        let tiles: Vec<Tile> = KIN.iter().copied().chain(more).map(|kin| Tile { icon: Some(Icon::People), title: kin, about: "", kind: Kind::Open }).collect();
+        let pressed = layout::tiles(ui, &look, 200.0, 3, &tiles);
+        if pressed == Some(KIN.len()) {
+            self.sheets.retain(|sheet| !matches!(sheet, Sheet::AddKin(_) | Sheet::Reach(_)));
+            self.change_person(Person::default());
+            self.circle.who_open = true;
+        } else if let Some(index) = pressed {
+            let person = if to == ME { Person { who: KIN[index].to_owned(), ..Person::default() } } else {
+                // Beside a daughter, a son is a grandson.
+                let who = known_through(&Family::of(&self.circle.people), to, KIN[index]).unwrap_or_default().to_owned();
+                Person { who, ties: vec![Tie { to, how: KIN[index].to_lowercase() }], ..Person::default() }
+            };
             self.sheets.retain(|sheet| !matches!(sheet, Sheet::AddKin(_) | Sheet::Reach(_)));
             self.change_person(person);
         }
-        widgets::words(ui, &look, if to == ME { "For a grandchild, press your son or daughter on the tree, then Add their family." } else { "You can add somebody who has died as well. They are shown only on the tree." });
+        widgets::words(ui, &look, if to == ME { "Press Somebody else for a grandchild, an aunt, a cousin and so on." } else { "You can add somebody who has died as well. They are shown only on the tree." });
     }
 
     /// Every family among the contacts, once each.

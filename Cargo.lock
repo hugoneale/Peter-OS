@@ -1010,7 +1010,7 @@ checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
 
 [[package]]
 name = "companion_ai"
-version = "0.17.2"
+version = "0.17.3"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1025,7 +1025,7 @@ dependencies = [
 
 [[package]]
 name = "companion_browser"
-version = "0.17.2"
+version = "0.17.3"
 dependencies = [
  "base64 0.22.1",
  "companion_core",
@@ -1042,7 +1042,7 @@ dependencies = [
 
 [[package]]
 name = "companion_core"
-version = "0.17.2"
+version = "0.17.3"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -1058,7 +1058,7 @@ dependencies = [
 
 [[package]]
 name = "companion_feeds"
-version = "0.17.2"
+version = "0.17.3"
 dependencies = [
  "chrono",
  "companion_core",
@@ -1070,7 +1070,7 @@ dependencies = [
 
 [[package]]
 name = "companion_mail"
-version = "0.17.2"
+version = "0.17.3"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1094,7 +1094,7 @@ dependencies = [
 
 [[package]]
 name = "companion_map"
-version = "0.17.2"
+version = "0.17.3"
 dependencies = [
  "companion_core",
  "flate2",
@@ -1103,7 +1103,7 @@ dependencies = [
 
 [[package]]
 name = "companion_office"
-version = "0.17.2"
+version = "0.17.3"
 dependencies = [
  "companion_core",
  "libc",
@@ -1112,7 +1112,7 @@ dependencies = [
 
 [[package]]
 name = "companion_paper"
-version = "0.17.2"
+version = "0.17.3"
 dependencies = [
  "crc32fast",
  "image",
@@ -1126,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "companion_platform"
-version = "0.17.2"
+version = "0.17.3"
 dependencies = [
  "rustix 1.1.7",
  "serde",
@@ -1136,7 +1136,7 @@ dependencies = [
 
 [[package]]
 name = "companion_player"
-version = "0.17.2"
+version = "0.17.3"
 dependencies = [
  "companion_core",
  "gstreamer",
@@ -1151,7 +1151,7 @@ dependencies = [
 
 [[package]]
 name = "companion_sense"
-version = "0.17.2"
+version = "0.17.3"
 dependencies = [
  "chrono",
  "serde",
@@ -1159,7 +1159,7 @@ dependencies = [
 
 [[package]]
 name = "companion_shell"
-version = "0.17.2"
+version = "0.17.3"
 dependencies = [
  "ab_glyph",
  "bytemuck",
@@ -1187,7 +1187,7 @@ dependencies = [
 
 [[package]]
 name = "companion_voice"
-version = "0.17.2"
+version = "0.17.3"
 dependencies = [
  "bzip2 0.6.1",
  "cpal",

@@ -60,6 +60,8 @@ pub enum Sheet {
     Person,
     /// How the person in the form is related to somebody else.
     Relate,
+    /// Whose child, parent or partner the person in the form is.
+    Whose,
     /// Who something in the calendar is with.
     With,
     /// One person, and how to reach them.
@@ -175,6 +177,7 @@ impl App {
             Sheet::Reminder(..) => ("A reminder for you".into(), 760.0),
             Sheet::Story => ("News".into(), 860.0),
             Sheet::Person => (if self.circle.form.id == 0 { "Add somebody".into() } else { format!("Change {}", self.circle.form.first_name()) }, 900.0),
+            Sheet::Whose => (self.whose_question().unwrap_or_default(), 860.0),
             Sheet::Relate => ("How are they related?".into(), 860.0),
             Sheet::With => ("Who is it with?".into(), 860.0),
             Sheet::Reach(id) => (self.circle.people.get(id).map_or_else(String::new, |person| person.name.clone()), 860.0),
@@ -307,6 +310,7 @@ impl App {
             Sheet::CheckEvent => self.check_event_sheet(ui),
             Sheet::SaidBefore => self.said_before_sheet(ui),
             Sheet::Person => self.person_sheet(ui),
+            Sheet::Whose => self.whose_sheet(ui),
             Sheet::Relate => self.relate_sheet(ui),
             Sheet::With => self.with_sheet(ui),
             Sheet::Reach(id) => self.reach_sheet(ui, id),

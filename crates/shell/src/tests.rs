@@ -1781,7 +1781,15 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         let john = app.circle.people.0.iter().find(|person| person.gone).cloned().unwrap_or_default();
         app.change_person(john);
     })));
-    for sheet in [Sheet::AddKin(companion_core::family::ME), Sheet::Families, Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::TryPaper, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Relate, Sheet::With, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Join, Sheet::Addon(companion_core::guides::Guide::Plants), Sheet::Jobs, Sheet::Recipe] {
+    for (name, open) in [("Sheet-Who-list", true), ("Sheet-Who-whose", false)] {
+        all.push((name.into(), Box::new(move |app, ctx| {
+            app.go(Page::People, ctx);
+            app.change_person(companion_core::people::Person { name: "Olivia Smith".into(), ..Default::default() });
+            app.choose_who("Granddaughter");
+            app.circle.who_open = open;
+        })));
+    }
+    for sheet in [Sheet::Whose, Sheet::AddKin(companion_core::family::ME), Sheet::Families, Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::TryPaper, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Relate, Sheet::With, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Join, Sheet::Addon(companion_core::guides::Guide::Plants), Sheet::Jobs, Sheet::Recipe] {
         all.push((format!("Sheet-{sheet:?}").replace(['(', ')'], ""), Box::new(move |app, ctx| {
             app.go(Page::Settings, ctx);
             app.open_sheet(sheet);
@@ -3253,7 +3261,8 @@ fn a_family_tree_is_looked_at_added_to_and_printed() {
     assert!(kept.living().all(|person| person.id != asha.id) && Family::of(&kept).near(asha.ties[0].to).parents == [asha.id]);
     // Whoever can't be placed is asked about.
     press(&mut h, "Where does Zoe belong?");
-    assert_eq!(h.state().sheets, [Sheet::Person, Sheet::Relate]);
+    assert_eq!(h.state().sheets, [Sheet::Person]);
+    assert!(h.query_by_label("Whose daughter is Zoe?").is_some());
     h.state_mut().close_sheets(&ctx);
     h.state_mut().circle.tree = Some(ME);
     settle(&mut h);
@@ -3264,6 +3273,83 @@ fn a_family_tree_is_looked_at_added_to_and_printed() {
     if let Ok(out) = std::env::var("SCREENS") {
         page.save(Path::new(&out).join("wall.png")).unwrap();
     }
+}
+
+#[test]
+fn who_somebody_is_comes_from_a_list_and_puts_them_on_the_tree() {
+    use crate::sheets::Sheet;
+    use companion_core::{family::{Family, ME}, people::{Person, Tie}};
+    use egui::{Key, accesskit::Role};
+    let computer = Computer::new(ready());
+    let mut h = computer.open_at([1280.0, 1100.0], false);
+    let ctx = h.ctx.clone();
+    for (name, who) in [("Anna Smith", "Daughter"), ("Bill", "Window cleaner"), ("Susan", "My sister")] {
+        h.state_mut().circle.people.keep(Person { name: name.into(), who: who.into(), ..Default::default() });
+    }
+    let id = |h: &Harness<'_, App>, name: &str| h.state().circle.people.0.iter().find(|person| person.name == name).unwrap().id;
+    let pick = |h: &mut Harness<'_, App>, name: &str| {
+        h.get_by_role_and_label(Role::RadioButton, name).click();
+        settle(h);
+    };
+    press(&mut h, "Contacts");
+    press(&mut h, "Add somebody");
+    h.state_mut().circle.form.name = "Tom".into();
+    // All of it with the keyboard.
+    h.get_by_role_and_label(Role::ComboBox, "Who they are to you").focus();
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert!(h.get_by_role_and_label(Role::RadioButton, "Husband").is_focused());
+    // Escape closes the list, and not the form.
+    h.key_press(Key::Escape);
+    settle(&mut h);
+    assert!(!h.state().circle.who_open && h.state().sheets == [Sheet::Person]);
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    h.key_press(Key::ArrowRight);
+    settle(&mut h);
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert_eq!(h.state().circle.form.who, "Wife");
+    let shown = h.get_by_role_and_label(Role::ComboBox, "Who they are to you");
+    assert!(shown.is_focused() && shown.value().as_deref() == Some("Wife"));
+    // There is one daughter, so a grandson is hers unless it is changed.
+    h.state_mut().circle.who_open = true;
+    settle(&mut h);
+    pick(&mut h, "Grandson");
+    assert!(h.query_by_label("Whose son is Tom?").is_some());
+    let anna = id(&h, "Anna Smith");
+    assert_eq!(h.state().circle.form.ties, [Tie { to: anna, how: "son".into() }]);
+    h.state_mut().circle.who_open = true;
+    settle(&mut h);
+    pick(&mut h, "Granddaughter");
+    assert_eq!(h.state().circle.form.ties, [Tie { to: anna, how: "daughter".into() }]);
+    // A friend is nobody's daughter just because the wrong one was pressed first.
+    h.state_mut().choose_who("Friend");
+    assert!(h.state().circle.form.ties.is_empty());
+    h.state_mut().choose_who("Grandson");
+    settle(&mut h);
+    press(&mut h, "Save");
+    let tom = id(&h, "Tom");
+    assert_eq!(Family::of(&h.state().circle.people).near(anna).children, [tom]);
+    // An uncle, when no parent is in the contacts yet, is asked about from all of them.
+    press(&mut h, "Add somebody");
+    h.state_mut().circle.form.name = "Joe".into();
+    h.state_mut().choose_who("Uncle");
+    settle(&mut h);
+    press(&mut h, "Choose from my contacts");
+    assert_eq!(h.state().sheets, [Sheet::Person, Sheet::Whose]);
+    h.state_mut().close_sheets(&ctx);
+    // What was typed before there was a list stays, and still counts.
+    for (name, typed) in [("Bill", "Window cleaner"), ("Susan", "My sister")] {
+        let person = h.state().circle.people.get(id(&h, name)).unwrap().clone();
+        h.state_mut().change_person(person);
+        settle(&mut h);
+        assert!(h.query_by_role_and_label(Role::TextInput, "Type who they are, such as window cleaner").is_some());
+        press(&mut h, "Save");
+        assert_eq!(h.state().circle.people.get(id(&h, name)).unwrap().who, typed);
+    }
+    assert_eq!(Family::of(&h.state().circle.people).near(ME).siblings, [id(&h, "Susan")]);
 }
 
 #[test]
