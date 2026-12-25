@@ -1,5 +1,6 @@
 //! Appointments, birthdays and medicine, and when to give a reminder.
 
+use crate::people::People;
 use chrono::{Datelike, Days, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -112,6 +113,12 @@ pub struct Event {
     /// Days it was taken out of, when only that one was removed.
     #[serde(default)]
     pub not_on: BTreeSet<NaiveDate>,
+    /// The contact whose birthday it is. It follows what is kept about them.
+    #[serde(default)]
+    pub birthday_of: Option<u64>,
+    /// The contacts it is with.
+    #[serde(default)]
+    pub with: Vec<u64>,
 }
 
 /// Things without a time are mentioned in the morning.
@@ -119,7 +126,7 @@ const MORNING: NaiveTime = NaiveTime::from_hms_opt(9, 0, 0).unwrap();
 
 impl Event {
     pub fn new(date: NaiveDate) -> Self {
-        Self { id: 0, sort: Sort::default(), title: String::new(), date, time: None, repeat: Repeat::Never, warn: Warn::default(), note: String::new(), done: BTreeSet::new(), not_on: BTreeSet::new() }
+        Self { id: 0, sort: Sort::default(), title: String::new(), date, time: None, repeat: Repeat::Never, warn: Warn::default(), note: String::new(), done: BTreeSet::new(), not_on: BTreeSet::new(), birthday_of: None, with: Vec::new() }
     }
 
     pub fn is_on(&self, date: NaiveDate) -> bool {
@@ -197,6 +204,37 @@ impl Calendar {
     pub fn remove(&mut self, id: u64) {
         self.events.retain(|event| event.id != id);
         self.later.retain(|later| later.0 != id);
+    }
+
+    /// Puts the birthdays of the contacts in, and takes out those of anybody who
+    /// has gone. One that was typed in before is used, and not put in twice.
+    /// Returns whether anything changed.
+    pub fn follow(&mut self, people: &People) -> bool {
+        let before = self.events.clone();
+        for person in &people.0 {
+            let Some((born, first)) = person.born.and_then(|born| Some((born, born.first()?))) else { continue };
+            let named = |event: &Event| {
+                let title = crate::intent::words(&event.title);
+                let name = crate::intent::words(person.first_name());
+                !name.is_empty() && name.iter().all(|name| title.iter().any(|word| word.trim_end_matches("'s").trim_end_matches("’s") == name))
+            };
+            let same_day = |event: &Event| (event.date.day(), event.date.month()) == (born.day, born.month);
+            let at = self.events.iter().position(|event| event.birthday_of == Some(person.id)).or_else(|| self.events.iter().position(|event| event.birthday_of.is_none() && event.sort == Sort::Birthday && same_day(event) && named(event)));
+            let mut event = at.map_or_else(|| Event { sort: Sort::Birthday, repeat: Repeat::Yearly, warn: Warn::DayBefore, ..Event::new(first) }, |at| self.events[at].clone());
+            if !same_day(&event) {
+                event.done.clear();
+                event.not_on.clear();
+            }
+            event.title = format!("{}'s birthday", person.name);
+            (event.date, event.repeat, event.birthday_of) = (first, Repeat::Yearly, Some(person.id));
+            self.keep(event);
+        }
+        let gone: Vec<u64> = self.events.iter().filter(|event| event.birthday_of.is_some_and(|id| people.get(id).is_none_or(|person| person.born.is_none()))).map(|event| event.id).collect();
+        gone.into_iter().for_each(|id| self.remove(id));
+        for event in &mut self.events {
+            event.with.retain(|id| people.get(*id).is_some());
+        }
+        self.events != before
     }
 
     pub fn get(&self, id: u64) -> Option<&Event> {
@@ -285,7 +323,7 @@ pub fn read_time(typed: &str) -> Option<NaiveTime> {
 }
 
 const DAYS: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
-const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+pub(crate) const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
 /// Reads "remind me to ring Susan tomorrow at 3" or "dentist on Tuesday 2:30pm".
 /// Whatever is not a day or a time is what it is about. The user always sees
@@ -502,5 +540,29 @@ mod tests {
         let one = read("Eye test 14/1 half past ten");
         assert_eq!((one.date, one.title.as_str(), one.time), (day(2027, 1, 14), "Eye test", Some(time(10, 30))));
         assert!(super::read("dentist", today).is_none() && super::read("remind me tomorrow", today).is_none());
+    }
+
+    #[test]
+    fn birthdays_follow_the_contacts() {
+        use crate::people::{Born, Person};
+        let mut calendar = Calendar::default();
+        // Typed in before there were contacts, with a reminder of the user's own.
+        let typed = calendar.keep(Event { title: "Susan's birthday".into(), sort: Sort::Birthday, repeat: Repeat::Yearly, warn: Warn::AtTheTime, ..Event::new(day(2027, 3, 5)) });
+        let mut people = People::default();
+        let susan = people.keep(Person { name: "Susan Hill".into(), born: Some(Born { day: 5, month: 3, year: Some(1950) }), ..Person::default() });
+        let tom = people.keep(Person { name: "Tom".into(), born: Some(Born { day: 29, month: 2, year: None }), ..Person::default() });
+        assert!(calendar.follow(&people) && !calendar.follow(&people));
+        assert_eq!(calendar.events.len(), 2);
+        let hers = calendar.get(typed).unwrap();
+        assert_eq!((hers.title.as_str(), hers.warn, hers.birthday_of), ("Susan Hill's birthday", Warn::AtTheTime, Some(susan)));
+        assert_eq!(calendar.on(day(2027, 2, 28))[0].title, "Tom's birthday");
+        // A change of day moves it, and somebody who goes takes it with them.
+        people.keep(Person { born: Some(Born { day: 6, month: 3, year: Some(1950) }), ..people.get(susan).unwrap().clone() });
+        let lunch = calendar.keep(Event { title: "Lunch".into(), with: vec![susan, tom], ..Event::new(day(2027, 1, 1)) });
+        calendar.follow(&people);
+        assert!(calendar.on(day(2027, 3, 5)).is_empty() && calendar.on(day(2027, 3, 6)).len() == 1);
+        people.remove(tom);
+        calendar.follow(&people);
+        assert_eq!((calendar.events.len(), &calendar.get(lunch).unwrap().with), (2, &vec![susan]));
     }
 }

@@ -169,7 +169,7 @@ impl App {
             if all.chars().count() > 20 { brief(&event.title) } else { all }
         });
         let next = coming.unwrap_or_else(|| "What is coming up".into());
-        let names: Vec<&str> = self.circle.people.0.iter().filter_map(|person| person.name.split_whitespace().next()).take(3).collect();
+        let names: Vec<&str> = self.circle.people.0.iter().filter_map(|person| Some(person.first_name())).take(3).collect();
         let people = if names.is_empty() { "Family and friends".to_owned() } else { names.join(", ") };
         let hobby = self.hobby_said();
         let playing = brief(&self.player_about());
@@ -177,14 +177,14 @@ impl App {
             Tile { icon: Some(Icon::Weather), title: "Weather", about: &weather, kind: Kind::Open },
             Tile { icon: Some(Icon::News), title: "News", about: &headline, kind: Kind::Open },
             Tile { icon: Some(Icon::Calendar), title: "Calendar", about: &next, kind: Kind::Open },
-            Tile { icon: Some(Icon::People), title: "My people", about: &people, kind: Kind::Open },
+            Tile { icon: Some(Icon::People), title: "Contacts", about: &people, kind: Kind::Open },
             Tile { icon: Some(Icon::Music), title: "Music", about: &playing, kind: Kind::Open },
             Tile { icon: Some(Icon::Dice), title: "Games", about: self.games_said(), kind: Kind::Open },
             Tile { icon: Some(Icon::Leaf), title: "Hobbies", about: &hobby, kind: Kind::Open },
             Tile { icon: Some(Icon::Shield), title: "Is this a scam?", about: "Check a message", kind: Kind::Open },
         ];
         if let Some(index) = layout::apps(ui, &look, &tiles, (layout::room_left(ui, 146.0 * look.scale) / 2.0 - 10.0).clamp(0.0, 124.0)) {
-            let page = crate::app::MORE.get(index).map_or(Page::Scam, |more| more.1);
+            let page = [Page::Weather, Page::News, Page::Calendar, Page::People, Page::Player, Page::Games, Page::Hobbies, Page::Scam][index];
             self.go(page, ctx);
             self.say(format!("This is {}.", crate::app::page_name(page)));
         }

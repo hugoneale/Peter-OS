@@ -128,6 +128,9 @@ pub fn understand(text: &str, today: NaiveDate) -> Intent {
     if says(&["normal windows", "normal desktop", "usual desktop", "back to windows", "return to windows", "windows desktop", "close companion", "exit companion"]) {
         return Intent::ReturnToWindows;
     }
+    if says(&["address book", "phone book", "my contacts"]) && words.len() <= 6 {
+        return Intent::Go(Page::People);
+    }
     let sound = |phrases: &[&str]| says(phrases) && words.len() <= 7;
     if sound(&["louder", "turn it up", "turn up the sound", "turn the sound up", "turn up the volume", "turn the volume up", "volume up", "can't hear you", "can't hear it", "too quiet"]) {
         return Intent::Sound(Sound::Louder);
@@ -321,7 +324,7 @@ fn page_named(words: &[String]) -> Option<Page> {
             "calendar" | "diary" | "appointment" | "appointments" | "reminder" | "reminders" | "birthday" | "birthdays" => Page::Calendar,
             "news" | "headlines" => Page::News,
             "hobbies" | "hobby" | "guide" | "guides" | "store" => Page::Hobbies,
-            "people" | "family" | "friends" | "helper" | "helpers" => Page::People,
+            "contacts" | "people" | "family" | "friends" | "helper" | "helpers" => Page::People,
             _ => return None,
         })
     })

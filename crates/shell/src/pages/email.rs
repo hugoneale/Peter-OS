@@ -101,6 +101,8 @@ enum Do {
     Scam,
     Calendar,
     More,
+    /// Puts whoever sent it in the contacts, or opens their page.
+    Contact,
     Link(String),
     Open(usize),
     Save(usize),
@@ -594,8 +596,8 @@ impl App {
         });
         let from = if message.from.name.is_empty() { message.from.address.clone() } else { format!("{} ({})", message.from.name, message.from.address) };
         // Only people already in the user's own list are said to be known.
-        let known = self.circle.people.0.iter().any(|person| person.email.trim().eq_ignore_ascii_case(message.from.address.trim()) && !person.email.trim().is_empty());
-        widgets::ink(ui, &look, &format!("From {from}{}", if known { ", one of your people" } else { "" }), 18.0, false);
+        let known = self.circle.people.with_email(&message.from.address).is_some();
+        widgets::ink(ui, &look, &format!("From {from}{}", if known { ", in your contacts" } else { "" }), 18.0, false);
         let list = |people: &[companion_mail::Person]| people.iter().map(|person| person.shown().to_owned()).collect::<Vec<_>>().join(", ");
         let mut to = list(&message.to);
         if !message.cc.is_empty() {
@@ -703,6 +705,11 @@ impl App {
         if many {
             all.insert(0, (tile(Icon::Mail, "Answer everyone", "All the people it was sent to"), Some(Do::ReplyAll)));
         }
+        let sender = self.email.reading.as_ref().and_then(|reading| reading.message.as_ref()).map(|message| message.from.clone());
+        if let Some(sender) = sender.filter(|sender| self.email.account(&sender.address).is_none()) {
+            let known = self.circle.people.with_email(&sender.address).is_some();
+            all.push((tile(Icon::People, if known { "See them in Contacts" } else { "Add to my contacts" }, if known { "Their number and address" } else { "To find who sent it again" }), Some(Do::Contact)));
+        }
         all.push((tile(Icon::Folder, "Move to a folder", "To keep it somewhere else"), None));
         if kind == Folder::Spam {
             all.push((tile(Icon::Tick, "This is not spam", "Puts it in your Inbox"), Some(Do::NotSpam)));
@@ -766,6 +773,13 @@ impl App {
                 }
                 self.open_sheet(Sheet::EmailMore);
             }
+            Do::Contact => {
+                let Some(from) = self.email.reading.as_ref().and_then(|reading| reading.message.as_ref()).map(|message| message.from.clone()) else { return };
+                match self.circle.people.with_email(&from.address).map(|person| person.id) {
+                    Some(id) => self.open_sheet(Sheet::Reach(id)),
+                    None => self.change_person(companion_core::people::Person { name: from.name, email: from.address, ..Default::default() }),
+                }
+            }
             Do::Calendar => {
                 let Some(message) = self.email.reading.as_ref().and_then(|reading| reading.message.as_ref()) else { return };
                 let title = if message.subject.trim().is_empty() { format!("Email from {}", message.from.shown()) } else { message.subject.trim().to_owned() };
@@ -802,7 +816,7 @@ impl App {
         let width = ui.available_width();
         let sending = self.email.sending.is_some();
         let accounts: Vec<(String, String)> = self.email.accounts().iter().map(|account| (account.address.clone(), account.label.clone())).collect();
-        let people = self.email.people().to_vec();
+        let people = self.email_people();
         let Some(writing) = &mut self.email.writing else { return };
         if writing.choosing {
             return self.choose_file(ui);
@@ -1170,8 +1184,10 @@ fn suggestions(ui: &mut Ui, look: &Look, people: &[companion_mail::Person], to: 
     let mut chosen = None;
     if !found.is_empty() {
         ui.horizontal_wrapped(|ui| {
-            for person in found {
-                let shown = widgets::small(ui, look, person.shown(), look.surface, look.ink);
+            for person in &found {
+                // Somebody with two addresses goes by the address.
+                let twice = found.iter().filter(|other| other.name == person.name).count() > 1;
+                let shown = widgets::small(ui, look, if twice { &person.address } else { person.shown() }, look.surface, look.ink);
                 ui.ctx().accesskit_node_builder(shown.id, |node| node.set_label(format!("Send to {}", person.typed())));
                 if shown.clicked() {
                     chosen = Some(person.typed());

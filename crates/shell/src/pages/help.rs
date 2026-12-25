@@ -134,7 +134,7 @@ impl App {
             Page::Scam => ("Here you can check anything that worries you.", "Say how it came, type what it says, and press Check it."),
             Page::Help => ("This is where you get help.", "Press What was I doing, or choose something to learn."),
             Page::Weather => ("This is your weather, and your own weather journal.", "Press a day to see more, or press My weather journal to write something down."),
-            Page::People => ("These are the people you trust.", "Press a name to call, write to or ask them for help."),
+            Page::People => ("These are your contacts: everybody you know.", "Press a name to see their number, or press Add somebody."),
             Page::Games => ("These are puzzles, made for you when you ask.", "Press one. You can leave it at any time and carry on later."),
             Page::Player => ("This is where your music and films are.", "Press one to play it. The large button in the middle stops and starts it."),
             Page::Hobbies => ("These are guides for plants, cooking and more.", "Press one to look inside."),

@@ -1295,7 +1295,7 @@ impl App {
             let ctx = ui.ctx().clone();
             self.open_companion(roomy, &ctx);
         }
-        let height = ((ui.available_height() - 24.0) / 11.0 - 4.0).clamp(34.0, 52.0);
+        let height = ((ui.available_height() - 24.0) / 12.0 - 4.0).clamp(34.0, 52.0);
         for (icon, page) in PLACES {
             self.place(ui, icon, page, height);
         }
@@ -1745,20 +1745,21 @@ impl eframe::App for App {
 }
 
 /// The list on the left, in the order it never changes from.
-pub const PLACES: [(Icon, Page); 9] = [
+pub const PLACES: [(Icon, Page); 10] = [
     (Icon::Home, Page::Home),
     (Icon::Globe, Page::Internet),
     (Icon::Money, Page::Money),
     (Icon::Document, Page::Documents),
     (Icon::Photo, Page::Photos),
     (Icon::Mail, Page::Email),
+    (Icon::People, Page::People),
     (Icon::Folder, Page::Files),
     (Icon::Help, Page::Help),
     (Icon::Settings, Page::Settings),
 ];
 
 /// Reached from Home, so that the list on the left stays short.
-pub const MORE: [(Icon, Page); 7] = [(Icon::Weather, Page::Weather), (Icon::News, Page::News), (Icon::Calendar, Page::Calendar), (Icon::People, Page::People), (Icon::Music, Page::Player), (Icon::Dice, Page::Games), (Icon::Leaf, Page::Hobbies)];
+pub const MORE: [(Icon, Page); 6] = [(Icon::Weather, Page::Weather), (Icon::News, Page::News), (Icon::Calendar, Page::Calendar), (Icon::Music, Page::Player), (Icon::Dice, Page::Games), (Icon::Leaf, Page::Hobbies)];
 
 /// Strong enough for a warning, and dark words on it stay above 12 to 1.
 const YELLOW: Color32 = Color32::from_rgb(255, 214, 72);
@@ -1780,7 +1781,7 @@ pub fn page_name(page: Page) -> &'static str {
         Page::Weather => "Weather",
         Page::News => "News",
         Page::Calendar => "Calendar",
-        Page::People => "My people",
+        Page::People => "Contacts",
         Page::Hobbies => "Hobbies",
         Page::Player => "Music and films",
         Page::Games => "Games",

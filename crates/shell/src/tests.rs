@@ -15,8 +15,8 @@ use egui_kittest::{
 };
 use std::{fs, path::Path, time::Duration};
 
-const PLACES: [&str; 11] = [
-    "Home", "Internet", "My Money", "Documents", "Pictures", "Email", "My Files", "Help", "Settings",
+const PLACES: [&str; 12] = [
+    "Home", "Internet", "My Money", "Documents", "Pictures", "Email", "Contacts", "My Files", "Help", "Settings",
     companion_platform::LEAVE_BUTTON, "Turn off",
 ];
 
@@ -106,7 +106,7 @@ fn navigation_never_moves() {
         let at_first = places(&harness);
         assert!(at_first.iter().all(|rect| rect.bottom() <= 760.0 && rect.height() >= 36.0), "{profile:?}: {at_first:?}");
         assert!(at_first.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()), "{profile:?}: {at_first:?}");
-        for name in &PLACES[..9] {
+        for name in &PLACES[..10] {
             press(&mut harness, name);
             assert_eq!(places(&harness), at_first, "{profile:?} on {name}");
             // The assistant stays along the bottom, and the page keeps its room.
@@ -120,7 +120,7 @@ fn navigation_never_moves() {
 fn normal_windows_is_two_presses_from_every_screen() {
     let computer = Computer::new(ready());
     let mut harness = computer.open();
-    for name in &PLACES[..9] {
+    for name in &PLACES[..10] {
         press(&mut harness, name);
         press(&mut harness, companion_platform::LEAVE_BUTTON);
         press(&mut harness, "Stay here");
@@ -382,7 +382,7 @@ fn private_web_pages_need_a_yes_and_no_page_is_offered_when_turned_off() {
 fn every_button_has_a_name() {
     let computer = Computer::new(ready());
     let mut harness = computer.open();
-    for name in &PLACES[..9] {
+    for name in &PLACES[..10] {
         press(&mut harness, name);
         for node in harness.query_all_by(|node| node.role() == egui::accesskit::Role::Button) {
             use egui_kittest::kittest::NodeT;
@@ -592,7 +592,7 @@ fn pictures_of_every_screen() {
         ledger.add(day, "Groceries", 5_215, Direction::Out);
         ledger.set_budget(Some(60_000));
         assert!(harness.state_mut().money_changed());
-        for name in &PLACES[..9] {
+        for name in &PLACES[..10] {
             press(&mut harness, name);
             for _ in 0..30 {
                 std::thread::sleep(Duration::from_millis(10));
@@ -1698,7 +1698,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         app.ask = "Write a let".into();
         crate::typing::open(ctx, "Search your files and the internet, or tell me what to do");
     })));
-    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::TryPaper, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Join, Sheet::Addon(companion_core::guides::Guide::Plants), Sheet::Jobs, Sheet::Recipe] {
+    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::TryPaper, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Relate, Sheet::With, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Join, Sheet::Addon(companion_core::guides::Guide::Plants), Sheet::Jobs, Sheet::Recipe] {
         all.push((format!("Sheet-{sheet:?}").replace(['(', ')'], ""), Box::new(move |app, ctx| {
             app.go(Page::Settings, ctx);
             app.open_sheet(sheet);
@@ -2746,11 +2746,15 @@ fn some_money(app: &mut App) {
 }
 
 fn some_people(app: &mut App) {
-    use companion_core::people::Person;
+    use companion_core::people::{Born, Person, Tie};
     use companion_platform::{Network, Online};
     if app.circle.people.0.is_empty() {
-        app.circle.people.keep(Person { name: "Anna Smith".into(), who: "Daughter".into(), phone: "01632 960 118".into(), email: "anna@garden.test".into(), room: "https://meet.google.com/abc-defg-hij".into(), helper: true, ..Person::default() });
+        app.circle.people.keep(Person { name: "Anna Smith".into(), who: "Daughter".into(), mobile: "07700900118".into(), phone: "01632 960 118".into(), email: "anna@garden.test".into(), more_emails: vec!["anna.smith@surgery-reception.test".into()], address: "14 Mill Lane, Norwich, NR1 2AB".into(), born: Some(Born { day: 5, month: 3, year: Some(1968) }), room: "https://meet.google.com/abc-defg-hij".into(), helper: true, ..Person::default() });
         app.circle.people.keep(Person { name: "George".into(), who: "Next door".into(), phone: "01632 960 204".into(), ..Person::default() });
+        for (name, who, mobile, born) in [("Tom Smith", "Grandson", "07700 900 341", Some(Born { day: 28, month: 12, year: Some(2008) })), ("Dr Okafor", "Doctor", "", None), ("Mrs Patel", "Friend from church", "07700 900 522", None), ("Susan Hill", "Sister", "07700 900 610", Some(Born { day: 14, month: 6, year: None })), ("Michael", "Son-in-law", "07700 900 777", None), ("Joan Whitby", "Friend", "", None), ("Bill Archer", "Gardener", "07700 900 808", None), ("Library", "", "", None), ("Pauline", "Hairdresser", "07700 900 900", None)] {
+            app.circle.people.keep(Person { name: name.into(), who: who.into(), mobile: mobile.into(), phone: if mobile.is_empty() { "01632 960 700".into() } else { String::new() }, born, ties: if name == "Tom Smith" { vec![Tie { to: 1, how: "son".into() }] } else { Vec::new() }, ..Person::default() });
+        }
+        app.days.all.follow(&app.circle.people);
     }
     let network = |name: &str, strength, needs_password, known, here, needs_helper| Network { name: name.into(), strength, needs_password, known, here, needs_helper };
     app.around.found = vec![network("Home Hub", 82, true, true, true, false), network("New Box", 61, true, false, false, false), network("Village Hall", 45, false, false, false, false), network("University", 30, true, false, false, true)];
@@ -2761,12 +2765,13 @@ fn some_people(app: &mut App) {
 #[test]
 fn people_are_added_reached_and_asked_for_help() {
     let computer = Computer::new(ready());
-    let mut h = computer.open();
-    press(&mut h, "My people. Family and friends");
+    let mut h = computer.open_at([1280.0, 1100.0], false);
+    press(&mut h, "Contacts. Family and friends");
     press(&mut h, "Add somebody");
     press(&mut h, "Save");
     assert!(h.query_by_label("Please type their name.").is_some());
     h.state_mut().circle.form = companion_core::people::Person { name: "Anna Smith".into(), phone: "01632 960 118".into(), email: "anna@garden.test".into(), room: "example.com/room".into(), helper: true, ..Default::default() };
+    settle(&mut h);
     press(&mut h, "Save");
     assert!(h.query_by_label_contains("I don't know that video service").is_some());
     h.state_mut().circle.form.room = "meet.google.com/abc-defg-hij".into();
@@ -2778,8 +2783,10 @@ fn people_are_added_reached_and_asked_for_help() {
     let ctx = h.ctx.clone();
     h.state_mut().carry_out(companion_core::intent::understand("ring Anna", companion_core::intent::today()), &ctx);
     settle(&mut h);
-    assert!(h.query_by_label("Phone number 01632 960 118").is_some());
-    press(&mut h, "Ask Anna for help");
+    assert!(h.query_all_by_label("Home phone 01632 960 118").next().is_some());
+    // The same button is on the page behind the pop-up.
+    h.query_all_by_label("Ask Anna for help").last().unwrap().click();
+    settle(&mut h);
     press(&mut h, "The printer is not working");
     assert!(h.state().facts().iter().any(|fact| fact.starts_with("Companion ")));
     press(&mut h, "Write to Anna");
@@ -2788,6 +2795,93 @@ fn people_are_added_reached_and_asked_for_help() {
     // Nothing but a known video service gets the camera.
     h.state_mut().start_call("https://example.com/room", "Anna", &ctx);
     assert!(h.state().circle.calling().is_none() && h.state().caption().contains("camera"));
+}
+
+#[test]
+fn a_contact_is_found_written_to_and_has_a_birthday_in_the_calendar() {
+    use crate::sheets::Sheet;
+    use companion_core::{calendar::{Calendar, Sort}, intent::today, people::{People, Person}};
+    let computer = Computer::new(ready());
+    // Tall enough for a whole form, because the presses here don't wait for scrolling.
+    let mut h = computer.open_at([1280.0, 1100.0], false);
+    let ctx = h.ctx.clone();
+    press(&mut h, "Contacts");
+    press(&mut h, "Add somebody");
+    let soon = today() + chrono::Duration::days(3);
+    h.state_mut().circle.form = Person { name: "Anna Smith".into(), who: "Daughter".into(), mobile: "07700900118".into(), email: "anna@garden.test".into(), address: "14 Mill Lane, Norwich".into(), ..Default::default() };
+    h.state_mut().circle.born = "the fifth".into();
+    press(&mut h, "Save");
+    assert!(h.query_by_label_contains("I don't know that birthday").is_some());
+    h.state_mut().circle.born = format!("{} 1960", soon.format("%-d %B"));
+    press(&mut h, "Save");
+    assert!(h.state().sheets.is_empty(), "{:?} {}", h.state().circle.wrong, h.state().caption());
+    // It is in the calendar by itself, with a reminder the day before.
+    let event = h.state().days.all.on(soon)[0].clone();
+    assert_eq!((event.title.as_str(), event.sort), ("Anna Smith's birthday", Sort::Birthday));
+    assert_eq!(h.state().turning(&event, soon).unwrap(), format!("Turning {}", chrono::Datelike::year(&soon) - 1960));
+    // Tom is her son, which is seen on her page too.
+    press(&mut h, "Add somebody");
+    h.state_mut().circle.form.name = "Tom".into();
+    press(&mut h, "Related to somebody else here");
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "Son").click();
+    settle(&mut h);
+    press(&mut h, "Anna Smith. Daughter");
+    press(&mut h, "Save");
+    press(&mut h, "Open Anna Smith. Daughter, 07700 900 118");
+    assert!(h.query_by_label("Mobile phone 07700 900 118").is_some() && h.query_by_label("Address 14 Mill Lane, Norwich").is_some());
+    press(&mut h, "Tom is Anna's son");
+    assert_eq!(h.state().circle.open, Some(2));
+    // Typing narrows the list, by number as well.
+    h.state_mut().circle.sought = "0118".into();
+    settle(&mut h);
+    assert!(h.query_by_label("Open Tom. ").is_none() && h.query_by_label("Mobile phone 07700 900 118").is_some());
+    // Asked at Home, without any AI. "Lunch with Anna" is with Anna.
+    h.state_mut().search_everything("What is Anna's phone number?", &ctx);
+    settle(&mut h);
+    assert_eq!(h.state().sheets, [Sheet::Reach(1)]);
+    h.state_mut().search_everything("When is Anna's birthday?", &ctx);
+    assert!(h.state().caption().starts_with("Anna's birthday is on "), "{}", h.state().caption());
+    h.state_mut().add_event(companion_core::calendar::read("Lunch with Anna tomorrow at 1", today()).unwrap(), &ctx);
+    settle(&mut h);
+    assert!(h.query_by_label("Anna: take out").is_some());
+    press(&mut h, "Save");
+    // The day of a birthday belongs to the contact, and the reminder to the calendar.
+    h.state_mut().days.day = soon;
+    settle(&mut h);
+    press(&mut h, &format!("Open Anna Smith's birthday. Turning {}", chrono::Datelike::year(&soon) - 1960));
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "At the time").click();
+    settle(&mut h);
+    press(&mut h, "Save");
+    assert_eq!(h.state().days.day, soon);
+    // She is offered when an email is written.
+    assert_eq!(h.state().email_people().iter().map(|person| person.typed()).collect::<Vec<_>>(), ["Anna Smith <anna@garden.test>"]);
+    let (people, calendar): (People, Calendar) = (h.state().store.load("people").0, h.state().store.load("calendar").0);
+    assert_eq!((people.0.len(), calendar.events.len(), &calendar.events[1].with), (2, 2, &vec![1]));
+    h.state_mut().forget_person(1, &ctx);
+    assert!(h.state().days.all.on(soon).is_empty() && h.state().days.all.events[0].with.is_empty());
+}
+
+#[test]
+fn whoever_sent_an_email_goes_in_the_contacts_and_is_written_to() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open_at([1280.0, 1100.0], false);
+    let ctx = h.ctx.clone();
+    h.state_mut().go(Page::Email, &ctx);
+    h.state_mut().pretend_to_have_email(true);
+    let from = h.state().email.reading.as_ref().unwrap().message.as_ref().unwrap().from.clone();
+    h.state_mut().open_sheet(crate::sheets::Sheet::EmailMore);
+    settle(&mut h);
+    press(&mut h, "Add to my contacts. To find who sent it again");
+    assert_eq!(h.state().circle.form.email, from.address);
+    h.state_mut().circle.form.name = "Walking group".into();
+    press(&mut h, "Save");
+    assert!(h.query_by_label_contains("in your contacts").is_some());
+    let person = h.state().circle.people.with_email(&from.address).unwrap().clone();
+    h.state_mut().write_to(&person, "", "Hello".into(), &ctx);
+    h.state_mut().pretend_to_have_email(false);
+    settle(&mut h);
+    let writing = h.state().email.writing.as_ref().expect("an email to them is ready");
+    assert_eq!((writing.draft.to.as_str(), writing.draft.body.as_str()), (from.address.as_str(), "Hello"));
 }
 
 #[test]

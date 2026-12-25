@@ -202,7 +202,7 @@ impl Look {
     /// red, green and blue colour blindness.
     pub fn menu_colour(&self, page: Page) -> Option<Color32> {
         let index = match page {
-            Page::Home | Page::Weather | Page::News | Page::Calendar | Page::People | Page::Hobbies | Page::Player | Page::Games => 0,
+            Page::Home | Page::Weather | Page::News | Page::Calendar | Page::Hobbies | Page::Player | Page::Games => 0,
             Page::Internet => 1,
             Page::Money => 2,
             Page::Documents | Page::Spreadsheets | Page::Presentations => 3,
@@ -211,18 +211,19 @@ impl Look {
             Page::Files => 6,
             Page::Help | Page::Scam => 7,
             Page::Settings => 8,
+            Page::People => 9,
         };
-        const PASTEL: [[u8; 3]; 9] = [
+        const PASTEL: [[u8; 3]; 10] = [
             [255, 214, 165], [168, 218, 240], [190, 230, 190], [203, 196, 245], [255, 240, 170],
-            [150, 225, 215], [238, 214, 190], [248, 196, 222], [184, 198, 214],
+            [150, 225, 215], [238, 214, 190], [248, 196, 222], [184, 198, 214], [255, 200, 180],
         ];
-        const BLUE_AND_YELLOW: [[u8; 3]; 9] = [
+        const BLUE_AND_YELLOW: [[u8; 3]; 10] = [
             [255, 226, 130], [160, 200, 245], [255, 240, 190], [120, 175, 235], [255, 214, 90],
-            [195, 220, 250], [255, 232, 160], [140, 190, 240], [222, 232, 245],
+            [195, 220, 250], [255, 232, 160], [140, 190, 240], [222, 232, 245], [130, 180, 235],
         ];
-        const PRINTED: [[u8; 3]; 9] = [
+        const PRINTED: [[u8; 3]; 10] = [
             [232, 190, 120], [168, 200, 208], [178, 202, 150], [200, 190, 214], [238, 216, 140],
-            [150, 200, 184], [222, 196, 164], [230, 178, 170], [196, 196, 184],
+            [150, 200, 184], [222, 196, 164], [230, 178, 170], [196, 196, 184], [236, 188, 156],
         ];
         let [r, g, b] = match self.menu {
             MenuColours::Pastel if self.paper => PRINTED[index],

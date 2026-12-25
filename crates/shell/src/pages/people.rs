@@ -1,27 +1,69 @@
-//! Family, friends and helpers: large tiles, and everything else in pop-ups.
+//! Contacts: a list like an address book, with one person's page beside it.
 
 use crate::{
     app::App,
     layout::{self, Kind, Tile},
     people::TROUBLES,
     sheets::Sheet,
+    theme::Look,
     widgets::{self, Icon, Style},
 };
-use companion_core::people::{Person, asking, room_service};
+use companion_core::{
+    calendar::{Event, day_said},
+    intent::today,
+    people::{Born, Person, asking, room_service, spaced},
+};
 use companion_platform as platform;
-use eframe::egui::{Role, Ui, WidgetInfo};
+use eframe::egui::{self, RichText, Role, Stroke, StrokeKind, Ui, WidgetInfo};
+
+/// The words that are offered for how two people are related.
+const HOWS: [&str; 12] = ["Husband", "Wife", "Partner", "Son", "Daughter", "Brother", "Sister", "Grandchild", "Friend", "Neighbour", "Carer", "Doctor"];
+
+fn who(person: &Person) -> String {
+    match (person.who.as_str(), person.helper) {
+        ("", true) => "Helps with the computer".to_owned(),
+        (who, true) => format!("{who}, helps with the computer"),
+        (who, false) => who.to_owned(),
+    }
+}
+
+/// What is under a name in the list: who they are, and the number to ring.
+fn about(person: &Person) -> String {
+    [person.who.clone(), spaced(person.number())].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", ")
+}
+
+/// Something about them in large writing, with what it is above it.
+fn large(ui: &mut Ui, look: &Look, what: &str, text: &str, size: f32) {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.label(RichText::new(what).font(look.text(18.0)).color(look.ink_soft));
+        // Never cut short: it goes on to another line.
+        let shown = ui.add(egui::Label::new(RichText::new(text).font(look.bold(size)).color(look.ink)).wrap());
+        shown.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{what} {text}")));
+    });
+}
+
+/// What was pressed on somebody's page.
+enum Act {
+    Write(String),
+    Call,
+    Waiting,
+    Help,
+    Plan,
+    Change,
+    Show(u64),
+}
 
 impl App {
     pub fn people_page(&mut self, ui: &mut Ui) {
         let look = self.look;
-        widgets::header(ui, &look, "My people", "Press a name to call, write or ask for help.", |ui| {
+        widgets::header(ui, &look, "Contacts", "Everybody you know, in one place.", |ui| {
             if widgets::small(ui, &look, "How this computer is", look.navigation, look.on_dark).clicked() {
                 self.open_sheet(Sheet::ForHelper);
             }
             if widgets::small_with(ui, &look, Some(Icon::Add), "Add somebody", look.accent, look.on_accent).clicked() {
-                self.circle.form = Person { helper: self.circle.people.helpers().next().is_none(), ..Person::default() };
-                self.circle.wrong = None;
-                self.open_sheet(Sheet::Person);
+                let person = self.new_person();
+                self.change_person(person);
             }
         });
         if let Some(name) = self.circle.calling().map(str::to_owned) {
@@ -33,56 +75,227 @@ impl App {
         }
         if self.circle.people.0.is_empty() {
             widgets::subheading(ui, &look, "Nobody is here yet");
-            return widgets::words(ui, &look, "Add your family, friends, and somebody who helps with the computer. Then you can call, write to them or ask for help with one press.");
+            return widgets::words(ui, &look, "Add your family, friends, doctor and anybody else. Then you can find their number, write to them or see their birthday with one press.");
         }
-        let count = self.circle.people.0.len();
-        let columns = layout::columns(ui.available_width(), 290.0 * look.scale, ui.spacing().item_spacing.x, count, 4);
-        let shown = columns * layout::rows_that_fit(ui, 86.0 * look.scale, 2, 60.0);
-        let pages = count.div_ceil(shown);
+        let width = ui.available_width() - 4.0;
+        if widgets::field(ui, &look, "Find somebody. Type part of a name, a number or a town", &mut self.circle.sought, width, true).changed() {
+            self.list_page = 0;
+        }
+        let sought = self.circle.sought.trim().to_owned();
+        let found: Vec<Person> = self.circle.people.0.iter().filter(|person| sought.is_empty() || person.matches(&sought)).cloned().collect();
+        if found.is_empty() {
+            widgets::subheading(ui, &look, "Nobody like that is in your contacts");
+            return widgets::words(ui, &look, "Try fewer letters, or press Add somebody.");
+        }
+        if ui.available_width() < 860.0 * look.scale {
+            if let Some(id) = self.contact_list(ui, &found, None) {
+                self.open_sheet(Sheet::Reach(id));
+            }
+            return;
+        }
+        // The list on one side and a page of the address book on the other.
+        let open = self.circle.open.filter(|id| found.iter().any(|person| person.id == *id)).unwrap_or(found[0].id);
+        let gap = ui.spacing().item_spacing.x;
+        let left = (ui.available_width() * 0.4).floor();
+        let right = ui.available_width() - left - gap;
+        let (mut pressed, mut act) = (None, None);
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(left);
+                pressed = self.contact_list(ui, &found, Some(open));
+            });
+            ui.vertical(|ui| {
+                ui.set_width(right);
+                widgets::panel(ui, &look, |ui| act = self.contact_card(ui, open, true));
+            });
+        });
+        if pressed.is_some() {
+            self.circle.open = pressed;
+        }
+        self.do_with_person(open, act, &ui.ctx().clone());
+    }
+
+    /// The names, with the first letters above them as in an address book.
+    fn contact_list(&mut self, ui: &mut Ui, found: &[Person], open: Option<u64>) -> Option<u64> {
+        let look = self.look;
+        let first = |person: &Person| person.name.chars().next().map(|letter| letter.to_uppercase().to_string()).unwrap_or_default();
+        let height = (47.0 * look.scale + 14.0).max(48.0);
+        let turner = 66.0 * look.scale;
+        let mut rows = layout::rows_that_fit(ui, height, 3, 0.0);
+        let mut jump = None;
+        if found.len() > rows {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                let mut last = String::new();
+                for (index, person) in found.iter().enumerate() {
+                    let letter = first(person);
+                    if letter != last {
+                        let shown = widgets::small(ui, &look, &letter, look.navigation, look.on_dark);
+                        ui.ctx().accesskit_node_builder(shown.id, |node| node.set_label(format!("Names beginning with {letter}")));
+                        if shown.clicked() {
+                            jump = Some(index);
+                        }
+                        last = letter;
+                    }
+                }
+            });
+            rows = layout::rows_that_fit(ui, height, 3, turner);
+        }
+        let pages = found.len().div_ceil(rows);
+        if let Some(index) = jump {
+            self.list_page = index / rows;
+        }
         self.list_page = self.list_page.min(pages - 1);
-        let start = self.list_page * shown;
-        let list = &self.circle.people.0[start..(start + shown).min(count)];
-        let abouts: Vec<String> = list
-            .iter()
-            .map(|person| match (person.who.as_str(), person.helper) {
-                ("", true) => "Helps with the computer".to_owned(),
-                (who, true) => format!("{who}, helps with the computer"),
-                (who, false) => who.to_owned(),
-            })
-            .collect();
-        let tiles: Vec<Tile> = list.iter().zip(&abouts).map(|(person, about)| Tile { icon: Some(if person.helper { Icon::Help } else { Icon::People }), title: &person.name, about, kind: Kind::Open }).collect();
-        if let Some(index) = layout::filled(ui, &look, 290.0, 4, &tiles, 60.0, 130.0) {
-            let id = self.circle.people.0[start + index].id;
-            self.open_sheet(Sheet::Reach(id));
+        let mut pressed = jump.map(|index| found[index].id).filter(|_| open.is_some());
+        for person in found.iter().skip(self.list_page * rows).take(rows) {
+            let shown = widgets::row_with(ui, &look, if person.helper { Icon::Help } else { Icon::People }, &person.name, &about(person), "Open", open.is_none());
+            if open == Some(person.id) {
+                ui.painter().rect_stroke(shown.rect, 9.0, Stroke::new(3.0, look.accent), StrokeKind::Inside);
+            }
+            if shown.clicked() {
+                pressed = Some(person.id);
+            }
         }
         layout::page_turner(ui, &look, &mut self.list_page, pages);
+        pressed
+    }
+
+    /// Everything about somebody, large enough to read while holding the telephone.
+    fn contact_card(&self, ui: &mut Ui, id: u64, named: bool) -> Option<Act> {
+        let look = self.look;
+        let person = self.circle.people.get(id)?;
+        let first = person.first_name();
+        let mut act = None;
+        if named {
+            widgets::ink(ui, &look, &person.name, 32.0, true);
+        }
+        let who = who(person);
+        if !who.is_empty() {
+            widgets::ink(ui, &look, &who, 21.0, false);
+        }
+        // Before everything else, so that they are never below the edge of the screen.
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+            if !person.email.is_empty() && widgets::small_with(ui, &look, Some(Icon::Mail), "Write an email", look.accent, look.on_accent).clicked() {
+                act = Some(Act::Write(person.email.clone()));
+            }
+            if widgets::small_with(ui, &look, Some(Icon::Calendar), "Plan something", look.navigation, look.on_dark).clicked() {
+                act = Some(Act::Plan);
+            }
+            if widgets::small(ui, &look, "Change this", look.navigation, look.on_dark).clicked() {
+                act = Some(Act::Change);
+            }
+            if person.helper && widgets::small_with(ui, &look, Some(Icon::Help), &format!("Ask {first} for help"), look.navigation, look.on_dark).clicked() {
+                act = Some(Act::Help);
+            }
+        });
+        let numbers: Vec<_> = [("Mobile phone", &person.mobile), ("Home phone", &person.phone)].into_iter().filter(|(_, number)| !number.is_empty()).collect();
+        layout::beside(ui, &look, 330.0, numbers.len(), |ui, index| large(ui, &look, numbers[index].0, &spaced(numbers[index].1), 42.0));
+        let many = person.emails().count() > 1;
+        for (index, email) in person.emails().enumerate() {
+            large(ui, &look, if index == 0 { "Email" } else { "Another email" }, email, 25.0);
+            if many && index > 0 && widgets::small_with(ui, &look, Some(Icon::Mail), "Write to this one", look.navigation, look.on_dark).clicked() {
+                act = Some(Act::Write(email.to_owned()));
+            }
+        }
+        if !person.address.is_empty() {
+            large(ui, &look, "Address", &person.address, 25.0);
+        }
+        if let Some(born) = person.born
+            && let Some(next) = born.next(today())
+        {
+            let age = born.turns(next).map_or_else(String::new, |age| format!(", turning {age}"));
+            large(ui, &look, "Birthday", &format!("{} ({}{age})", born.said(), day_said(next, today())), 23.0);
+        }
+        let family = self.circle.people.family(id);
+        if !family.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                for (other, line) in family {
+                    if widgets::small_with(ui, &look, Some(Icon::People), &line, look.navigation, look.on_dark).clicked() {
+                        act = Some(Act::Show(other));
+                    }
+                }
+            });
+        }
+        if let Some(service) = room_service(&person.room) {
+            let words = if platform::can_call() { format!("Video call by {service}. Your camera and microphone will be on, so {first} will see and hear you.") } else { "Video calls need Firefox, which is free. A helper can install it from Software.".into() };
+            widgets::ink(ui, &look, &words, 18.0, false);
+            ui.horizontal_wrapped(|ui| {
+                if platform::can_call() && widgets::small_with(ui, &look, Some(Icon::Camera), "Start the video call", look.accent, look.on_accent).clicked() {
+                    act = Some(Act::Call);
+                }
+                if !person.email.is_empty() && widgets::small(ui, &look, &format!("Email {first} that I am there"), look.navigation, look.on_dark).clicked() {
+                    act = Some(Act::Waiting);
+                }
+            });
+        }
+        act
+    }
+
+    fn do_with_person(&mut self, id: u64, act: Option<Act>, ctx: &egui::Context) {
+        let (Some(act), Some(person)) = (act, self.circle.people.get(id).cloned()) else { return };
+        let first = person.first_name().to_owned();
+        match act {
+            Act::Write(email) => self.write_to(&Person { email, ..person.clone() }, "", format!("Hello {first},\n\n"), ctx),
+            Act::Call => self.start_call(&person.room, &person.name, ctx),
+            Act::Waiting => {
+                let body = format!("Hello {first},\n\nI am in our video room now. Come and join me:\n{}\n", person.room);
+                self.write_to(&person, "I am in our video room", body, ctx);
+            }
+            Act::Help => {
+                self.circle.trouble.clear();
+                self.open_sheet(Sheet::AskHelp(id));
+            }
+            Act::Plan => {
+                self.add_event(Event { with: vec![id], ..Event::new(today()) }, ctx);
+                self.say(format!("Type what you will do with {first}, and choose the day."));
+            }
+            Act::Change => self.change_person(person),
+            Act::Show(other) if self.sheets.is_empty() => {
+                self.circle.sought.clear();
+                self.circle.open = Some(other);
+            }
+            Act::Show(other) => {
+                self.sheets.retain(|sheet| *sheet != Sheet::Reach(id));
+                self.open_sheet(Sheet::Reach(other));
+            }
+        }
     }
 
     pub fn person_sheet(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        let form = &mut self.circle.form;
         let mut changed = false;
-        layout::blocks(ui, &look, 4, 300.0, 2, |ui, index, width| {
+        let (form, born) = (&mut self.circle.form, &mut self.circle.born);
+        layout::blocks(ui, &look, 6, 300.0, 2, |ui, index, width| {
             ui.vertical(|ui| {
                 ui.set_width(width);
+                let width = width - 4.0;
                 changed |= match index {
-                    0 => widgets::wording(ui, &look, "Their name", &mut form.name, width - 4.0, true),
-                    1 => widgets::wording(ui, &look, "Who they are, such as daughter", &mut form.who, width - 4.0, true),
-                    2 => widgets::field(ui, &look, "Phone number", &mut form.phone, width - 4.0, true),
-                    _ => widgets::field(ui, &look, "Email address", &mut form.email, width - 4.0, true),
+                    0 => widgets::field(ui, &look, "Their name", &mut form.name, width, true),
+                    1 => widgets::wording(ui, &look, "Who they are to you, such as daughter", &mut form.who, width, true),
+                    2 => widgets::field(ui, &look, "Mobile phone", &mut form.mobile, width, true),
+                    3 => widgets::field(ui, &look, "Home phone", &mut form.phone, width, true),
+                    4 => widgets::field(ui, &look, "Email address", &mut form.email, width, true),
+                    _ => widgets::field(ui, &look, "Birthday, such as 5 March 1950", born, width, true),
                 }
                 .changed();
             });
         });
         let width = ui.available_width() - 4.0;
-        changed |= widgets::field(ui, &look, "A link to your video room, if you have one. They can send it to you", &mut form.room, width, true).changed();
-        let on = form.helper;
-        let words = if on { "They help me with this computer: Yes" } else { "They help me with this computer: No" };
-        let shown = widgets::small(ui, &look, words, if on { look.surface } else { look.navigation }, if on { look.ink } else { look.on_dark });
-        shown.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, "They help me with this computer"));
-        if shown.clicked() {
-            form.helper = !on;
+        // What was understood, because 5/3 is easy to turn round.
+        if let Some(born) = Born::read(born, today()) {
+            widgets::words(ui, &look, &format!("Birthday: {}. It goes in your calendar by itself.", born.said()));
+        }
+        for (index, email) in form.more_emails.iter_mut().enumerate() {
+            changed |= widgets::field(ui, &look, &format!("Email address {}", index + 2), email, width, true).changed();
+        }
+        changed |= widgets::field(ui, &look, "Where they live, with the postcode", &mut form.address, width, true).changed();
+        let id = form.id;
+        self.ties(ui);
+        let form = &mut self.circle.form;
+        if self.circle.with_room || !form.room.is_empty() {
+            changed |= widgets::field(ui, &look, "A link to your video room. They can send it to you", &mut form.room, width, true).changed();
         }
         if changed {
             self.circle.wrong = None;
@@ -90,11 +303,10 @@ impl App {
         if let Some(wrong) = self.circle.wrong {
             widgets::subheading(ui, &look, wrong);
         }
-        let id = self.circle.form.id;
         let (mut save, mut remove) = (false, false);
         ui.horizontal_wrapped(|ui| {
             save = widgets::button(ui, &look, None, "Save", Style::Main).clicked();
-            remove = id != 0 && widgets::button(ui, &look, None, "Take them out of the list", Style::Outline).clicked();
+            remove = id != 0 && widgets::button(ui, &look, None, "Take them out of my contacts", Style::Outline).clicked();
         });
         if save {
             self.keep_person(&ctx);
@@ -103,60 +315,108 @@ impl App {
         }
     }
 
+    /// Who else in the list they are related to, and what is only sometimes wanted.
+    fn ties(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        let mut gone = None;
+        let others = self.circle.people.0.iter().any(|person| person.id != self.circle.form.id);
+        ui.horizontal_wrapped(|ui| {
+            for (index, tie) in self.circle.form.ties.iter().enumerate() {
+                let Some(other) = self.circle.people.get(tie.to) else { continue };
+                if widgets::small_with(ui, &look, Some(Icon::People), &format!("{}'s {}: take out", other.name, tie.how), look.surface, look.ink).clicked() {
+                    gone = Some(index);
+                }
+            }
+            let add = |ui: &mut Ui, label: &str| widgets::small_with(ui, &look, Some(Icon::Add), label, look.navigation, look.on_dark).clicked();
+            let form = &mut self.circle.form;
+            if add(ui, "Another email address") && form.more_emails.last().is_none_or(|last| !last.is_empty()) {
+                form.more_emails.push(String::new());
+            }
+            if !self.circle.with_room && form.room.is_empty() && add(ui, "Video call link") {
+                self.circle.with_room = true;
+            }
+            if others && add(ui, "Related to somebody else here") {
+                self.circle.choosing.clear();
+                self.open_sheet(Sheet::Relate);
+            }
+            let form = &mut self.circle.form;
+            let on = form.helper;
+            let name = "Helps with this computer";
+            let shown = widgets::small(ui, &look, &format!("{name}: {}", if on { "Yes" } else { "No" }), if on { look.surface } else { look.navigation }, if on { look.ink } else { look.on_dark });
+            shown.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, name));
+            if shown.clicked() {
+                form.helper = !on;
+            }
+        });
+        if let Some(index) = gone {
+            self.circle.form.ties.remove(index);
+        }
+    }
+
+    pub fn relate_sheet(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        let name = Some(self.circle.form.first_name()).filter(|name| !name.is_empty()).unwrap_or("this person").to_owned();
+        widgets::subheading(ui, &look, &format!("1. What is {name}?"));
+        ui.horizontal_wrapped(|ui| {
+            for how in HOWS {
+                let on = self.circle.how.eq_ignore_ascii_case(how);
+                let (fill, ink) = look.accent_if(on);
+                let shown = widgets::small(ui, &look, how, fill, ink);
+                shown.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, how));
+                if shown.clicked() {
+                    self.circle.how = how.to_owned();
+                }
+            }
+        });
+        let width = ui.available_width() - 4.0;
+        widgets::wording(ui, &look, "Or type it", &mut self.circle.how, width, true);
+        widgets::subheading(ui, &look, "2. Whose? Press the name");
+        let not = [self.circle.form.id];
+        if let Some(id) = self.choose_contact(ui, &not) {
+            self.relate(id);
+        }
+    }
+
+    /// Who something in the calendar is with.
+    pub fn with_sheet(&mut self, ui: &mut Ui) {
+        let not = self.days.form.event.with.clone();
+        if let Some(id) = self.choose_contact(ui, &not) {
+            self.days.form.event.with.push(id);
+            self.sheets.retain(|sheet| *sheet != Sheet::With);
+        }
+    }
+
+    fn choose_contact(&mut self, ui: &mut Ui, not: &[u64]) -> Option<u64> {
+        const MOST: usize = 9;
+        let look = self.look;
+        let all: Vec<&Person> = self.circle.people.0.iter().filter(|person| !not.contains(&person.id)).collect();
+        if all.len() > MOST {
+            let width = ui.available_width() - 4.0;
+            widgets::field(ui, &look, "Type part of their name", &mut self.circle.choosing, width, true);
+        }
+        let found: Vec<&Person> = all.into_iter().filter(|person| self.circle.choosing.trim().is_empty() || person.matches(&self.circle.choosing)).collect();
+        let tiles: Vec<Tile> = found.iter().take(MOST).map(|person| Tile { icon: Some(Icon::People), title: &person.name, about: &person.who, kind: Kind::Open }).collect();
+        if tiles.is_empty() {
+            widgets::words(ui, &look, "Nobody like that is in your contacts.");
+        }
+        layout::tiles(ui, &look, 220.0, 3, &tiles).map(|index| found[index].id)
+    }
+
     pub fn reach_sheet(&mut self, ui: &mut Ui, id: u64) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        let Some(person) = self.circle.people.get(id).cloned() else { return widgets::words(ui, &look, "They are not in your list.") };
-        let first = person.name.split_whitespace().next().unwrap_or_default().to_owned();
-        if !person.phone.is_empty() {
-            widgets::words(ui, &look, "Their phone number is");
-            // Large enough to read while holding the telephone.
-            let number = ui.label(eframe::egui::RichText::new(&person.phone).font(look.bold(46.0)).color(look.on_dark));
-            number.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("Phone number {}", person.phone)));
+        if self.circle.people.get(id).is_none() {
+            return widgets::words(ui, &look, "They are not in your contacts.");
         }
-        let (mut call, mut write, mut waiting, mut help, mut change) = (false, false, false, false, false);
-        if let Some(service) = room_service(&person.room) {
-            widgets::subheading(ui, &look, &format!("Video call by {service}"));
-            if platform::can_call() {
-                widgets::words(ui, &look, &format!("Your camera and microphone will be on, so {first} will see and hear you."));
-            } else {
-                widgets::words(ui, &look, "Video calls need Firefox, which is free. A helper can install it from Software.");
-            }
-            ui.horizontal_wrapped(|ui| {
-                call = platform::can_call() && widgets::button(ui, &look, Some(Icon::Camera), "Start the video call", Style::Main).clicked();
-                waiting = !person.email.is_empty() && widgets::button(ui, &look, None, &format!("Email {first} that I am there"), Style::Outline).clicked();
-            });
-        }
-        ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            if person.helper {
-                help = widgets::button(ui, &look, Some(Icon::Help), &format!("Ask {first} for help"), Style::Main).clicked();
-            }
-            write = !person.email.is_empty() && widgets::button(ui, &look, Some(Icon::Mail), "Write an email", Style::Outline).clicked();
-            change = widgets::button(ui, &look, None, "Change this", Style::Outline).clicked();
-        });
-        if call {
-            self.start_call(&person.room, &person.name, &ctx);
-        } else if waiting {
-            let body = format!("Hello {first},\n\nI am in our video room now. Come and join me:\n{}\n", person.room);
-            self.write_to(&person, "I am in our video room", body, &ctx);
-        } else if write {
-            self.write_to(&person, "", format!("Hello {first},\n\n"), &ctx);
-        } else if help {
-            self.circle.trouble.clear();
-            self.open_sheet(Sheet::AskHelp(id));
-        } else if change {
-            self.circle.form = person;
-            self.circle.wrong = None;
-            self.open_sheet(Sheet::Person);
-        }
+        let act = widgets::panel(ui, &look, |ui| self.contact_card(ui, id, false));
+        self.do_with_person(id, act, &ctx);
     }
 
     pub fn ask_help_sheet(&mut self, ui: &mut Ui, id: u64) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        let Some(person) = self.circle.people.get(id).cloned() else { return widgets::words(ui, &look, "They are not in your list.") };
-        let first = person.name.split_whitespace().next().unwrap_or_default().to_owned();
+        let Some(person) = self.circle.people.get(id).cloned() else { return widgets::words(ui, &look, "They are not in your contacts.") };
+        let first = person.first_name().to_owned();
         ui.horizontal_wrapped(|ui| {
             for trouble in TROUBLES {
                 if widgets::small(ui, &look, trouble, look.surface, look.ink).clicked() {
@@ -177,8 +437,8 @@ impl App {
         let mut write = false;
         ui.horizontal_wrapped(|ui| {
             write = !person.email.is_empty() && widgets::button(ui, &look, Some(Icon::Mail), &format!("Write to {first}"), Style::Main).clicked();
-            if !person.phone.is_empty() {
-                ui.label(eframe::egui::RichText::new(format!("Or ring {}", person.phone)).font(look.bold(26.0)).color(look.on_dark));
+            if !person.number().is_empty() {
+                ui.label(RichText::new(format!("Or ring {}", spaced(person.number()))).font(look.bold(26.0)).color(look.on_dark));
             }
         });
         if write {

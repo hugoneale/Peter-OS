@@ -116,6 +116,8 @@ impl App {
                     about += ", done";
                 } else if !event.note.is_empty() {
                     about += &format!(", {}", event.note);
+                } else if let Some(age) = self.turning(event, day) {
+                    about = age;
                 } else if event.repeat != Repeat::Never {
                     about += &format!(", {}", event.repeat.name().to_lowercase());
                 }
@@ -171,6 +173,9 @@ impl App {
 
     pub fn event_sheet(&mut self, ui: &mut Ui) {
         let look = self.look;
+        if self.days.form.event.birthday_of.is_some() {
+            return self.birthday_sheet(ui);
+        }
         let form = &mut self.days.form;
         let sort = form.event.sort;
         chips(ui, &look, "What kind of thing is it?", &Sort::ALL, Sort::name, &mut form.event.sort);
@@ -214,6 +219,10 @@ impl App {
             form.event.date = day;
             form.choosing_day = false;
         }
+        if !self.circle.people.0.is_empty() {
+            self.who_with(ui);
+        }
+        let form = &mut self.days.form;
         chips(ui, &look, "How often?", &Repeat::ALL, Repeat::name, &mut form.event.repeat);
         chips(ui, &look, "When shall I remind you?", &Warn::ALL, Warn::name, &mut form.event.warn);
         changed |= widgets::wording(ui, &look, "Anything to remember, such as an address", &mut form.event.note, width, true).changed();
@@ -247,6 +256,57 @@ impl App {
         });
     }
 
+    /// The contacts it is with, and choosing another.
+    fn who_with(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        let mut gone = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.set_row_height(44.0);
+            ui.label(RichText::new("Who is it with?").font(look.bold(20.0)).color(look.on_dark));
+            for (id, name) in self.people_in(&self.days.form.event) {
+                if widgets::small_with(ui, &look, Some(Icon::People), &format!("{name}: take out"), look.surface, look.ink).clicked() {
+                    gone = Some(id);
+                }
+            }
+            if widgets::small_with(ui, &look, Some(Icon::Add), "Choose from my contacts", look.navigation, look.on_dark).clicked() {
+                self.circle.choosing.clear();
+                self.open_sheet(Sheet::With);
+            }
+        });
+        if let Some(id) = gone {
+            self.days.form.event.with.retain(|with| *with != id);
+        }
+    }
+
+    /// A birthday that comes from Contacts: the day is changed there.
+    fn birthday_sheet(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        let (event, from) = (self.days.form.event.clone(), self.days.form.from);
+        widgets::panel(ui, &look, |ui| {
+            widgets::titled(ui, &look, Icon::Cake, &event.title, "");
+            widgets::ink(ui, &look, &from.format("%A %-d %B %Y").to_string(), 26.0, true);
+            if let Some(age) = self.turning(&event, from) {
+                widgets::ink(ui, &look, &age, 23.0, false);
+            }
+        });
+        widgets::words(ui, &look, "This comes from your contacts. To change the day, change it there.");
+        chips(ui, &look, "When shall I remind you?", &Warn::ALL, Warn::name, &mut self.days.form.event.warn);
+        let mut reach = None;
+        ui.horizontal_wrapped(|ui| {
+            if widgets::button(ui, &look, None, "Save", Style::Main).clicked() {
+                self.save_event();
+            }
+            for (id, name) in self.people_in(&event) {
+                if widgets::button(ui, &look, Some(Icon::People), &format!("See {name} in Contacts"), Style::Outline).clicked() {
+                    reach = Some(id);
+                }
+            }
+        });
+        if let Some(id) = reach {
+            self.open_sheet(Sheet::Reach(id));
+        }
+    }
+
     fn event_gone(&mut self, said: &str) {
         self.sheets.retain(|sheet| *sheet != Sheet::Event);
         let kept = self.keep_calendar();
@@ -270,7 +330,8 @@ impl App {
             return self.say(wrong);
         }
         let event = Event { title: form.event.title.trim().to_owned(), note: form.event.note.trim().to_owned(), time, ..form.event.clone() };
-        let date = event.date;
+        // A birthday stays on the day that is being looked at, not in the year they were born.
+        let date = if event.birthday_of.is_some() { form.from } else { event.date };
         let said = format!("{} is in your calendar {}{}.", event.title, day_said(date, today()), time.map_or_else(String::new, |time| format!(" at {}", clock(time))));
         self.days.all.keep(event);
         if !self.keep_calendar() {
@@ -290,13 +351,20 @@ impl App {
             let mut letters = day.chars();
             let day: String = letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default();
             widgets::ink(ui, &look, &event.time.map_or_else(|| day.clone(), |time| format!("{day} at {}", clock(time))), 27.0, true);
-            if !event.note.is_empty() {
-                widgets::ink(ui, &look, &event.note, 23.0, false);
+            for line in self.turning(&event, date).iter().chain(Some(&event.note).filter(|note| !note.is_empty())) {
+                widgets::ink(ui, &look, line, 23.0, false);
             }
         });
+        let people = self.people_in(&event);
         ui.horizontal_wrapped(|ui| {
             if widgets::button(ui, &look, Some(Icon::Tick), event.sort.done(), Style::Main).clicked() {
                 self.reminder_seen(id, date, None, event.sort.is_ticked());
+            }
+            for (person, name) in people {
+                if widgets::button(ui, &look, Some(Icon::People), &format!("Reach {name}"), Style::Plain).clicked() {
+                    self.reminder_seen(id, date, None, false);
+                    self.open_sheet(Sheet::Reach(person));
+                }
             }
             if widgets::button(ui, &look, None, "Remind me in 10 minutes", Style::Plain).clicked() {
                 self.reminder_seen(id, date, Some(10), false);

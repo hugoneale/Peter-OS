@@ -1,10 +1,10 @@
-//! The people the user trusts: keeping them, video calls, and asking for help.
+//! The contacts: keeping them, their birthdays, video calls, and asking for help.
 
 use crate::{app::App, sheets::Sheet};
 use chrono::Local;
 use companion_core::{
-    intent::Page,
-    people::{self, People, Person},
+    intent::{Page, today},
+    people::{self, Born, People, Person, Tie, Want},
     storage::Store,
 };
 use companion_mail::Draft;
@@ -18,6 +18,17 @@ pub const TROUBLES: [&str; 6] = ["The internet is not working", "I can't find so
 pub struct Circle {
     pub people: People,
     pub form: Person,
+    /// The birthday as it was typed.
+    pub born: String,
+    /// The box for a video room was asked for.
+    pub with_room: bool,
+    /// The relation that is being added: what they are, and to whom.
+    pub how: String,
+    /// What is being looked for on the page, and in a pop-up.
+    pub sought: String,
+    pub choosing: String,
+    /// Whose page is open beside the list.
+    pub open: Option<u64>,
     pub wrong: Option<&'static str>,
     /// What to tell the helper, and whether to add how the computer is.
     pub trouble: String,
@@ -30,7 +41,8 @@ pub struct Circle {
 
 impl Circle {
     pub fn new(store: &Store, folder: PathBuf) -> Self {
-        Self { people: store.load("people").0, form: Person::default(), wrong: None, trouble: String::new(), with_facts: true, letter: None, call: None, folder }
+        let people: People = store.load("people").0;
+        Self { people: people.settled(), form: Person::default(), born: String::new(), with_room: false, how: String::new(), sought: String::new(), choosing: String::new(), open: None, wrong: None, trouble: String::new(), with_facts: true, letter: None, call: None, folder }
     }
 
     /// Who the call that is open is with.
@@ -40,8 +52,25 @@ impl Circle {
 }
 
 impl App {
+    /// Opens the form for somebody new, or to change what is kept.
+    pub fn change_person(&mut self, person: Person) {
+        self.circle.born = person.born.map(Born::said).unwrap_or_default();
+        self.circle.form = person;
+        self.circle.with_room = false;
+        self.circle.wrong = None;
+        self.open_sheet(Sheet::Person);
+    }
+
+    /// Somebody new. The first is likely to be whoever helps.
+    pub fn new_person(&self) -> Person {
+        Person { helper: self.circle.people.0.is_empty(), ..Person::default() }
+    }
+
     fn save_people(&mut self) -> bool {
-        let saved = self.store.save("people", &self.circle.people).is_ok();
+        let mut saved = self.store.save("people", &self.circle.people).is_ok();
+        if self.days.all.follow(&self.circle.people) {
+            saved &= self.keep_calendar();
+        }
         if !saved {
             self.say("I could not save that. The disk may be full.");
         }
@@ -54,8 +83,13 @@ impl App {
             self.circle.wrong = Some("Please type their name.");
             return;
         }
-        if !person.email.trim().is_empty() && !person.email.contains('@') {
+        if person.emails().any(|email| !email.trim().is_empty() && !email.contains('@')) {
             self.circle.wrong = Some("An email address has an @ in the middle.");
+            return;
+        }
+        person.born = Born::read(&self.circle.born, today());
+        if person.born.is_none() && !self.circle.born.trim().is_empty() {
+            self.circle.wrong = Some("I don't know that birthday. Type it like 5 March 1950, or 5 March if you don't know the year.");
             return;
         }
         match people::tidy_room(&person.room) {
@@ -66,10 +100,12 @@ impl App {
             }
         }
         let name = person.name.trim().to_owned();
-        self.circle.people.keep(person);
+        let has_birthday = person.born.is_some();
+        self.circle.open = Some(self.circle.people.keep(person));
+        self.circle.sought.clear();
         if self.save_people() {
             self.close_sheets(ctx);
-            self.say(format!("I will remember {name}."));
+            self.say(format!("I will remember {name}.{}", if has_birthday { " The birthday is in your calendar." } else { "" }));
         }
     }
 
@@ -77,8 +113,46 @@ impl App {
         self.circle.people.remove(id);
         if self.save_people() {
             self.close_sheets(ctx);
-            self.say("They are not in your list any more.");
+            self.say("They are not in your contacts any more.");
         }
+    }
+
+    /// Relates the person in the form to somebody else in the list.
+    pub fn relate(&mut self, to: u64) {
+        let how = self.circle.how.trim().to_lowercase();
+        if how.is_empty() {
+            return self.say("First choose what they are, such as husband.");
+        }
+        self.circle.form.ties.retain(|tie| tie.to != to);
+        self.circle.form.ties.push(Tie { to, how });
+        self.circle.how.clear();
+        self.sheets.retain(|sheet| *sheet != Sheet::Relate);
+    }
+
+    /// Answers "what is Anna's phone number" and "email Tom" from the contacts.
+    /// False when it is about nobody in them.
+    pub fn ask_contacts(&mut self, text: &str, ctx: &Context) -> bool {
+        let Some((id, want)) = self.circle.people.asked(text) else { return false };
+        let Some(person) = self.circle.people.get(id).cloned() else { return false };
+        if want == Want::Write && !person.email.is_empty() {
+            self.write_to(&person, "", format!("Hello {},\n\n", person.first_name()), ctx);
+            return true;
+        }
+        self.go(Page::People, ctx);
+        self.circle.open = Some(id);
+        self.open_sheet(Sheet::Reach(id));
+        self.say(match want {
+            Want::Birthday => self.birthday_said(&person).unwrap_or_else(|| format!("I don't know when {}'s birthday is. Press Change this to add it.", person.first_name())),
+            Want::Write => format!("I don't have an email address for {}. Press Change this to add it.", person.first_name()),
+            Want::Reach => format!("Here is how to reach {}.", person.name),
+        });
+        true
+    }
+
+    fn birthday_said(&self, person: &Person) -> Option<String> {
+        let next = person.born?.next(today())?;
+        let age = person.born?.turns(next).map_or_else(String::new, |age| format!(", turning {age}"));
+        Some(format!("{}'s birthday is {}{age}.", person.first_name(), companion_core::calendar::day_said(next, today())))
     }
 
     /// From words such as "call Anna" or "ask my helper".
@@ -91,7 +165,7 @@ impl App {
                 self.open_sheet(Sheet::Reach(id));
                 self.say(format!("Here is how to reach {name}."));
             }
-            None if self.circle.people.0.is_empty() => self.say("I don't know anybody yet. Press Add somebody, and I will remember how to reach them."),
+            None if self.circle.people.0.is_empty() => self.say("Nobody is in your contacts yet. Press Add somebody, and I will remember how to reach them."),
             None => self.say("I don't know who that is. Choose somebody here."),
         }
     }
@@ -134,7 +208,7 @@ impl App {
             && let Some((person, subject, body)) = self.circle.letter.take()
         {
             let Some(account) = self.email.usual() else {
-                return self.say(format!("Connect your email first. Or ring {}{}.", person.name, if person.phone.is_empty() { String::new() } else { format!(" on {}", person.phone) }));
+                return self.say(format!("Connect your email first. Or ring {}{}.", person.name, if person.number().is_empty() { String::new() } else { format!(" on {}", people::spaced(person.number())) }));
             };
             let draft = Draft { to: person.email.clone(), subject, body, ..Draft::new(account) };
             self.write_new(draft);

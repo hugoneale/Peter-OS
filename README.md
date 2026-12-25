@@ -192,10 +192,28 @@ up to twelve hours. **Do not rely on it alone for medicine that matters.**
 The calendar stays on this computer and is not locked by the PIN, so that
 reminders work. It does not read Google or Outlook calendars.
 
-## My people, video calls and a helper
+## Contacts, video calls and a helper
 
-Open My people from Home. For each person keep a phone number, an email address, a
-link to a video room, or only some of these. "Call Anna" works in the box on Home.
+Open Contacts from Home or the list on the left. It is an address book: names down one
+side, and one person's page beside them with their number in very large writing. For each
+person keep any of these: mobile and home phone, one email address or more, where they
+live, who they are to you, how they are related to others in the list, their birthday
+and a link to a video room. Type part of a name, a number or a town to find somebody.
+People kept under My people in an older version are already there.
+
+* **Birthdays** go in the calendar by themselves, with a reminder the day before that can
+  be changed there. The year may be left out. A birthday typed in the calendar earlier is
+  used, and not put in twice. Taking somebody out takes their birthday out.
+* **Email** offers contacts in the To box. "More choices" beside an email adds whoever sent it.
+* **Calendar**: say who something is with. "Lunch with Anna" finds her by itself, and the
+  reminder has a button to reach her.
+* **On Home**, "What is Anna's phone number?", "When is Tom's birthday?", "Email Susan" and
+  "Call Anna" are answered on this computer, without AI.
+
+Contacts stay on this computer and are in the backups. Like the calendar they are not
+locked by the PIN, so that a number is there when it is needed. The AI is not shown them,
+though the calendar it may ask to see has the names on birthdays. Companion can't dial or
+send text messages, and does not read Google or Outlook contacts.
 
 **Video calls** use a room link that the family makes once and sends: Google Meet,
 Zoom, Jitsi, Whereby, Microsoft Teams or FaceTime links are recognised, and nothing
