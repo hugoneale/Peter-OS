@@ -3251,3 +3251,18 @@ fn a_letter_that_cannot_be_saved_is_not_lost() {
     let saved = fs::read_dir(&folder).unwrap().flatten().next().unwrap().path();
     assert!(fs::read_to_string(saved).unwrap().contains("The gate is broken."));
 }
+
+#[test]
+fn a_turn_of_the_wheel_moves_a_web_page_in_small_steps_and_all_the_way() {
+    let (mut turn, mut moved, mut steps) = (egui::vec2(0.0, 2.2), egui::Vec2::ZERO, Vec::new());
+    while turn != egui::Vec2::ZERO {
+        let (step, left) = crate::web::glide(turn, 1.0 / 60.0);
+        (moved, turn) = (moved + step, left);
+        steps.push(step.y);
+        assert!(steps.len() < 40, "it must come to rest");
+    }
+    assert!((moved.y - 2.2).abs() < 0.001, "{moved:?}");
+    assert!(steps.len() > 8 && steps[0] < 0.6, "{steps:?}");
+    // A slow computer takes larger steps, but never past the end.
+    assert!(crate::web::glide(egui::vec2(0.0, 1.0), 5.0).0.y <= 1.0);
+}

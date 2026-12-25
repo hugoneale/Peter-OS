@@ -1,7 +1,7 @@
 use crate::{checks, hands::{self, Held}, unseen};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use companion_core::{
-    browse::{Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_PAGE_TAB, Key, Login, PageColours, PageBox, Part, Question, RobotCheck, Tab, host},
+    browse::{Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_PAGE_TAB, Key, Login, Mouse, PageColours, PageBox, Part, Question, RobotCheck, Tab, host},
     files::Kind,
     safety,
 };
@@ -25,6 +25,8 @@ use webkit2gtk::{
 /// The name of the private space our script runs in.
 const APART: &str = "companion";
 const MOST_TABS: usize = 12;
+/// How many pictures of a page may be on their way to the screen at once.
+const PICTURES: u32 = 2;
 
 struct Browser {
     window: gtk::Window,
@@ -36,8 +38,14 @@ struct Browser {
     canvas: std::fs::File,
     /// Something has changed since the last picture.
     changed: Cell<bool>,
-    /// The last picture has not been taken yet.
-    waiting: Cell<bool>,
+    /// A picture is about to be taken.
+    drawing: Cell<bool>,
+    /// How many pictures the main screen has not taken yet, and where in the
+    /// file the next one goes. One is drawn while the last is being shown.
+    waiting: Cell<u32>,
+    place: Cell<u32>,
+    /// The part of the last picture that was sent, kept so that its memory is used again.
+    sent: RefCell<Vec<u8>>,
     /// What the shared file holds now, and its size.
     drawn: RefCell<(Vec<u8>, (u32, u32))>,
     /// The page whose parts are wanted.
@@ -133,7 +141,10 @@ impl Browser {
             cursor: Cell::default(),
             canvas,
             changed: Cell::new(false),
-            waiting: Cell::new(false),
+            drawing: Cell::new(false),
+            waiting: Cell::new(0),
+            place: Cell::new(0),
+            sent: RefCell::default(),
             drawn: RefCell::default(),
             watched: Cell::new(None),
             looks: Cell::default(),
@@ -242,6 +253,7 @@ impl Browser {
                 self.shown.set(tab);
                 self.mind_cookies();
                 view.set_zoom_level(zoom);
+                self.stack.show();
                 self.stack.set_visible_child(&view);
                 self.size.set((width.max(1), height.max(1)));
                 // The first picture of another page is always sent.
@@ -254,19 +266,26 @@ impl Browser {
             Command::Hide => {
                 self.shown.set(0);
                 self.mind_cookies();
+                // Pages stop moving, so that they do not slow down the other screens.
+                self.stack.hide();
             }
             Command::AllowChecks(sites) => {
                 *self.checks.borrow_mut() = sites;
                 self.mind_cookies();
             }
             Command::Taken => {
-                self.waiting.set(false);
-                if self.changed.replace(false) {
+                self.waiting.set(self.waiting.get().saturating_sub(1));
+                if self.changed.get() {
                     self.has_changed();
                 }
             }
             Command::Mouse { x, y, what } => {
                 let Some(view) = self.view(self.shown.get()) else { return };
+                match what {
+                    Mouse::Wheel { .. } => glides(&view, false),
+                    Mouse::Press => glides(&view, true),
+                    _ => {}
+                }
                 let mut held = self.held.get();
                 hands::mouse(&view, &mut held, x, y, what);
                 self.held.set(held);
@@ -280,7 +299,10 @@ impl Browser {
                     }
                 });
             }
-            Command::Key(key) => drop(self.view(self.shown.get()).map(|view| hands::key(&view, &key))),
+            Command::Key(key) => drop(self.view(self.shown.get()).map(|view| {
+                glides(&view, true);
+                hands::key(&view, &key);
+            })),
             Command::Type(text) => drop(self.view(self.shown.get()).map(|view| hands::typed(&view, &text))),
             Command::Edit(what) => drop(self.view(self.shown.get()).map(|view| view.execute_editing_command(&what))),
             Command::Focus(on) => drop(self.view(self.shown.get()).map(|view| hands::focus(&self.window, &view, on))),
@@ -373,42 +395,62 @@ impl Browser {
 
     /// Draws the page once everything that is happening now has finished.
     fn has_changed(self: &Rc<Self>) {
-        let already = self.changed.replace(true);
-        if self.waiting.get() || already {
+        self.changed.set(true);
+        if self.waiting.get() >= PICTURES || self.drawing.replace(true) {
             return;
         }
         let browser = Rc::downgrade(self);
-        glib::timeout_add_local_once(std::time::Duration::from_millis(8), move || {
+        // GTK does its own drawing before anything of this priority.
+        glib::idle_add_local_full(glib::Priority::DEFAULT_IDLE, move || {
             if let Some(browser) = browser.upgrade() {
+                browser.drawing.set(false);
                 browser.draw();
             }
+            glib::ControlFlow::Break
         });
     }
 
     fn draw(&self) {
-        if self.waiting.get() || !self.changed.replace(false) || self.shown.get() == 0 {
+        let (width, height) = self.size.get();
+        let whole = self.drawn.borrow().1 != (width, height);
+        // A picture of another size would be written over the ones still to be taken.
+        let most = if whole { 1 } else { PICTURES };
+        if self.waiting.get() >= most || !self.changed.replace(false) || self.shown.get() == 0 {
             return;
         }
-        let (width, height) = self.size.get();
-        let (Some(surface), Ok(mut picture)) = (unseen::picture(&self.window), cairo::ImageSurface::create(cairo::Format::Rgb24, width as i32, height as i32)) else { return };
         if self.window.allocated_width() != width as i32 || self.window.allocated_height() != height as i32 {
             // Still changing size. Another picture follows when it has.
             return;
         }
-        let painted = cairo::Context::new(&picture).and_then(|context| {
-            context.set_source_surface(&surface, 0.0, 0.0)?;
-            context.paint()
-        });
-        let row = picture.stride() as usize;
-        let Ok(data) = picture.data() else { return };
-        if painted.is_err() {
-            return;
+        let Some(surface) = unseen::picture(&self.window) else { return };
+        let big_enough = |picture: &cairo::ImageSurface| picture.width() >= width as i32 && picture.height() >= height as i32;
+        match cairo::ImageSurface::try_from(surface) {
+            // The page is in this program's own memory, so it is read where it is.
+            Ok(picture) if big_enough(&picture) => {
+                let row = picture.stride() as usize;
+                let _ = picture.with_data(|data| self.send(data, row, whole));
+            }
+            Ok(_) => {}
+            Err(surface) => {
+                let Ok(mut picture) = cairo::ImageSurface::create(cairo::Format::Rgb24, width as i32, height as i32) else { return };
+                let painted = cairo::Context::new(&picture).and_then(|context| {
+                    context.set_source_surface(&surface, 0.0, 0.0)?;
+                    context.paint()
+                });
+                let row = picture.stride() as usize;
+                if let (Ok(()), Ok(data)) = (painted, picture.data()) {
+                    self.send(&data, row, whole);
+                }
+            }
         }
-        // Only the rows that are different are sent. Most changes are small, such as
-        // one letter being typed.
+    }
+
+    /// Only the rows that are different are sent. Most changes are small, such as
+    /// one letter being typed.
+    fn send(&self, data: &[u8], row: usize, whole: bool) {
+        let (width, height) = self.size.get();
         let line = width as usize * 4;
         let mut drawn = self.drawn.borrow_mut();
-        let whole = drawn.1 != (width, height);
         if whole {
             *drawn = (vec![0; line * height as usize], (width, height));
         }
@@ -420,19 +462,24 @@ impl Browser {
             let Some(top) = (0..height as usize).find(differs) else { return };
             (top, (top..height as usize).rfind(differs).unwrap_or(top) + 1)
         };
-        let mut pixels = vec![0; (bottom - top) * line];
+        let mut pixels = self.sent.borrow_mut();
+        pixels.resize((bottom - top) * line, 0);
         for (y, out) in (top..bottom).zip(pixels.chunks_exact_mut(line)) {
             let new = &data[y * row..y * row + line];
             old[y * line..(y + 1) * line].copy_from_slice(new);
             for (out, p) in out.as_chunks_mut::<4>().0.iter_mut().zip(new.as_chunks::<4>().0) {
-                *out = [p[2], p[1], p[0], 255];
+                // From blue, green, red to red, green, blue, several at a time.
+                let p = u32::from_le_bytes(*p);
+                *out = (0xff00_0000 | (p >> 16 & 0xff) | (p & 0xff00) | (p & 0xff) << 16).to_le_bytes();
             }
         }
-        // Nothing is written while the last one is still being read.
+        // Nothing is written where the last one is still being read.
         use std::os::unix::fs::FileExt;
-        if self.canvas.write_all_at(&pixels, (top * line) as u64).is_ok() {
-            self.waiting.set(true);
-            tell(&Event::Frame { tab: self.shown.get(), top: top as u32, bottom: bottom as u32, width, height, whole });
+        let place = self.place.get();
+        if self.canvas.write_all_at(&pixels, (place as usize * height as usize * line + top * line) as u64).is_ok() {
+            self.waiting.set(self.waiting.get() + 1);
+            self.place.set((place + 1) % PICTURES);
+            tell(&Event::Frame { tab: self.shown.get(), top: top as u32, bottom: bottom as u32, width, height, whole, place });
         } else {
             drawn.1 = (0, 0);
         }
@@ -803,6 +850,16 @@ impl Browser {
             view.stop_loading();
             tell(&Event::Stopped { tab, address, why, can_accept: true });
         }
+    }
+}
+
+/// Whether the page glides to a new place by itself, as it should for the Page
+/// Down key. The main screen has already spread each turn of the wheel over many
+/// small steps, and gliding for every one of those makes the page speed up and
+/// slow down again and again.
+fn glides(view: &WebView, on: bool) {
+    if let Some(settings) = WebViewExt::settings(view).filter(|settings| settings.enables_smooth_scrolling() != on) {
+        settings.set_enable_smooth_scrolling(on);
     }
 }
 

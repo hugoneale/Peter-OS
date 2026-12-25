@@ -126,8 +126,9 @@ pub enum Event {
     Saved { name: String },
     NotSaved { name: String },
     /// These rows of the picture of the page have changed in the shared file.
-    /// `whole` means that the picture before is no use any more.
-    Frame { tab: Tab, top: u32, bottom: u32, width: u32, height: u32, whole: bool },
+    /// `whole` means that the picture before is no use any more. `place` says
+    /// which of the pictures in the file it is, counted from 0.
+    Frame { tab: Tab, top: u32, bottom: u32, width: u32, height: u32, whole: bool, place: u32 },
     /// What is on the page, in the order it is read. Only while it is watched.
     Outline { tab: Tab, parts: Vec<Part> },
     Cursor(Cursor),

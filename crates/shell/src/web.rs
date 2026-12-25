@@ -117,6 +117,8 @@ pub struct Web {
     cursor: Cursor,
     /// Where the mouse last was on the page.
     mouse: egui::Pos2,
+    /// How far the wheel has been turned that the page has not moved yet.
+    turn: egui::Vec2,
     /// A list, a box or a request for files that a page has opened.
     pub list: Option<Vec<Choice>>,
     pub question: Option<(Question, String, String)>,
@@ -174,6 +176,7 @@ impl Web {
             picture: None,
             cursor: Cursor::Arrow,
             mouse: egui::Pos2::ZERO,
+            turn: egui::Vec2::ZERO,
             list: None,
             question: None,
             wants_files: None,
@@ -212,6 +215,9 @@ impl Web {
         let Ok(canvas) = tempfile::NamedTempFile::with_prefix_in("companion-page-", memory.unwrap_or_else(std::env::temp_dir)) else { return false };
         let mut command = std::process::Command::new(program);
         command.arg(&self.folder).arg(&self.downloads).arg(canvas.path());
+        // Pages are drawn in the browser's own memory. Otherwise every picture has to
+        // be fetched back from the screen's own program, and often from the graphics card.
+        command.env("GDK_RENDERING", "image");
         // The page is drawn at the size this screen asks for, whatever the
         // computer's own settings are.
         command.env("GDK_BACKEND", "x11").env("GDK_SCALE", "1").env("GDK_DPI_SCALE", "1").env("GTK_IM_MODULE", "gtk-im-context-simple").env("NO_AT_BRIDGE", "1");
@@ -392,17 +398,18 @@ impl Web {
 
 impl Web {
     /// Takes the rows of the picture that have changed, and only those.
-    fn painted(&mut self, tab: Tab, rows: std::ops::Range<u32>, [width, height]: [u32; 2], whole: bool, ctx: &Context) {
+    fn painted(&mut self, tab: Tab, rows: std::ops::Range<u32>, [width, height]: [u32; 2], whole: bool, place: u32, ctx: &Context) {
         use std::io::{Read, Seek, SeekFrom};
         let line = u64::from(width) * 4;
-        let mut pixels = vec![0; (u64::from(rows.end.saturating_sub(rows.start)) * line) as usize];
+        let mut pixels = vec![egui::Color32::BLACK; rows.len() * width as usize];
         let read = self.running.as_ref().is_some_and(|running| {
             let mut file = running.canvas.as_file();
-            file.seek(SeekFrom::Start(u64::from(rows.start) * line)).and_then(|_| file.read_exact(&mut pixels)).is_ok()
+            let start = (u64::from(place) * u64::from(height) + u64::from(rows.start)) * line;
+            file.seek(SeekFrom::Start(start)).and_then(|_| file.read_exact(bytemuck::cast_slice_mut(&mut pixels))).is_ok()
         });
         if read && !pixels.is_empty() {
             self.drawn = (self.drawn.0 + 1, self.drawn.1 + rows.len() as u64);
-            let image = egui::ColorImage::from_rgba_premultiplied([width as usize, rows.len()], &pixels);
+            let image = egui::ColorImage::new([width as usize, rows.len()], pixels);
             let near = egui::TextureOptions::NEAREST;
             match &mut self.picture {
                 Some((of, picture)) if !whole && picture.resolution() == [width as usize, height as usize] => {
@@ -425,6 +432,14 @@ impl Web {
             self.tell(&Command::Focus(on));
         }
     }
+}
+
+/// How much of a turn of the wheel to do now, and what is left for later. Nine
+/// tenths of it are done in about a seventh of a second.
+pub fn glide(turn: egui::Vec2, seconds: f32) -> (egui::Vec2, egui::Vec2) {
+    let part = egui::emath::exponential_smooth_factor(0.9, 0.15, seconds.clamp(0.001, 0.05));
+    let left = turn * (1.0 - part);
+    if left.length() < 0.03 { (turn, egui::Vec2::ZERO) } else { (turn - left, left) }
 }
 
 /// Marks a link that is in the middle of some writing.
@@ -654,7 +669,7 @@ impl App {
                     }
                 }
             }
-            Event::Frame { tab, top, bottom, width, height, whole } => self.web.painted(tab, top..bottom, [width, height], whole, ctx),
+            Event::Frame { tab, top, bottom, width, height, whole, place } => self.web.painted(tab, top..bottom, [width, height], whole, place, ctx),
             Event::Outline { tab, parts } => {
                 if self.web.watched == Some(tab) {
                     self.web.outline = parts;
@@ -806,6 +821,7 @@ impl App {
         let pointer = ctx.input(|i| i.pointer.latest_pos());
         let inside = page.contains_pointer() || page.is_pointer_button_down_on();
         let Some(at) = pointer.filter(|_| inside) else {
+            self.web.turn = egui::Vec2::ZERO;
             if self.web.mouse != egui::Pos2::ZERO {
                 self.web.mouse = egui::Pos2::ZERO;
                 self.web.tell(&Command::Mouse { x: 0.0, y: 0.0, what: Mouse::Leave });
@@ -820,6 +836,7 @@ impl App {
         let place = |at: egui::Pos2| (f64::from((at.x - rect.left()) * scale), f64::from((at.y - rect.top()) * scale));
         // Every press is passed on by itself, so quick double clicks are not lost.
         let events = ctx.input(|i| i.events.clone());
+        let mut now = egui::Vec2::ZERO;
         for event in events {
             match event {
                 egui::Event::PointerMoved(at) if self.web.mouse != at => {
@@ -837,7 +854,6 @@ impl App {
                     self.web.tell(&Command::Mouse { x, y, what: if pressed { Mouse::Press } else { Mouse::Release } });
                 }
                 egui::Event::MouseWheel { unit, delta, modifiers, .. } if !modifiers.ctrl => {
-                    let (x, y) = place(at);
                     // In clicks of the wheel. One click moves the page by about an inch
                     // more than most browsers do.
                     let clicks = match unit {
@@ -845,10 +861,24 @@ impl App {
                         egui::MouseWheelUnit::Line => delta * 2.2,
                         egui::MouseWheelUnit::Page => delta * 10.0,
                     };
-                    self.web.tell(&Command::Mouse { x, y, what: Mouse::Wheel { right: f64::from(-clicks.x), down: f64::from(-clicks.y) } });
+                    // A touchpad already sends many small steps, and is followed exactly.
+                    let small = unit == egui::MouseWheelUnit::Point || delta.length() < 0.9;
+                    if small { now += clicks } else { self.web.turn += clicks }
                 }
                 _ => {}
             }
+        }
+        // A whole click is spread over the next few pictures, so that the eye can
+        // follow where the writing went.
+        let (step, left) = glide(self.web.turn, ctx.input(|i| i.stable_dt));
+        self.web.turn = left;
+        now += step;
+        if left != egui::Vec2::ZERO {
+            ctx.request_repaint();
+        }
+        if now != egui::Vec2::ZERO {
+            let (x, y) = place(at);
+            self.web.tell(&Command::Mouse { x, y, what: Mouse::Wheel { right: f64::from(-now.x), down: f64::from(-now.y) } });
         }
     }
 

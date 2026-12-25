@@ -103,6 +103,10 @@ enum Tone {
 }
 
 pub struct App {
+    /// For a helper: how long each picture of the screen takes, when
+    /// COMPANION_TIMES names a file for it. Nothing about the user is in it.
+    times: Option<std::io::LineWriter<std::fs::File>>,
+    started: Instant,
     pub settings: Settings,
     pub look: Look,
     pub page: Page,
@@ -225,6 +229,8 @@ impl App {
         look.apply(ctx);
         let scratch = fresh_scratch(data);
         let mut app = Self {
+            times: std::env::var_os("COMPANION_TIMES").and_then(|path| std::fs::File::create(path).ok()).map(std::io::LineWriter::new),
+            started: Instant::now(),
             look,
             page: Page::Home,
             ledger: Ledger::default(),
@@ -1642,8 +1648,16 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        let started = Instant::now();
         self.draw(ui);
+        if let Some(times) = &mut self.times {
+            use std::io::Write;
+            // The whole of the picture before, the part of this one that is ours, and how
+            // many pictures of web pages there have been.
+            let before = frame.info().cpu_usage.unwrap_or_default() * 1000.0;
+            let _ = writeln!(times, "{:.1},{:?},{:.2},{before:.2},{}", self.started.elapsed().as_secs_f64() * 1000.0, self.page, started.elapsed().as_secs_f64() * 1000.0, self.web.drawn.0);
+        }
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
