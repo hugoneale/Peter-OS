@@ -679,7 +679,14 @@ pub fn run(arguments: Vec<PathBuf>) {
         }
         player.paint();
         if player.open {
-            let now = (player.seconds(), player.playing);
+            let length = player.length();
+            // Without loudspeakers the clock can run on past the end by itself.
+            if player.playing && length > 0.0 && player.seconds() > length + 1.0 {
+                player.playing = false;
+                player.play_or_wait();
+                say(&Event::End);
+            }
+            let now = (if length > 0.0 { player.seconds().min(length) } else { player.seconds() }, player.playing);
             player.read(now.0);
             if now.1 != told.1 || (now.0 - told.0).abs() >= 0.2 || told.0.is_nan() {
                 told = now;

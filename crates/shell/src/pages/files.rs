@@ -320,7 +320,7 @@ impl App {
                 self.open_office(app);
             }
         } else if app != OfficeApp::Word {
-            widgets::words(ui, &look, &format!("{} is not on this computer. A helper can install it.", app.name()));
+            widgets::words(ui, &look, &format!("{} is not on this computer. A helper can install it{}.", app.name(), if cfg!(windows) { ", or LibreOffice from libreoffice.org, which is free and opens inside Companion" } else { "" }));
         }
     }
 
