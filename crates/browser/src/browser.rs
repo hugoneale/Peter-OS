@@ -2,6 +2,7 @@ use crate::{checks, hands::{self, Held}, unseen};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use companion_core::{
     browse::{Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_PAGE_TAB, Key, Login, PageColours, PageBox, Part, Question, RobotCheck, Tab, host},
+    details::Form,
     files::Kind,
     safety,
 };
@@ -318,6 +319,12 @@ impl Browser {
                 let details = [host, user, password].map(|text| serde_json::Value::from(text).to_string()).join(",");
                 view.evaluate_javascript(&format!("companionFill({details})"), Some(APART), None, gio::Cancellable::NONE, |_| {});
             }
+            Command::FillForm { tab, host, answers, password } => {
+                let Some(view) = self.view(tab) else { return };
+                let answers: serde_json::Map<_, _> = answers.into_iter().filter_map(|(ask, text)| Some((serde_json::to_value(ask).ok()?.as_str()?.to_owned(), text.into()))).collect();
+                let host = serde_json::Value::String(host);
+                self.ask(&view, &format!("companionFillForm({host}, {}, {})", serde_json::Value::Object(answers), serde_json::Value::from(password)));
+            }
             Command::ReadText { tab } => match self.view(tab) {
                 Some(view) => read(&view, move |text| tell(&Event::Text { tab, text })),
                 None => tell(&Event::Text { tab, text: String::new() }),
@@ -612,6 +619,7 @@ impl Browser {
             if event == LoadEvent::Committed {
                 count.set(0);
                 tell(&Event::PasswordBox { tab, there: false });
+                tell(&Event::Form { tab, form: None });
                 tell(&Event::RobotCheck { tab, check: None });
             }
             changed(view);
@@ -824,6 +832,14 @@ impl Browser {
         let Some(view) = self.pages.borrow().get(&tab).cloned() else { return };
         if let Some(there) = message["box"].as_bool() {
             return tell(&Event::PasswordBox { tab, there });
+        }
+        if !message["form"].is_null() {
+            let form = serde_json::from_value::<Form>(message["form"].clone()).ok();
+            return tell(&Event::Form { tab, form });
+        }
+        if message["filled"].is_object() {
+            let boxes = message["filled"]["boxes"].as_u64().unwrap_or_default() as u32;
+            return tell(&Event::Filled { tab, boxes, password: message["filled"]["password"] == true });
         }
         if message["robot"].is_string() {
             let check = match message["robot"].as_str() {

@@ -1514,6 +1514,34 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         app.web.pages.clear();
         app.settings.robot_checks = vec!["www.shop.test".into()];
     })));
+    for (name, words) in [("Shopping", ""), ("Shopping-typed", "a warm winter dressing gown")] {
+        all.push((name.into(), Box::new(move |app, ctx| {
+            app.go(Page::Internet, ctx);
+            app.web.pages.clear();
+            app.web.shopping = true;
+            app.web.to_buy = words.into();
+        })));
+    }
+    all.push(("Shopping-details".into(), Box::new(|app, ctx| {
+        app.go(Page::Internet, ctx);
+        app.web.view = crate::web::View::Details;
+        app.web.own.details = Some(margaret());
+    })));
+    all.push(("Shopping-form".into(), Box::new(|app, ctx| {
+        app.go(Page::Internet, ctx);
+        new_account(app);
+    })));
+    all.push(("Sheet-FillForm".into(), Box::new(|app, ctx| {
+        app.vault.save("details", &margaret()).unwrap();
+        app.go(Page::Internet, ctx);
+        new_account(app);
+        app.begin_filling();
+    })));
+    all.push(("Shopping-over".into(), Box::new(|app, ctx| {
+        app.go(Page::Home, ctx);
+        app.web.pages.clear();
+        app.web.current = None;
+    })));
     for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News, Page::Calendar, Page::People, Page::Player, Page::Games, Page::Hobbies] {
         all.push((format!("{page:?}"), Box::new(move |app, ctx| {
             app.go(page, ctx);
@@ -3313,4 +3341,167 @@ fn a_letter_that_cannot_be_saved_is_not_lost() {
     assert!(h.state().letter.is_none());
     let saved = fs::read_dir(&folder).unwrap().flatten().next().unwrap().path();
     assert!(fs::read_to_string(saved).unwrap().contains("The gate is broken."));
+}
+
+/// A page for making a new account, as the browser would describe it.
+fn new_account(app: &mut App) {
+    use companion_core::details::{Ask, Form};
+    let form = Form { asks: vec![Ask::Title, Ask::First, Ask::Last, Ask::Email, Ask::Mobile, Ask::Line1, Ask::Town, Ask::Postcode, Ask::Birth], password: true, longest: 0 };
+    app.web.pages = vec![crate::web::Page { tab: 1, address: "https://www.shop.test/register".into(), title: "New account".into(), form: Some(form), ..Default::default() }];
+    app.web.current = Some(1);
+}
+
+fn margaret() -> companion_core::details::Details {
+    companion_core::details::Details {
+        title: "Mrs".into(), first: "Margaret".into(), last: "Hill".into(), email: "margaret@example.org".into(), mobile: "07700 900123".into(),
+        line1: "12 Rose Lane".into(), town: "Leeds".into(), postcode: "LS1 4AP".into(), born: "4 March 1942".into(), ..Default::default()
+    }
+}
+
+#[test]
+fn shops_are_a_press_away_and_details_are_kept_locked_and_sent_only_after_a_yes() {
+    use egui::accesskit::Role;
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    press(&mut h, "Internet");
+    h.get_by_role_and_label(Role::RadioButton, "Shopping").click();
+    settle(&mut h);
+    for shop in companion_core::shopping::Shop::ALL {
+        h.get_by_role_and_label(Role::Button, &format!("Open {}", shop.name()));
+    }
+    h.state_mut().web.to_buy = "tea cosy".into();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Look for tea cosy at Argos");
+
+    // Nothing is known yet, so asking for the form leads to the details first.
+    new_account(h.state_mut());
+    h.run_steps(3);
+    press(&mut h, "Fill in my details");
+    assert_eq!(h.state().web.view, crate::web::View::Details);
+    let typed = h.get_by_role_and_label(Role::TextInput, "First name");
+    typed.focus();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, "First name").type_text("Margaret");
+    h.run_steps(3);
+    assert_eq!(h.state().web.own.details.as_ref().unwrap().first, "Margaret");
+    *h.state_mut().web.own.details.as_mut().unwrap() = margaret();
+    press(&mut h, "Save, and fill in the form");
+    assert_eq!(h.state().sheets, [crate::sheets::Sheet::FillForm]);
+    h.get_by_role_and_label(Role::CheckBox, "Mrs Margaret Hill");
+    h.get_by_role_and_label(Role::CheckBox, "12 Rose Lane, Leeds, LS1 4AP");
+    h.get_by_role_and_label(Role::CheckBox, "4 March 1942").click();
+    h.run_steps(3);
+    let file = fs::read_to_string(computer.data().join("details-locked.json")).unwrap();
+    assert!(!file.contains("Margaret") && !file.contains("Rose") && !computer.data().join("details.json").exists());
+    press(&mut h, "Fill it in");
+    assert!(h.state().web.own.details.is_none(), "not left open");
+    assert!(!fs::exists(computer.data().join("passwords-locked.json")).unwrap(), "a password is kept only when it is in the page");
+    h.state_mut().form_filled(1, 8, true);
+    settle(&mut h);
+    assert!(h.state().caption().contains("My passwords"), "{}", h.state().caption());
+    assert!(h.state().web.page().unwrap().private, "the AI has to ask now");
+    assert!(h.query_by_label("Fill in my details").is_none() && h.query_by_label("Fill in my password").is_none(), "asked once");
+    assert!(h.state_mut().open_logins());
+    let login = h.state().web.logins.as_ref().unwrap().0[0].clone();
+    assert_eq!((login.host.as_str(), login.user.as_str(), login.password.len()), ("www.shop.test", "margaret@example.org", 17));
+    assert!(h.state().web.own.has_kept(&login));
+
+    // A page that has moved to another website gets nothing.
+    new_account(h.state_mut());
+    h.run_steps(3);
+    press(&mut h, "Fill in my details");
+    h.state_mut().web.pages[0].address = "https://www.shop.test.evil.com/register".into();
+    press(&mut h, "Fill it in");
+    assert!(h.state().caption().contains("I have not filled anything in"), "{}", h.state().caption());
+}
+
+#[test]
+fn a_pin_is_needed_before_a_form_is_filled_in() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let app = h.state_mut();
+    app.vault.save("details", &margaret()).unwrap();
+    app.vault.set_pin("2580").unwrap();
+    app.lock_now();
+    press(&mut h, "Internet");
+    new_account(h.state_mut());
+    h.run_steps(3);
+    press(&mut h, "Fill in my details");
+    assert_eq!(h.state().web.view, crate::web::View::Unlock);
+    assert!(h.state().sheets.is_empty() && h.state().web.own.details.is_none());
+    for number in ["2", "5", "8", "0", "OK"] {
+        press(&mut h, number);
+    }
+    assert_eq!(h.state().sheets, [crate::sheets::Sheet::FillForm], "{}", h.state().caption());
+    h.state_mut().lock_now();
+    settle(&mut h);
+    assert!(h.state().sheets.is_empty() && h.state().web.own.details.is_none() && h.state().web.own.filling.is_none());
+}
+
+const NEW_ACCOUNT: &str = r#"<!DOCTYPE html><title>New account</title><body style="font:16px sans-serif">
+<form id=login action="/in"><input name=email placeholder="Email address"><input type=password name=password autocomplete=current-password></form>
+<h1>Make an account</h1>
+<form id=join onsubmit="event.preventDefault(); document.title='Sent'">
+<p><label>Title <select id=title name=title><option value="">Please choose<option value=1>Mr<option value=2>Mrs<option value=3>Ms</select></label>
+<p><label>First name <input id=first name=firstName></label> <label>Surname <input id=last name=lastName></label>
+<p><label>Email address <input id=mail type=email name=email></label> <label>Mobile number <input id=mob type=tel name=mobile maxlength=11></label>
+<p><label>Address line 1 <input id=a1 name=addressLine1></label> <label>Town or city <input id=town name=city></label> <label>Postcode <input id=pc name=postcode></label>
+<fieldset><legend>Date of birth</legend><input id=d name=day placeholder=DD size=3><select id=m name=month><option value="">Month<option value=0>January<option value=1>February<option value=2>March<option value=3>April</select><input id=y name=year placeholder=YYYY size=5></fieldset>
+<p><label>Clubcard number <input id=club name=clubcardNumber></label> <label>Name on card <input id=card name=ccname autocomplete=cc-name></label>
+<label>Card expiry month <input id=exp name=expiryMonth></label>
+<div style="opacity:0;position:absolute"><label>County <input id=trap name=county></label></div>
+<p><label>Create a password <input id=p1 type=password name=password></label> <label>Confirm password <input id=p2 type=password name=confirm></label>
+<p><button id=go>Create account</button></form>
+<p id=seen></p><script>
+const $ = (id) => document.getElementById(id);
+setInterval(() => { $('seen').textContent = 'Seen: ' + ['title','first','last','mail','mob','a1','town','pc','d','m','y','club','card','exp','trap'].map((id) => id + '=' + $(id).value).join(';') + ';passwords=' + ($('p1').value === $('p2').value) + $('p1').value.length + ';login=' + $('login').email.value + $('login').password.value + ';title=' + document.title; }, 100);
+</script>"#;
+
+/// Needs a display and SafeSerf. The page is served from here.
+#[test]
+#[ignore = "needs a display and SafeSerf"]
+fn a_real_form_is_filled_in_and_never_sent() {
+    use std::io::{Read, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/register", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in server.incoming().flatten() {
+            let _ = stream.read(&mut [0; 4096]);
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{NEW_ACCOUNT}", NEW_ACCOUNT.len());
+        }
+    });
+    let computer = Computer::new(ready());
+    let mut h = computer.open_with_web(true);
+    let ctx = h.ctx.clone();
+    h.state_mut().vault.save("details", &companion_core::details::Details { county: "Yorkshire".into(), ..margaret() }).unwrap();
+    h.state_mut().go(Page::Internet, &ctx);
+    h.state_mut().web.shopping = true;
+    h.run_steps(4);
+    keep(&mut h, "form-0-shopping");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "My details");
+    h.state_mut().visit(&address, &ctx);
+    until(&mut h, "the form is noticed", |app| app.web.page().is_some_and(|page| page.form.is_some()));
+    let form = h.state().web.page().unwrap().form.clone().unwrap();
+    println!("{form:?}");
+    assert!(form.password && !form.asks.contains(&companion_core::details::Ask::County), "a box that can't be seen is not asked about");
+    rest(&mut h, 600);
+    keep(&mut h, "form-1-asked");
+    press(&mut h, "Fill in my details");
+    keep(&mut h, "form-2-shown");
+    press(&mut h, "Fill it in");
+    until(&mut h, "it is filled in", |app| app.web.page().is_some_and(|page| page.form_done));
+    let seen = |app: &App| app.web.outline.iter().find(|part| part.text.starts_with("Seen:")).map(|part| part.text.clone()).unwrap_or_default();
+    until(&mut h, "the page has it", |app| seen(app).contains("first=Margaret"));
+    rest(&mut h, 400);
+    assert_eq!(seen(h.state()), "Seen: title=2;first=Margaret;last=Hill;mail=margaret@example.org;mob=07700900123;a1=12 Rose Lane;town=Leeds;pc=LS1 4AP;d=04;m=2;y=1942;club=;card=;exp=;trap=;passwords=true17;login=;title=New account");
+    keep(&mut h, "form-3-filled");
+    // Sending it afterwards does not ask about the password again.
+    let button = h.state().web.outline.iter().find(|part| part.text == "Create account").unwrap().id;
+    let tab = h.state().web.current.unwrap();
+    h.state_mut().web.tell(&companion_core::browse::Command::Use { tab, part: button });
+    until(&mut h, "it is sent", |app| app.web.page().is_some_and(|page| page.title == "Sent"));
+    rest(&mut h, 400);
+    assert!(h.state().web.offer.is_none());
+    assert!(h.state_mut().open_logins());
+    assert_eq!(h.state().web.logins.as_ref().unwrap().0[0].user, "margaret@example.org");
 }

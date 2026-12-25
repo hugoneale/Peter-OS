@@ -74,6 +74,8 @@ pub enum Intent {
     /// Something for the calendar, as it was understood.
     Remember(Box<crate::calendar::Event>),
     SearchWeb(String),
+    /// The Shopping page, or one of the shops on it.
+    Shop(Option<crate::shopping::Shop>),
     Bank,
     SpentThisMonth,
     WhatWasIDoing,
@@ -226,6 +228,17 @@ pub fn understand(text: &str, today: NaiveDate) -> Intent {
         None
     };
 
+    if words.len() <= 6 {
+        // Only when it is asked for by name. "Tesco £42" belongs to the budget.
+        let going = first_is(&words, &["open", "go", "visit", "shop"]) || words.len() == 1;
+        if let Some(shop) = words.iter().find_map(|word| crate::shopping::Shop::named(word)).filter(|_| going && kind.is_none()) {
+            return Intent::Shop(Some(shop));
+        }
+        if says(&["online shopping", "go shopping", "do some shopping", "do my shopping", "shop online", "shopping online"]) || sentence == " shopping " {
+            return Intent::Shop(None);
+        }
+    }
+
     let web = has(&["website", "websites", "internet", "online", "web", "google", "browse", "buy"]);
     let looking = has(&["find", "search", "where", "look", "show", "open", "see", "get", "view"]);
     if web {
@@ -305,6 +318,10 @@ fn playing(words: &[String]) -> Option<Playing> {
             Playing::Some(rest.split(' ').filter(|word| !plain.contains(word)).collect::<Vec<_>>().join(" "))
         }
     })
+}
+
+fn first_is(words: &[String], options: &[&str]) -> bool {
+    words.first().is_some_and(|word| options.contains(&word.as_str()))
 }
 
 fn page_named(words: &[String]) -> Option<Page> {
@@ -419,6 +436,11 @@ mod tests {
         assert!(matches!(ask("Call Anna"), Intent::Call(_)));
         assert!(!matches!(ask("How do I find a letter from the phone company about my contract"), Intent::Call(_)));
         assert!(matches!(ask("Appointment at the dentist on Monday at 3pm"), Intent::Remember(_)));
+        use crate::shopping::Shop;
+        assert_eq!(ask("Open Amazon"), Intent::Shop(Some(Shop::Amazon)));
+        assert_eq!(ask("I want to go shopping"), Intent::Shop(None));
+        assert!(!matches!(ask("Open the Argos letter"), Intent::Shop(_)));
+        assert!(!matches!(ask("How much have I spent at Tesco"), Intent::Shop(_)));
         assert_eq!(ask("Make a new spreadsheet"), Intent::NewWork(crate::office::Sort::Sheet));
         assert!(matches!(ask("Find my new spreadsheet"), Intent::Find(_) | Intent::Go(_)));
         assert_eq!(

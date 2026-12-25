@@ -74,6 +74,30 @@ window of its own, so a bad page cannot take the desktop down with it.
 - If a page stops it, it starts again by itself and brings the pages back. If that
   happens three times in five minutes, it closes them so you can carry on.
 
+### Shopping
+
+The start page has a **Shopping** side, also one press away beside **New tab**, or by
+saying "go shopping" or "open Amazon".
+
+- **Six shops**: Amazon, Argos, Sainsbury's, Tesco, Morrisons and eBay, by name, first
+  letter and a colour. Their logos are left out, because they need permission. Type what
+  you want first, and each shop opens with its own search done. Each opens only at the
+  address written in `crates/core/src/shopping.rs`, never through a search.
+- **My details**: name, address, telephone numbers, email and date of birth, typed once
+  and encrypted in the vault like the passwords. They lock with the PIN. The AI never
+  sees them, and has to ask before it looks at a page they have been put in.
+- **Filling in a form**: when a page asks for these, a line above it offers to fill it in.
+  First everything that would be sent is shown, with the name of the website, and
+  any of it can be left out. Boxes that have something in them already, and boxes that
+  can't be seen, are left alone. The page's own button is never pressed.
+- **A strong password** can be made for a new account. It is kept in My passwords as
+  it goes in.
+- Card numbers are never kept or filled in. Forms in a frame of another website,
+  and pages without https, are not filled in either.
+
+On Windows the shops open in Microsoft Edge, and My details is not shown there, because
+filling in a form needs our own page engine. Edge has a form filler of its own.
+
 ## Letters, spreadsheets and slides
 
 Documents opens and makes Word, Excel and PowerPoint files, and LibreOffice's own,

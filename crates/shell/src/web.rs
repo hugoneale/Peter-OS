@@ -21,6 +21,12 @@ pub struct Page {
     pub back: bool,
     pub forward: bool,
     pub password_box: bool,
+    /// A form here that the user's own details would fit.
+    pub form: Option<companion_core::details::Form>,
+    /// It has been filled in, or the user would rather do it.
+    pub form_done: bool,
+    /// A new password has gone into it, so an old one is not offered.
+    pub form_filled: bool,
     /// This page has asked for a password, so what it shows may be private.
     pub private: bool,
     pub warning: Option<String>,
@@ -43,7 +49,8 @@ pub enum View {
     #[default]
     Pages,
     Passwords,
-    /// The PIN is needed before a password can be filled in or kept.
+    Details,
+    /// The PIN is needed before a form can be filled in, or a password kept.
     Unlock,
 }
 
@@ -96,6 +103,10 @@ pub struct Web {
     /// When the page was last pressed with the mouse.
     pub pressed_at: Option<std::time::Instant>,
     pub logins: Option<Logins>,
+    pub own: crate::pages::shopping::Own,
+    /// The start page is on its Shopping side, and what is to be bought there.
+    pub shopping: bool,
+    pub to_buy: String,
     /// A sign-in that was just typed, waiting for a yes or no.
     pub offer: Option<Login>,
     pub notice: Option<String>,
@@ -161,6 +172,9 @@ impl Web {
             favourites,
             pressed_at: None,
             logins: None,
+            own: Default::default(),
+            shopping: false,
+            to_buy: String::new(),
             offer: None,
             notice: None,
             typed: String::new(),
@@ -517,6 +531,7 @@ impl App {
         self.web.wants_files = None;
         self.web.popup = None;
         self.web.bank = None;
+        self.close_details();
         self.page_read(None);
         self.web.faults.retain(|at| at.elapsed() < Duration::from_secs(300));
         self.web.faults.push(Instant::now());
@@ -595,6 +610,15 @@ impl App {
                     }
                 }
             }
+            Event::Form { tab, form } => {
+                if let Some(page) = self.web.get(tab) {
+                    // A new page, or the next step of this one, may be asked about again.
+                    page.form_done &= form.is_some() && page.form.as_ref().map(|form| &form.asks) == form.as_ref().map(|form| &form.asks);
+                    page.form_filled &= page.form_done;
+                    page.form = form;
+                }
+            }
+            Event::Filled { tab, boxes, password } => self.form_filled(tab, boxes, password),
             Event::SignedIn { tab, login } => {
                 let popup = self.web.popup.as_ref().is_some_and(|popup| popup.tab == tab);
                 let known = self.web.logins.as_ref().is_some_and(|logins| logins.0.contains(&login));
@@ -602,7 +626,7 @@ impl App {
                     self.settings.signed_in.push(login.host.clone());
                     self.settings_changed(ctx);
                 }
-                if !popup && !known && self.web.bank.is_none() && !self.settings.never_save.contains(&login.host) {
+                if !popup && !known && !self.web.own.has_kept(&login) && self.web.bank.is_none() && !self.settings.never_save.contains(&login.host) {
                     self.web.offer = Some(login);
                 }
             }

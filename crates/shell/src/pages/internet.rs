@@ -16,6 +16,7 @@ enum Press {
     Tab(u32),
     CloseTab(u32),
     NewTab,
+    Shop,
     Say(Command),
     Go,
     Favourite,
@@ -33,14 +34,19 @@ impl App {
         let ctx = ui.ctx().clone();
         match self.web.view {
             View::Passwords => return in_scroll(ui, |ui| self.passwords_page(ui)),
+            View::Details => return in_scroll(ui, |ui| self.details_page(ui)),
             View::Unlock => return in_scroll(ui, |ui| {
                 let look = self.look;
                 if widgets::button(ui, &look, None, "Back to the page", Style::Outline).clicked() {
                     self.web.view = View::Pages;
+                    self.web.own.filling = None;
                     return;
                 }
-                self.locked_page(ui, "Your passwords");
-                if self.open_logins() {
+                let form = self.web.own.filling.is_some();
+                self.locked_page(ui, if form { "Your details" } else { "Your passwords" });
+                if form && !self.vault.is_locked() {
+                    self.go_on_filling();
+                } else if !form && self.open_logins() {
                     if self.web.offer.is_some() { self.keep_offer() } else { self.fill_password() }
                 }
             }),
@@ -174,7 +180,7 @@ impl App {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         // Tabs share the width, so none ever slides out of sight.
         ui.horizontal(|ui| {
-            let new = 124.0 * look.scale;
+            let new = widgets::small_width(ui, &look, false, "New tab") + widgets::small_width(ui, &look, false, "Shopping") + 6.0;
             let count = self.web.pages.len() as f32;
             let width = ((ui.available_width() - new - 6.0) / count - 6.0).min(260.0);
             for page in &self.web.pages {
@@ -189,6 +195,9 @@ impl App {
             }
             if widgets::small(ui, &look, "New tab", look.navigation, look.on_dark).clicked() {
                 press = Some(Press::NewTab);
+            }
+            if widgets::small(ui, &look, "Shopping", look.navigation, look.on_dark).clicked() {
+                press = Some(Press::Shop);
             }
         });
         let Some(page) = self.web.page().cloned() else { return };
@@ -236,7 +245,9 @@ impl App {
                 self.web.ready_to_type = if self.web.page().is_some_and(|page| page.address.is_empty()) { 3 } else { 0 };
             }
             Some(Press::CloseTab(tab)) => self.web.close_tab(tab),
-            Some(Press::NewTab) => {
+            Some(Press::Shop) if page.address.is_empty() && page.stopped.is_none() => self.web.shopping = true,
+            Some(new @ (Press::NewTab | Press::Shop)) => {
+                self.web.shopping = matches!(new, Press::Shop);
                 if self.web.open("about:blank", true, false, ctx) {
                     // The start page is shown until an address is chosen.
                     if let Some(page) = self.web.pages.last_mut() {
@@ -446,7 +457,17 @@ impl App {
                     self.settings_changed(ctx);
                 }
             });
-        } else if page.password_box && self.web.bank.is_none() {
+        } else if page.form.is_some() && !page.form_done && self.web.bank.is_none() {
+            let new = page.form.as_ref().is_some_and(|form| form.password);
+            let text = if new { "This page is for a new account. I can fill in your details." } else { "This page asks for your details." };
+            widgets::banner(ui, &look, look.accent, look.on_accent, text, &["Fill in my details", "Not now"], |choice| {
+                if choice == 0 {
+                    self.begin_filling();
+                } else if let Some(page) = self.web.pages.iter_mut().find(|p| p.tab == page.tab) {
+                    page.form_done = true;
+                }
+            });
+        } else if page.password_box && !page.form_filled && self.web.bank.is_none() {
             widgets::banner(ui, &look, look.navigation, look.on_dark, "This page asks for a password.", &["Fill in my password"], |_| self.fill_password());
         }
         if let Some(notice) = self.web.notice.clone() {
@@ -494,7 +515,14 @@ impl App {
         let look = self.look;
         let ctx = ui.ctx().clone();
         ui.spacing_mut().item_spacing = vec2(14.0, 12.0);
-        widgets::heading(ui, &look, "Internet");
+        let sides = [("Search and favourites", !self.web.shopping), ("Shopping", self.web.shopping)];
+        let side = widgets::header(ui, &look, "Internet", "", |ui| widgets::segments(ui, &look, Role::RadioButton, &sides));
+        if let Some(side) = side {
+            self.web.shopping = side == 1;
+        }
+        if self.web.shopping {
+            return self.shopping(ui);
+        }
         let (before, favourites, live) = (&self.words.before, &self.web.favourites, &self.words.live);
         let go = widgets::search(ui, &look, WEB_SEARCH, &mut self.web.looking_for, self.web.ready_to_type > 0, &|typed| suggest::for_web(typed, before, favourites, live));
         if self.web.ready_to_type > 0 {
@@ -513,7 +541,7 @@ impl App {
         let mut remove = None;
         layout::blocks(ui, &look, list.len(), 260.0, 5, |ui, index, width| {
             let favourite = &list[index];
-            let (open, gone) = favourite_tile(ui, &look, &favourite.name, host(&favourite.address).unwrap_or_default(), width);
+            let (open, gone) = site_tile(ui, &look, &favourite.name, host(&favourite.address).unwrap_or_default(), &format!("{}, favourite", favourite.name), width, true);
             if gone {
                 remove = Some(favourite.address.clone());
             } else if open {
@@ -697,10 +725,10 @@ fn in_scroll(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 }
 
 /// Returns whether it was pressed, and whether its Remove was pressed.
-fn favourite_tile(ui: &mut Ui, look: &crate::theme::Look, name: &str, site: &str, width: f32) -> (bool, bool) {
+pub fn site_tile(ui: &mut Ui, look: &crate::theme::Look, name: &str, site: &str, called: &str, width: f32, can_remove: bool) -> (bool, bool) {
     let height = 84.0 * look.scale.min(1.3);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{name}, favourite")));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, called));
     let fill = if response.hovered() { look.surface.lerp_to_gamma(Color32::BLACK, 0.08) } else { look.surface };
     ui.painter().rect(rect, 14.0, fill, look.edge(), StrokeKind::Inside);
     // The first letter in a colour of its own, which stays the same every time.
@@ -712,7 +740,7 @@ fn favourite_tile(ui: &mut Ui, look: &crate::theme::Look, name: &str, site: &str
     ui.painter().text(badge.center(), eframe::egui::Align2::CENTER_CENTER, letter, look.bold(28.0), Color32::from_rgb(20, 29, 43));
     let words = |text: &str, font, ink| {
         let mut job = eframe::egui::text::LayoutJob::simple_singleline(text.to_owned(), font, ink);
-        job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(width - 126.0);
+        job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(width - if can_remove { 126.0 } else { 92.0 });
         ui.painter().layout_job(job)
     };
     let left = badge.right() + 12.0;
@@ -723,6 +751,9 @@ fn favourite_tile(ui: &mut Ui, look: &crate::theme::Look, name: &str, site: &str
     ui.painter().galley(pos2(left, below), about, look.ink_soft);
     if response.has_focus() {
         ui.painter().rect_stroke(rect.expand(2.0), 14.0, Stroke::new(4.0, look.warning), StrokeKind::Outside);
+    }
+    if !can_remove {
+        return (response.clicked(), false);
     }
     let cross = Rect::from_center_size(pos2(rect.right() - 24.0, rect.top() + 24.0), vec2(38.0, 38.0));
     let remove = ui.interact(cross, response.id.with("remove"), Sense::click());

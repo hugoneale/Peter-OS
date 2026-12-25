@@ -2,6 +2,7 @@
 //! separate program, so a fault in a web page can never take the desktop down.
 //! Each message is one line of JSON over a private pipe.
 
+use crate::details::{Ask, Form};
 use serde::{Deserialize, Serialize};
 
 pub type Tab = u32;
@@ -82,6 +83,9 @@ pub enum Command {
     Forward { tab: Tab },
     Reload { tab: Tab },
     Fill { tab: Tab, host: String, user: String, password: String },
+    /// Puts these answers in the form on this page, and a new password if there is
+    /// one. It is never sent off: the user does that.
+    FillForm { tab: Tab, host: String, answers: Vec<(Ask, String)>, password: Option<String> },
     ReadText { tab: Tab },
     /// Which page's parts are wanted, for a screen reader or for reading aloud.
     Watch(Option<Tab>),
@@ -116,6 +120,10 @@ pub enum Event {
     Typing { tab: Tab, place: PageBox },
     /// The page has a place to type a password, or no longer does.
     PasswordBox { tab: Tab, there: bool },
+    /// The page has a form for the user's own details, or no longer does.
+    Form { tab: Tab, form: Option<Form> },
+    /// How many boxes were filled in, and whether the new password went in.
+    Filled { tab: Tab, boxes: u32, password: bool },
     SignedIn { tab: Tab, login: Login },
     /// The page was not opened. `can_accept` is false when it must not be.
     Stopped { tab: Tab, address: String, why: String, can_accept: bool },
