@@ -1114,6 +1114,7 @@ dependencies = [
 name = "companion_paper"
 version = "0.17.0"
 dependencies = [
+ "crc32fast",
  "image",
  "krilla",
  "roxmltree",

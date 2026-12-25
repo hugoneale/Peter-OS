@@ -45,6 +45,7 @@ pub fn was_part(args: &[String]) -> bool {
     match which.as_str() {
         "pages" => companion_browser::run(rest),
         "whole" => companion_browser::whole(rest),
+        "pdf" => companion_paper::part(rest),
         _ => {}
     }
     #[cfg(not(windows))]
