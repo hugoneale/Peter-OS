@@ -9,7 +9,7 @@ use chrono::{Datelike, Months, NaiveDate};
 use companion_core::{
     browse::host,
     intent::today,
-    money::{BANKS, Bank, Bill, Direction, Entry, Every, INCOME, KINDS, kind_of, parse_amount, pounds},
+    money::{BANKS, Bank, Bill, Direction, Entry, Every, INCOME, KINDS, KindTotal, kind_of, parse_amount, pounds},
     safety,
 };
 use eframe::egui::{self, Align, Color32, Context, Frame, Layout, Margin, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
@@ -126,6 +126,17 @@ fn bar(ui: &mut Ui, look: &Look, part: f32, over: bool, words: &str) {
     let filled = Rect::from_min_size(area.min, vec2(area.width() * part.clamp(0.0, 1.0), area.height()));
     ui.painter().rect_filled(filled, 6.0, if over { look.danger_words } else { look.accent });
     ui.painter().rect_stroke(area, 6.0, Stroke::new(1.5, look.ink_soft), StrokeKind::Inside);
+}
+
+/// What one kind of thing has used this month, bills still to come included.
+fn used_in_words(kind: &KindTotal) -> String {
+    let used = pounds(kind.used());
+    match kind.limit {
+        Some(limit) => format!("{used} of {}", pounds(limit)),
+        None if kind.to_come == 0 => format!("{used} spent"),
+        None if kind.spent == 0 => format!("{used} to come"),
+        None => format!("{used} with bills"),
+    }
 }
 
 /// A name at one end and an amount at the other.
@@ -287,22 +298,22 @@ impl App {
     /// The month in four figures.
     fn month_figures(&self, ui: &mut Ui, entries: &[Entry]) {
         let today = today();
-        let month = self.ledger.month(today);
-        let coming = self.ledger.still_to_come(today).money_out;
+        let totals = self.ledger.totals(today);
+        let coming = totals.to_come;
         let end = today.with_day(1).map_or(today, |first| first + Months::new(1));
         let count = |direction, one: &str| match entries.iter().filter(|entry| entry.direction == direction).count() {
             0 => "nothing yet".to_owned(),
             1 => format!("1 {one}"),
             many => format!("{many} {one}s"),
         };
-        let free = self.ledger.left_to_spend(today).map(|free| {
+        let free = totals.free().map(|free| {
             let name = if free >= 0 { "Free to spend" } else { "Over your budget" };
             let about = if coming > 0 { "after bills still to come" } else { "of this month's budget" };
             widgets::Figure { name, amount: pounds(free.abs()), about: about.into(), main: true }
         });
         let rest = [
-            widgets::Figure { name: "Money in", amount: pounds(month.money_in), about: count(Direction::In, "amount"), main: false },
-            widgets::Figure { name: "Money out", amount: pounds(month.money_out), about: count(Direction::Out, "payment"), main: false },
+            widgets::Figure { name: "Money in", amount: pounds(totals.money_in), about: count(Direction::In, "amount"), main: false },
+            widgets::Figure { name: "Money out", amount: pounds(totals.money_out), about: count(Direction::Out, "payment"), main: false },
             widgets::Figure { name: "Bills to come", amount: pounds(coming), about: format!("until {}", (end - chrono::Days::new(1)).format("%-d %B")), main: false },
         ];
         let all: Vec<_> = free.into_iter().chain(rest).collect();
@@ -312,36 +323,30 @@ impl App {
     /// How much of the budget is left, and of the amount for each kind of thing.
     fn budget_panel(&mut self, ui: &mut Ui, bottom: f32) {
         let look = self.look;
-        let spent = self.ledger.month(today()).money_out;
+        let totals = self.ledger.totals(today());
         widgets::title(ui, &look, "Budget");
-        let Some(budget) = self.ledger.monthly_budget else {
+        let (Some(budget), Some(free)) = (totals.budget, totals.free()) else {
             widgets::ink(ui, &look, "Set one, and I will tell you what is free to spend.", 18.0, false);
             if widgets::at_foot(ui, "budget", bottom, |ui| widgets::link(ui, &look, "Set a monthly budget").clicked()) {
                 self.money.open(Form::Budget);
             }
             return;
         };
-        let left = budget - spent;
-        let words = if left >= 0 { format!("{} left of {}", pounds(left), pounds(budget)) } else { format!("{} over your {}", pounds(-left), pounds(budget)) };
+        let words = if free >= 0 { format!("{} free of {}", pounds(free), pounds(budget)) } else { format!("{} over your {}", pounds(-free), pounds(budget)) };
         widgets::ink(ui, &look, &words, 18.0, false);
-        let mut kinds = self.ledger.by_kind(today());
+        let mut kinds = totals.kinds.clone();
         // The ones with an amount set come first.
-        kinds.sort_by_key(|(_, _, limit)| limit.is_none());
+        kinds.sort_by_key(|kind| kind.limit.is_none());
         if self.ledger.limits.is_empty() {
-            bar(ui, &look, spent as f32 / budget.max(1) as f32, left < 0, &words);
+            bar(ui, &look, totals.used() as f32 / budget.max(1) as f32, free < 0, &words);
         }
         let each = 18.0 * look.scale * 1.35 + 22.0 + 12.0 + 8.0;
         let room = ((bottom - ui.cursor().top() - 50.0) / each).floor().max(0.0) as usize;
-        for (kind, spent, limit) in kinds.iter().take(room.max(3)) {
+        for kind in kinds.iter().take(room.max(3)) {
             ui.add_space(4.0);
-            let amount = match limit {
-                Some(limit) if spent > limit => format!("{} over", pounds(spent - limit)),
-                Some(limit) => format!("{} of {}", pounds(*spent), pounds(*limit)),
-                None => format!("{} spent", pounds(*spent)),
-            };
-            kind_and_amount(ui, &look, kind, &amount);
-            let (whole, over) = limit.map_or((budget, false), |limit| (limit, *spent > limit));
-            bar(ui, &look, *spent as f32 / whole.max(1) as f32, over, &format!("{kind}: {amount}"));
+            let amount = kind.over().map_or_else(|| used_in_words(kind), |over| format!("{} over", pounds(over)));
+            kind_and_amount(ui, &look, &kind.kind, &amount);
+            bar(ui, &look, kind.used() as f32 / kind.limit.unwrap_or(budget).max(1) as f32, kind.over().is_some(), &format!("{}: {amount}", kind.kind));
         }
         if widgets::at_foot(ui, "budget", bottom, |ui| widgets::link(ui, &look, "See my budget").clicked()) {
             self.show_money(Section::Budget);
@@ -352,10 +357,9 @@ impl App {
     fn bills_panel(&mut self, ui: &mut Ui, bottom: f32) {
         let look = self.look;
         let today = today();
-        let end = today.with_day(1).map_or(today, |first| first + Months::new(1));
-        let asked = |bill: &Bill| !bill.by_itself && bill.next <= today;
-        let mut bills: Vec<Bill> = self.ledger.bills.iter().filter(|bill| asked(bill) || (bill.direction == Direction::Out && bill.next < end)).cloned().collect();
-        bills.sort_by_key(|bill| bill.next);
+        let old = self.ledger.left_over(today).into_iter().map(|bill| (bill.next, bill.clone()));
+        let coming = self.ledger.coming(today).into_iter().filter(|(date, bill)| bill.direction == Direction::Out || bill.is_asked(today) && *date == bill.next);
+        let bills: Vec<(NaiveDate, Bill)> = old.chain(coming.map(|(date, bill)| (date, bill.clone()))).collect();
         widgets::title(ui, &look, "Bills to come");
         if bills.is_empty() {
             widgets::ink(ui, &look, "Nothing more is due this month.", 18.0, false);
@@ -363,18 +367,22 @@ impl App {
         let line = widgets::line_height(ui, &look) + 6.0;
         let mut room = (bottom - ui.cursor().top() - 50.0).max(3.0 * line);
         let mut act = None;
-        for (index, bill) in bills.iter().enumerate() {
-            let answers = asked(bill);
+        let mut shown = 0;
+        for (index, (date, bill)) in bills.iter().enumerate() {
+            // One that is due several times is answered one time after another.
+            let answers = bill.is_asked(today) && *date == bill.next;
             let need = if answers { line + 18.0 * look.scale * 1.35 + 28.0 } else { line };
             if index > 0 && room < need {
                 break;
             }
             room -= need;
-            let when = match (bill.next - today).num_days() {
-                ..0 => format!("Was due on {}", bill.next.format("%-d %B")),
+            shown = index + 1;
+            let when = match (*date - today).num_days() {
+                ..0 if (date.year(), date.month()) != (today.year(), today.month()) => date.format("Left from %-d %B").to_string(),
+                ..0 => format!("Was due on {}", date.format("%-d %B")),
                 0 => "Due today".to_owned(),
                 1 => "Tomorrow".to_owned(),
-                _ => bill.next.format("%-d %B").to_string(),
+                _ => date.format("%-d %B").to_string(),
             };
             let amount = format!("{}{}", pounds(bill.pence), if bill.direction == Direction::In { " in" } else { "" });
             widgets::line(ui, &look, &bill.what, &when, &amount, &format!("{}: {amount}. {when}", bill.what), false, !answers && index + 1 < bills.len());
@@ -392,6 +400,11 @@ impl App {
                     }
                 }
             });
+        }
+        // So that the list can be seen to come to the figure above.
+        let rest: Vec<_> = bills[shown..].iter().filter(|(_, bill)| bill.direction == Direction::Out).collect();
+        if !rest.is_empty() {
+            widgets::ink(ui, &look, &format!("And {} more, {}", rest.len(), pounds(rest.iter().map(|(_, bill)| bill.pence).sum())), 18.0, false);
         }
         if widgets::at_foot(ui, "bills", bottom, |ui| widgets::link(ui, &look, "See regular payments").clicked()) {
             self.show_money(Section::Bills);
@@ -561,21 +574,26 @@ impl App {
     fn budget(&mut self, ui: &mut Ui) {
         let look = self.look;
         let today = today();
-        let budget = self.ledger.monthly_budget;
-        let kinds = self.ledger.by_kind(today);
+        let totals = self.ledger.totals(today);
+        let (kinds, set) = (&totals.kinds, totals.set);
         let mut change = None;
-        let set: i64 = self.ledger.limits.values().sum();
-        let mut words = match budget {
-            Some(budget) => format!("Your budget is {} a month.", pounds(budget)),
-            None => "You have not set a budget yet.".to_owned(),
+        // Short, so that it stays on one line above the blocks.
+        let after = if totals.to_come > 0 { " after bills" } else { "" };
+        let mut words = match (totals.budget, totals.free()) {
+            (Some(budget), Some(free)) if free >= 0 => format!("{} of your {} budget is free to spend{after}.", pounds(free), pounds(budget)),
+            (Some(budget), Some(free)) => format!("You are {} over your {} budget{after}.", pounds(-free), pounds(budget)),
+            _ => "You have not set a budget yet.".to_owned(),
         };
-        words += &match budget {
-            Some(budget) if set > budget => format!(" The amounts below come to {}, which is {} more than that.", pounds(set), pounds(set - budget)),
-            Some(_) if set > 0 => format!(" The amounts below come to {}.", pounds(set)),
-            _ => " You can also set an amount for each kind of thing.".to_owned(),
-        };
+        words += &if set == 0 { " You can also set an amount for each kind of thing.".to_owned() } else { format!(" The amounts below come to {}.", pounds(set)) };
         widgets::words(ui, &look, &words);
-        let others = KINDS.iter().filter(|kind| !kinds.iter().any(|(name, _, _)| name == *kind)).map(|kind| ((*kind).to_owned(), 0, None));
+        // The two are brought together by a press, and never without one.
+        if set > totals.budget.unwrap_or(0) && widgets::small(ui, &look, &format!("Make my budget {}", pounds(set)), look.surface, look.ink).clicked() {
+            self.ledger.set_budget(Some(set));
+            if self.money_changed() {
+                self.say(format!("Your budget is now {} a month.", pounds(set)));
+            }
+        }
+        let others = KINDS.iter().filter(|kind| !kinds.iter().any(|known| known.kind == **kind)).map(|kind| KindTotal { kind: (*kind).to_owned(), spent: 0, to_come: 0, limit: None });
         let all: Vec<_> = kinds.iter().cloned().chain(others).collect();
         // As many as there is room for, and the rest on the next page.
         let columns = layout::columns(ui.available_width(), 215.0 * look.scale, ui.spacing().item_spacing.x, all.len(), 5);
@@ -583,21 +601,18 @@ impl App {
         let start = self.list_page.min((all.len() - 1) / shown) * shown;
         let these = &all[start..(start + shown).min(all.len())];
         layout::blocks(ui, &look, these.len(), 215.0, 5, |ui, index, width| {
-            let (kind, spent, limit) = &these[index];
+            let KindTotal { kind, limit, .. } = &these[index];
             ui.vertical(|ui| {
                 ui.set_width(width);
                 Frame::new().fill(look.surface).stroke(look.edge()).corner_radius(13).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 7.0;
                     kind_and_amount(ui, &look, kind, "");
-                    let words = match limit {
-                        Some(limit) if spent > limit => format!("{} spent, {} over", pounds(*spent), pounds(spent - limit)),
-                        Some(limit) => format!("{} of {}", pounds(*spent), pounds(*limit)),
-                        None => format!("{} spent", pounds(*spent)),
-                    };
+                    let (used, over) = (these[index].used(), these[index].over());
+                    let words = over.map_or_else(|| used_in_words(&these[index]), |over| format!("{}, {} over", pounds(used), pounds(over)));
                     widgets::ink(ui, &look, &words, 18.0, false);
                     match limit {
-                        Some(limit) => bar(ui, &look, *spent as f32 / (*limit).max(1) as f32, spent > limit, &format!("{kind}: {words}")),
+                        Some(limit) => bar(ui, &look, used as f32 / (*limit).max(1) as f32, over.is_some(), &format!("{kind}: {words}")),
                         // Kept free, so every block is as tall as the others.
                         None => ui.add_space(29.0),
                     }
@@ -619,7 +634,7 @@ impl App {
 
     fn savings(&mut self, ui: &mut Ui) {
         let look = self.look;
-        widgets::words(ui, &look, "Keep a note of what you are putting by, and what for. The money itself stays wherever you keep it.");
+        widgets::words(ui, &look, "Keep a note of what you are putting by, and what for. The money itself stays wherever you keep it, and this does not change your budget.");
         let pots = self.ledger.pots.clone();
         let mut act = None;
         layout::beside(ui, &look, 300.0, pots.len(), |ui, index| {
@@ -688,7 +703,7 @@ impl App {
                     widgets::ink(ui, &look, &format!("{} in, {} out. {ending}", pounds(total.money_in), pounds(total.money_out)), 20.0, true);
                     let each = 18.0 * look.scale * 1.35 + 22.0 + 14.0;
                     let room = ((bottom - ui.cursor().top() - 56.0) / each).floor().max(3.0) as usize;
-                    for (kind, spent, _) in self.ledger.by_kind(month).iter().filter(|(_, spent, _)| *spent > 0).take(room) {
+                    for KindTotal { kind, spent, .. } in self.ledger.by_kind(month).iter().filter(|kind| kind.spent > 0).take(room) {
                         kind_and_amount(ui, &look, kind, &pounds(*spent));
                         bar(ui, &look, *spent as f32 / total.money_out.max(1) as f32, false, &format!("{kind}: {}", pounds(*spent)));
                     }
@@ -766,7 +781,7 @@ impl App {
     fn month_in_words(&self, month: NaiveDate) -> String {
         let total = self.ledger.month(month);
         let mut text = format!("Money in: {}\n\nMoney out: {}\n\n", pounds(total.money_in), pounds(total.money_out));
-        for (kind, spent, limit) in self.ledger.by_kind(month) {
+        for KindTotal { kind, spent, limit, .. } in self.ledger.by_kind(month) {
             let of = limit.map(|limit| format!(" of {}", pounds(limit))).unwrap_or_default();
             text += &format!("{kind}: {}{of}\n\n", pounds(spent));
         }

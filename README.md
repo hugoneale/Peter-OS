@@ -132,6 +132,10 @@ To let people sign in on Google's and Microsoft's own pages, see
   still to come, with the budget, those bills and the newest things written down beneath.
 - **Regular payments**: Companion asks when each is due, or writes it down by itself.
 - **Budget** for the month and for each kind of thing. **Savings** with a goal.
+- Every amount comes from the same sum, wherever it is shown or said. Bills still to
+  come this month are already taken off what is free, and counted in the amount for their
+  kind. A bill left over from last month is counted in last month. If the separate amounts
+  come to more than the monthly budget, one press makes the budget match them.
 - **Looking back** over six months, with a printed copy of any month.
 - **Open my bank** lists your banks, and opens the bank's own website beside the budget. Nothing passes between
   the two. Companion never signs in, never keeps the bank password and never moves
