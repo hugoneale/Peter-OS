@@ -27,7 +27,7 @@ pub fn part(which: Part) -> Option<Command> {
 pub fn part(which: Part) -> Option<Command> {
     let name = match which {
         Part::Pages => "pages",
-        Part::Player => return None,
+        Part::Player => "player",
         Part::Office => return None,
     };
     let mut command = Command::new(std::env::current_exe().ok()?);
@@ -45,6 +45,7 @@ pub fn was_part(args: &[String]) -> bool {
     match which.as_str() {
         "pages" => companion_browser::run(rest),
         "whole" => companion_browser::whole(rest),
+        "player" => companion_player::run(rest.iter().map(Into::into).collect()),
         "pdf" => companion_paper::part(rest),
         _ => {}
     }

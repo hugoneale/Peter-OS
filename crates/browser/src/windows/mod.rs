@@ -912,6 +912,9 @@ impl Browser {
                 *browser.list.borrow_mut() = about["executionContextId"].as_i64().map(|space| List(tab, session.to_owned(), space));
                 return tell(&Event::List { items });
             }
+            if message["print"] == true {
+                return tell(&Event::WantsPrint { tab });
+            }
             if let Some(event) = shared::heard(tab, &message, &address(&page)) {
                 tell(&event);
             }
@@ -1225,6 +1228,9 @@ fn prepare_session(web: &ICoreWebView2, session: &str, tab: Tab) {
     engine::tell(web, session, "Runtime.addBinding", &json!({ "name": "companionTell", "executionContextName": APART }));
     engine::tell(web, session, "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": own, "worldName": APART, "runImmediately": !session.is_empty() }));
     engine::tell(web, session, "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": include_str!("../frames.js"), "runImmediately": !session.is_empty() }));
+    // The engine would open a window of its own to print.
+    let print = "window.print = new Proxy(window.print, { apply() { dispatchEvent(new Event('companion-print')); } });";
+    engine::tell(web, session, "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": print, "runImmediately": !session.is_empty() }));
     engine::tell(web, session, "Page.setInterceptFileChooserDialog", &json!({ "enabled": true }));
     // Parts of a page that belong to another website are kept in a program of their own.
     engine::tell(web, session, "Target.setAutoAttach", &json!({ "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true }));

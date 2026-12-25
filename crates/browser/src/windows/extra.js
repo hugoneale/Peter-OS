@@ -13,6 +13,7 @@ window.companionSheet = (rules) => {
 (() => {
   const tell = (message) => companionTell(JSON.stringify({ tab: window.companionTab, ...message }));
   window.companionSheet(BARS + 'input::-webkit-calendar-picker-indicator{display:none!important}');
+  addEventListener('companion-print', () => tell({ print: true }));
   let list, items = [];
   const open = (box) => {
     list = box;

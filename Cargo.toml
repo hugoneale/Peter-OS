@@ -14,6 +14,7 @@ companion_platform = { path = "crates/platform" }
 companion_voice = { path = "crates/voice" }
 companion_ai = { path = "crates/ai" }
 companion_browser = { path = "crates/browser" }
+companion_player = { path = "crates/player" }
 companion_mail = { path = "crates/mail" }
 companion_paper = { path = "crates/paper" }
 companion_feeds = { path = "crates/feeds" }

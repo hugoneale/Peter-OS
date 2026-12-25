@@ -1145,6 +1145,8 @@ dependencies = [
  "image",
  "serde_json",
  "tempfile",
+ "windows 0.101.0",
+ "windows-core 0.101.0",
 ]
 
 [[package]]
@@ -1170,6 +1172,7 @@ dependencies = [
  "companion_map",
  "companion_paper",
  "companion_platform",
+ "companion_player",
  "companion_sense",
  "companion_voice",
  "eframe",

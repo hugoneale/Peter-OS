@@ -1,7 +1,11 @@
 //! Music and films from the main screen's side: starting the player, what is on,
 //! and remembering where each was left.
 
-use crate::{app::App, pages::photos};
+use crate::{
+    app::App,
+    pages::photos,
+    parts::{Part, part},
+};
 use companion_core::{
     activity::Task,
     files::{Item, Kind},
@@ -99,11 +103,6 @@ pub struct Player {
     drawing: Option<Receiver<(PathBuf, Option<PathBuf>)>>,
 }
 
-fn program() -> Option<PathBuf> {
-    let here = std::env::current_exe().ok()?;
-    [here.with_file_name("companion-player"), "/usr/libexec/companion-desktop/companion-player".into()].into_iter().find(|path| path.is_file())
-}
-
 impl Player {
     pub fn new(store: &Store, folder: PathBuf, possible: bool) -> Self {
         Self {
@@ -134,7 +133,7 @@ impl Player {
     }
 
     pub fn is_possible(&self) -> bool {
-        cfg!(target_os = "linux") && self.possible && (self.running.is_some() || program().is_some())
+        self.possible && (self.running.is_some() || part(Part::Player).is_some())
     }
 
     pub fn is_playing(&self) -> bool {
@@ -145,11 +144,10 @@ impl Player {
         if self.running.is_some() {
             return true;
         }
-        let Some(program) = self.is_possible().then(program).flatten() else { return false };
+        let Some(mut command) = self.possible.then(|| part(Part::Player)).flatten() else { return false };
         // Each picture goes through memory, where there is a place for that.
         let memory = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|folder| folder.is_dir());
         let Ok(folder) = tempfile::Builder::new().prefix("companion-player-").tempdir_in(memory.unwrap_or_else(std::env::temp_dir)) else { return false };
-        let mut command = std::process::Command::new(program);
         command.arg(folder.path()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         if self.silent {
             command.env("COMPANION_SILENT", "1");
@@ -236,13 +234,13 @@ impl Player {
         }
         // One at a time, so the computer stays quick.
         if self.drawing.is_none() && !item.online_only && !self.is_playing() && self.is_possible() {
-            let program = program()?;
+            let mut program = part(Part::Player)?;
             let (send, receive) = channel();
             let (film, folder, ctx) = (item.path.clone(), self.folder.clone(), ctx.clone());
             std::thread::spawn(move || {
                 let _ = std::fs::create_dir_all(folder);
                 let part = to.with_extension("part");
-                let done = std::process::Command::new(program).arg("still").arg(&film).arg(&part).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+                let done = program.arg("still").arg(&film).arg(&part).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
                 let made = done.is_ok_and(|status| status.success()) && std::fs::rename(&part, &to).is_ok();
                 let _ = send.send((film, made.then_some(to)));
                 ctx.request_repaint();
