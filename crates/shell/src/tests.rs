@@ -2767,6 +2767,9 @@ fn an_appointment_is_added_in_words_and_a_reminder_is_given() {
     assert_eq!(h.state().sheets, [Sheet::Event]);
     assert_eq!(h.get_by_label("What is it?").value().as_deref(), Some("Take my tablets"));
     assert_eq!(h.get_by_label("What time? Leave it empty for all day").value().as_deref(), Some("8:00 AM"));
+    // Once today's time has gone by, it begins tomorrow. The rest of this test begins today at any hour.
+    assert!([today(), today().succ_opt().unwrap()].contains(&h.state().days.form.event.date));
+    h.state_mut().days.form.event.date = today();
     // A time that makes no sense is not guessed at.
     h.state_mut().days.form.time = "soonish".into();
     press(&mut h, "Save");
