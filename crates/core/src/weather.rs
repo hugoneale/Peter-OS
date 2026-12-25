@@ -90,6 +90,13 @@ pub fn sky(code: i64) -> (Sky, &'static str) {
         27 => (Sky::Snow, "Heavy snow"),
         28 | 29 => (Sky::Thunder, "Thundery showers"),
         30 => (Sky::Thunder, "Thunder"),
+        // The Met Office has no numbers for these, and MET Norway has words.
+        101 => (Sky::Sun, "Mostly sunny"),
+        102 => (Sky::Moon, "Mostly clear"),
+        103 => (Sky::HeavyRain, "Rain"),
+        104 => (Sky::HeavyRain, "Showers"),
+        105 => (Sky::Snow, "Snow"),
+        106 => (Sky::Snow, "Snow showers"),
         _ => (Sky::Unknown, "Not known"),
     }
 }
@@ -100,7 +107,7 @@ pub fn wind_from(degrees: f64) -> &'static str {
     NAMES[((degrees.rem_euclid(360.0) + 22.5) / 45.0) as usize % 8]
 }
 
-/// Anything the Met Office leaves out is left out here, and never made up.
+/// Anything the forecasters leave out is left out here, and never made up.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Day {
     pub date: NaiveDate,
@@ -130,18 +137,69 @@ pub struct Hour {
     pub wind: Option<f64>,
 }
 
+/// Who made a forecast. Each has to be named wherever it is shown.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Maker {
+    /// With the user's own key. All forecasts kept before 0.16 are theirs.
+    #[default]
+    MetOffice,
+    /// The Norwegian Meteorological Institute, which needs no key.
+    Norway,
+}
+
+impl Maker {
+    /// The days are worked out from their hours, so it is "based on" their data.
+    pub fn credit(self) -> &'static str {
+        match self {
+            Self::MetOffice => "Powered by Met Office data",
+            Self::Norway => "Based on data from MET Norway (CC BY 4.0)",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::MetOffice => "the Met Office",
+            Self::Norway => "MET Norway",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Forecast {
     pub place: Place,
     pub fetched: DateTime<Utc>,
     pub days: Vec<Day>,
     pub hours: Vec<Hour>,
+    #[serde(default)]
+    pub maker: Maker,
+    /// When there may be a newer one, if they said so. They must not be asked before.
+    #[serde(default)]
+    pub until: Option<DateTime<Utc>>,
+    /// Their own words for when this was made, given back to them when asking again.
+    #[serde(default)]
+    pub made: Option<String>,
 }
 
 impl Forecast {
     /// Whether a newer one is worth asking for. The Met Office makes one every hour.
     pub fn is_old(&self, now: DateTime<Utc>) -> bool {
-        now - self.fetched > Duration::minutes(60) || self.fetched > now + Duration::minutes(5)
+        // A clock that was wrong must not stop the forecast for ever.
+        let until = self.until.filter(|until| *until - self.fetched < Duration::hours(12)).unwrap_or(self.fetched + Duration::minutes(60)).max(self.fetched + Duration::minutes(10));
+        now > until || self.fetched > now + Duration::minutes(5)
+    }
+
+    /// In the evening a new forecast no longer has the morning in it, so what
+    /// was expected of today is kept from the one before.
+    pub fn keep_today(&mut self, before: &Self, today: NaiveDate) {
+        if before.place != self.place || before.maker != self.maker {
+            return;
+        }
+        let Some(old) = before.day(today) else { return };
+        let Some(new) = self.days.iter_mut().find(|day| day.date == today) else { return };
+        new.high = match (new.high, old.high) {
+            (Some(new), Some(old)) => Some(new.max(old)),
+            (new, old) => new.or(old),
+        };
     }
 
     pub fn day(&self, date: NaiveDate) -> Option<&Day> {
@@ -165,6 +223,13 @@ impl Forecast {
         said.push('.');
         if let Some(chance) = day.chance {
             said += &format!(" The chance of rain is {chance:.0} percent.");
+        } else if let Some(rain) = day.rain {
+            said += &match rain.round() {
+                _ if rain < 0.1 => " No rain is expected.".to_owned(),
+                0.0 => " Less than a millimetre of rain is expected.".to_owned(),
+                1.0 => " About 1 millimetre of rain is expected.".to_owned(),
+                whole => format!(" About {whole:.0} millimetres of rain is expected."),
+            };
         }
         Some(said)
     }
@@ -409,6 +474,21 @@ mod tests {
 
     fn day(month: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, month, day).unwrap()
+    }
+
+    #[test]
+    fn a_forecast_is_asked_for_again_only_when_there_may_be_a_newer_one() {
+        let now = Utc::now();
+        let mut forecast = Forecast { place: towns("Leeds").remove(0), fetched: now, days: Vec::new(), hours: Vec::new(), maker: Maker::Norway, until: Some(now + Duration::minutes(95)), made: None };
+        assert!(!forecast.is_old(now + Duration::minutes(90)) && forecast.is_old(now + Duration::minutes(96)));
+        // A wrong clock neither asks all the time nor stops asking.
+        forecast.until = Some(now - Duration::hours(3));
+        assert!(!forecast.is_old(now + Duration::minutes(9)) && forecast.is_old(now + Duration::minutes(11)));
+        forecast.until = Some(now + Duration::days(30));
+        assert!(forecast.is_old(now + Duration::minutes(61)));
+        // One kept by an older Companion has none of this, and is the Met Office's.
+        let old: Forecast = serde_json::from_str(r#"{"place":{"name":"Leeds","north":53.8,"east":-1.55},"fetched":"2026-12-24T09:00:00Z","days":[],"hours":[]}"#).unwrap();
+        assert_eq!((old.maker, old.until), (Maker::MetOffice, None));
     }
 
     #[test]

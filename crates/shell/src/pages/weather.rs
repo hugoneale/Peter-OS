@@ -12,12 +12,10 @@ use crate::{
 use chrono::{DateTime, Datelike, Duration, Local, Months, NaiveDate, Timelike, Utc};
 use companion_core::{
     intent::today,
-    weather::{Day, Forecast, Hour, Kind, Sky, Table, daylight, hours, sky, sun, wind_from},
+    weather::{Day, Forecast, Hour, Kind, Maker, Sky, Table, daylight, hours, sky, sun, wind_from},
 };
 use companion_paper::{Paragraph, Source};
 use eframe::egui::{Color32, Context, Painter, Rect, RichText, Role, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2};
-
-const POWERED: &str = "Powered by Met Office data";
 
 /// A small picture of the sky. The words are always beside it.
 pub fn paint_sky(painter: &Painter, area: Rect, sky: Sky, look: &Look) {
@@ -198,29 +196,26 @@ impl App {
             self.open_sheet(Sheet::WeatherDay(date));
         }
         let fetching = if self.weather.fetching.is_some() { " Looking for a newer one…" } else { "" };
-        widgets::words(ui, &look, &format!("{POWERED}. Fetched at {}.{fetching}", App::fetched(forecast.fetched)));
+        // Why is said in full where the key can be changed.
+        let instead = if self.weather.key_trouble.is_some() && forecast.maker == Maker::Norway { ", as your Met Office key did not work" } else { "" };
+        widgets::words(ui, &look, &format!("{}{instead}. Fetched at {}.{fetching}", forecast.maker.credit(), App::fetched(forecast.fetched)));
     }
 
-    /// Two things are needed, and the sun can be shown without either.
+    /// Only the place is needed, and the sun is shown as soon as it is known.
     fn no_forecast(&mut self, ui: &mut Ui) {
         let look = self.look;
         let kept = &self.weather.kept;
-        let (place, has_key) = (kept.place.clone(), kept.has_key);
-        if place.is_some() && has_key {
-            let text = self.weather.trouble.unwrap_or("Fetching your forecast from the Met Office…");
+        let place = kept.place.clone();
+        if place.is_some() {
+            let text = self.weather.trouble.unwrap_or("Fetching your forecast…");
             widgets::panel(ui, &look, |ui| widgets::ink(ui, &look, text, 22.0, true));
         } else {
-            widgets::words(ui, &look, "The forecast comes from the Met Office. There are two things to do, only once.");
+            widgets::words(ui, &look, "Choose your town once, and the forecast comes by itself. It is free, with no account and nothing to sign up for.");
         }
         let where_now = place.as_ref().map_or("Not chosen yet", |place| place.name.as_str());
-        let tiles = [
-            Tile { icon: Some(Icon::Home), title: "1. Where you are", about: "Your town or postcode", kind: Act::Now(where_now) },
-            Tile { icon: Some(Icon::Lock), title: "2. Your free Met Office key", about: "It costs nothing, and is only for you", kind: Act::Now(if has_key { "Added" } else { "Not added yet" }) },
-        ];
-        match layout::tiles(ui, &look, 300.0, 2, &tiles) {
-            Some(0) => self.open_sheet(Sheet::Place),
-            Some(_) => self.open_sheet(Sheet::WeatherKey),
-            None => {}
+        let tiles = [Tile { icon: Some(Icon::Home), title: "Where you are", about: "Your town or postcode", kind: Act::Now(where_now) }];
+        if layout::tiles(ui, &look, 300.0, 2, &tiles).is_some() {
+            self.open_sheet(Sheet::Place);
         }
         if let Some(place) = place {
             widgets::panel(ui, &look, |ui| {
@@ -230,7 +225,7 @@ impl App {
                 }
             });
         }
-        widgets::words(ui, &look, "Your own weather journal works without either of them.");
+        widgets::words(ui, &look, "Your own weather journal works without any of this.");
     }
 
     pub fn weather_day_sheet(&mut self, ui: &mut Ui, date: NaiveDate) {
@@ -243,7 +238,7 @@ impl App {
         if widgets::button(ui, &look, Some(Icon::Speaker), "Read it to me", Style::Main).clicked() {
             self.read_aloud(&forecast.said(date).unwrap_or_default());
         }
-        widgets::words(ui, &look, POWERED);
+        widgets::words(ui, &look, forecast.maker.credit());
     }
 
     fn print_forecast(&mut self, forecast: &Forecast, ctx: &Context) {
@@ -270,7 +265,7 @@ impl App {
                 false,
             ));
         }
-        words.extend(Paragraph::from_text(None, &format!("\n{POWERED}. Fetched at {}.", App::fetched(forecast.fetched))));
+        words.extend(Paragraph::from_text(None, &format!("\n{}. Fetched at {}.", forecast.maker.credit(), App::fetched(forecast.fetched))));
         self.print(Icon::Weather, "Weather", "The weather forecast", Source::Words(words), ctx);
     }
 
@@ -296,9 +291,16 @@ impl App {
             self.choose_place(found[index].clone(), &ctx);
             self.sheets.retain(|sheet| *sheet != Sheet::Place);
         }
-        if self.weather.kept.has_key && widgets::small(ui, &look, "My Met Office key", look.navigation, look.on_dark).clicked() {
-            self.open_sheet(Sheet::WeatherKey);
-        }
+        widgets::words(ui, &look, "The free forecast is based on data from MET Norway, the Norwegian weather service, under the licence CC BY 4.0. They are told roughly where your place is, and not who you are.");
+        ui.horizontal_wrapped(|ui| {
+            if widgets::small(ui, &look, "About MET Norway", look.navigation, look.on_dark).clicked() {
+                self.sheets.clear();
+                self.visit(companion_feeds::norway::ABOUT, &ctx);
+            }
+            if widgets::small(ui, &look, if self.weather.kept.has_key { "My Met Office key" } else { "Use the Met Office instead" }, look.navigation, look.on_dark).clicked() {
+                self.open_sheet(Sheet::WeatherKey);
+            }
+        });
         widgets::words(ui, &look, "Places from postcodes.io. Contains Ordnance Survey data © Crown copyright and database right 2025. Contains Royal Mail data © Royal Mail copyright and database right 2025. Contains National Statistics data © Crown copyright and database right 2025.");
     }
 
@@ -307,6 +309,11 @@ impl App {
         let ctx = ui.ctx().clone();
         if self.weather.kept.has_key {
             widgets::words(ui, &look, "Your key is kept in this computer's password store. The assistant never sees it.");
+            if let Some(trouble) = self.weather.key_trouble {
+                widgets::words(ui, &look, &format!("{trouble} Until then you have the free forecast."));
+            }
+        } else {
+            widgets::words(ui, &look, "You do not need this. The forecast already works without a key. This is only for somebody who would rather have the Met Office's own.");
         }
         widgets::panel(ui, &look, |ui| {
             for (index, step) in [
@@ -332,7 +339,7 @@ impl App {
             None => {}
         }
         if self.weather.kept.has_key && widgets::button(ui, &look, None, "Remove my key", Style::Outline).clicked() {
-            self.forget_weather_key();
+            self.forget_weather_key(&ctx);
         }
     }
 
@@ -573,7 +580,7 @@ impl App {
                 self.keep_reading();
             }
             if let Some(day) = known.filter(|day| day.high.is_some())
-                && widgets::button(ui, &look, None, "Fill in from the Met Office", Style::Plain).clicked()
+                && widgets::button(ui, &look, None, "Fill in from the forecast", Style::Plain).clicked()
             {
                 self.fill_in(&day);
             }
@@ -594,7 +601,7 @@ impl App {
             }
         }
         self.weather.entry.wrong = None;
-        self.say("I have filled in the empty boxes with what the Met Office expected. Rain and daylight are for you to add.");
+        self.say("I have filled in the empty boxes with what the forecast expected. Rain and daylight are for you to add.");
     }
 
     pub fn journal_dates_sheet(&mut self, ui: &mut Ui) {
@@ -705,7 +712,15 @@ fn next_hours(ui: &mut Ui, look: &Look, forecast: &Forecast, now: DateTime<Utc>)
             for hour in &coming[..count] {
                 let time = hour.time.with_timezone(&Local);
                 let when = time.format("%-I %p").to_string();
-                let rain = hour.chance.map_or_else(String::new, |chance| format!("{chance:.0}% rain"));
+                // Without a chance of rain, how much is expected until the next picture.
+                let until = hour.time + Duration::hours(3);
+                let much = || forecast.hours.iter().filter(|one| (hour.time..until).contains(&one.time)).map(|one| one.rain).try_fold(0.0, |all, one| Some(all + one?));
+                let rain = match (hour.chance, much()) {
+                    (Some(chance), _) => format!("{chance:.0}% rain"),
+                    (None, Some(rain)) if rain < 0.1 => "No rain".into(),
+                    (None, Some(rain)) => format!("{rain:.1} mm rain"),
+                    (None, None) => String::new(),
+                };
                 let picture = 40.0 * look.scale.min(1.3);
                 let line = 24.0 * look.scale;
                 let (rect, response) = ui.allocate_exact_size(vec2(width, picture + line * 3.0 + 6.0), Sense::hover());

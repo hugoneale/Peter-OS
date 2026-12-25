@@ -2,6 +2,7 @@
 //! them. Everything that comes back is treated as untrusted.
 
 pub mod news;
+pub mod norway;
 pub mod weather;
 
 use std::time::Duration;

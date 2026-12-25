@@ -2,7 +2,7 @@
 
 use crate::{NO_ANSWER, Trouble, agent, body};
 use chrono::{DateTime, Local, NaiveDateTime, Utc};
-use companion_core::weather::{Day, Forecast, Hour, Place, postcode};
+use companion_core::weather::{Day, Forecast, Hour, Maker, Place, postcode};
 use serde_json::Value;
 
 const SERVICE: &str = "https://data.hub.api.metoffice.gov.uk/sitespecific/v0/point";
@@ -90,7 +90,7 @@ fn read(place: &Place, daily: &Value, hourly: &Value, three: &Value) -> Option<F
             }
         })
         .collect();
-    (!days.is_empty()).then(|| Forecast { place: place.clone(), fetched: Utc::now(), days, hours })
+    (!days.is_empty()).then(|| Forecast { place: place.clone(), fetched: Utc::now(), days, hours, maker: Maker::MetOffice, until: None, made: None })
 }
 
 /// Finds a place by its postcode or name. Only that is sent.

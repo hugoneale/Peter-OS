@@ -26,6 +26,7 @@ Small releases, each usable on its own.
 | 0.15 (done) | A new layout on every screen, starting on a light look. Companion has a face, a page of its own, and a panel beside every screen. |
 | 0.15.1 (done) | My Money, Email and My Files laid out again to match. The AI companies' logos taken out, because they need each company's permission |
 | 0.15.2 (done) | A full regression test of the whole app with a real mouse and keyboard, and the faults it found put right. What it covered, and what still needs a real computer, is in `docs/regression-test.md` |
+| 0.16 (done) | A weather forecast that is free and needs no key or account. A Met Office key is a choice, and one that does not work no longer means no forecast |
 
 ## Last of all: the full regression test
 
@@ -83,6 +84,9 @@ here, Companion says so plainly instead of opening another program unasked.
 - **Printing** the table goes to Companion's own print window, in large print too.
 - **Without the internet** the journal still works. The forecast shows when it was
   last brought up to date.
+- **No key since 0.16.** The forecast comes from MET Norway, which is free and allows
+  programs that are sold. Before 0.16 it needed a Met Office key, and that is still a
+  choice. The rest of this point is about that key.
 - **A free key of their own.** Each person uses their own free Met Office key, which
   allows 360 requests a day, far more than one person needs. Companion opens the
   page, shows each step, and has a Paste button, as it does for the AI.

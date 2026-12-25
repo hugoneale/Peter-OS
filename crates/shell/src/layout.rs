@@ -362,7 +362,8 @@ pub fn page_turner(ui: &mut Ui, look: &Look, page: &mut usize, pages: usize) {
             *page -= 1;
         }
         // Each number is a button where there is room, and words where there is not.
-        if ui.available_width() > 620.0 * look.scale {
+        let numbers = pages.min(7) as f32;
+        if ui.available_width() > (260.0 + numbers * 60.0).max(620.0) * look.scale {
             let now = *page;
             let mut last = None;
             for number in (0..pages).filter(|number| *number == 0 || *number + 1 == pages || number.abs_diff(now) <= if pages <= 7 { 7 } else { 1 }) {

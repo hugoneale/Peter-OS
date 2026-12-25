@@ -142,16 +142,25 @@ that something is safe. Nothing typed there is kept.
 
 Both open from Home, or by asking for them.
 
-**The forecast** comes from the Met Office, with your own free key. The Weather
-screen says how to get one, and there is no card to give. It shows now, the next
-day hour by hour, and the days to come, with rain, wind, humidity, sunrise and
-sunset. Press a day to see more. Your key is kept in the computer's password
-store and is only ever sent to the Met Office.
+**The forecast** is free and needs no account or key. Choose your town once, and it
+comes by itself. It shows now, the next day hour by hour, and the days to come,
+with rain, wind, humidity, sunrise and sunset. Press a day to see more. In Britain it
+gives the amount of rain, and not the chance of it.
+
+It is based on data from MET Norway, the Norwegian weather service, which covers
+the whole world, under the licence [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+They are told where your town is, to about a kilometre, and as with any website
+they see your internet address. They are not told who you are.
+
+If you would rather have the Met Office's own forecast, press **Another place**,
+then **Use the Met Office instead**, and add a free key of your own. It is kept in
+the computer's password store and is only ever sent to the Met Office. If the Met
+Office does not accept it, the free forecast is shown instead.
 
 Your town can be chosen without the internet from sixty larger towns. Anywhere
 else is found by postcodes.io, which gets only what you typed.
 
-**My weather journal** is yours, and needs neither a key nor the internet. Write
+**My weather journal** is yours, and does not need the internet. Write
 down the temperature, rainfall, daylight, humidity and wind for any day. The
 table shows the daylight you recorded beside the real daylight, which the
 computer works out from the date and your town. Choose the dates you want, and
@@ -469,6 +478,13 @@ and clues are made on the computer. Nothing is sent anywhere.
     cargo build -p companion_browser           # SafeSerf
     cargo run -p companion_shell -- --window   # in a window, for testing
     ./packaging/build-rpm.sh                   # makes dist/*.rpm
+
+The package is only built when `COMPANION_CONTACT` holds an email address or a
+website where the makers of Companion can be reached. It is sent with every request
+for the free forecast, because MET Norway blocks programs that leave it out. Do not
+use a personal address: anybody can read it.
+
+    COMPANION_CONTACT="https://..." ./packaging/build-rpm.sh
 
 Needs Rust 1.95 or newer (`rustc --version`). Use rustup if Fedora's is older.
 

@@ -14,7 +14,7 @@ use companion_core::{
 use companion_feeds::{
     Trouble, news,
     news::{Choice, Outlet, Story},
-    weather as office,
+    norway, weather as office,
 };
 use eframe::egui::Context;
 use serde::{Deserialize, Serialize};
@@ -55,9 +55,11 @@ pub struct Weather {
     pub kept: Kept,
     pub journal: Journal,
     pub view: View,
-    pub fetching: Option<Receiver<Result<Forecast, Trouble>>>,
+    pub fetching: Option<Receiver<Fetched>>,
     tried: Option<Instant>,
     pub trouble: Option<Trouble>,
+    /// What went wrong with the user's own key, when the free forecast came instead.
+    pub key_trouble: Option<Trouble>,
     pub looking: Option<Receiver<Result<Vec<Place>, Trouble>>>,
     pub found: Vec<Place>,
     pub typed: String,
@@ -92,6 +94,9 @@ impl Entry {
     }
 }
 
+/// The forecast, and what was wrong with the user's own key if they have one.
+type Fetched = (Result<Forecast, Trouble>, Option<Trouble>);
+
 /// The first and last day of a month.
 pub fn month(date: NaiveDate) -> (NaiveDate, NaiveDate) {
     let first = date.with_day(1).unwrap_or(date);
@@ -111,6 +116,7 @@ impl Weather {
             fetching: None,
             tried: None,
             trouble: None,
+            key_trouble: None,
             looking: None,
             found: Vec::new(),
             typed: String::new(),
@@ -164,11 +170,14 @@ impl News {
 
 /// How long to leave it after something went wrong.
 const WAIT: Duration = Duration::from_secs(180);
+/// And after the free forecast has asked to be left alone.
+const LONG_WAIT: Duration = Duration::from_secs(3600);
 
 impl App {
     /// Called often. Fetches what is out of date on the screens that show it.
     pub fn weather_work(&mut self, ctx: &Context) {
-        if let Some(answer) = ready(&mut self.weather.fetching) {
+        if let Some((answer, key_trouble)) = ready(&mut self.weather.fetching) {
+            self.weather.key_trouble = key_trouble.filter(|_| self.weather.kept.has_key);
             match answer {
                 Ok(forecast) => {
                     self.weather.trouble = None;
@@ -210,7 +219,8 @@ impl App {
         }
         let home = self.page == Page::Home && self.settings.setup_done;
         let weather = &self.weather;
-        if (home || self.page == Page::Weather) && weather.kept.has_key && weather.fetching.is_none() && weather.tried.is_none_or(|at| at.elapsed() > WAIT) {
+        let wait = if weather.trouble == Some(norway::REFUSED) { LONG_WAIT } else { WAIT };
+        if (home || self.page == Page::Weather) && weather.kept.place.is_some() && weather.fetching.is_none() && weather.tried.is_none_or(|at| at.elapsed() > wait) {
             let old = weather.kept.forecast.as_ref().is_none_or(|forecast| forecast.is_old(Utc::now()));
             if old {
                 self.fetch_weather(ctx);
@@ -231,10 +241,19 @@ impl App {
             return;
         }
         let folder = self.store.dir().to_owned();
+        let (has_key, before) = (self.weather.kept.has_key, self.weather.kept.forecast.clone());
         self.weather.fetching = Some(away(
             move || {
-                let key = companion_ai::keys::load(&folder, KEY).ok_or("I can't open the place where your Met Office key is kept. Please add the key again.")?;
-                office::forecast(&place, &key)
+                let own = || {
+                    let key = companion_ai::keys::load(&folder, KEY).ok_or("I can't open the place where your Met Office key is kept. Please add the key again.")?;
+                    office::forecast(&place, &key)
+                };
+                match has_key.then(own) {
+                    Some(Ok(forecast)) => (Ok(forecast), None),
+                    // A key that does not work must not mean no forecast.
+                    Some(Err(why)) => (norway::forecast(&place, before.as_ref()).map_err(|_| why), Some(why)),
+                    None => (norway::forecast(&place, before.as_ref()), None),
+                }
             },
             ctx,
         ));
@@ -277,9 +296,7 @@ impl App {
         self.weather.found.clear();
         self.weather.typed.clear();
         self.keep_weather();
-        if self.weather.kept.has_key {
-            self.fetch_weather(ctx);
-        }
+        self.fetch_weather(ctx);
     }
 
     /// Keeps the user's own key, and tries it straight away.
@@ -295,18 +312,21 @@ impl App {
         }
         self.weather.kept.has_key = true;
         self.weather.trouble = None;
+        self.weather.key_trouble = None;
         self.keep_weather();
         self.say(if self.weather.kept.place.is_some() { "Thank you. I am fetching your forecast now." } else { "Thank you. Now choose your town." });
         self.fetch_weather(ctx);
         true
     }
 
-    pub fn forget_weather_key(&mut self) {
+    pub fn forget_weather_key(&mut self, ctx: &Context) {
         let _ = companion_ai::keys::remove(self.store.dir(), KEY);
         self.weather.kept.has_key = false;
-        self.weather.kept.forecast = None;
+        self.weather.trouble = None;
+        self.weather.key_trouble = None;
         self.keep_weather();
-        self.say("The key is gone from this computer. Your weather journal is still here.");
+        self.say("The key is gone from this computer. The free forecast does not need one.");
+        self.fetch_weather(ctx);
     }
 
     fn keep_weather(&self) {

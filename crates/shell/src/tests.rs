@@ -1088,7 +1088,7 @@ fn a_scam_is_noticed_and_nothing_is_called_safe() {
 /// Made-up weather and made-up news.
 fn some_weather_and_news(app: &mut App) {
     use chrono::{Duration, Utc};
-    use companion_core::{intent::today, weather::{Day, Forecast, Hour, Reading, towns}};
+    use companion_core::{intent::today, weather::{Day, Forecast, Hour, Maker, Reading, towns}};
     use companion_feeds::news::{Outlet, Story};
     let place = towns("Leeds").remove(0);
     let day = |ahead: i64| {
@@ -1099,21 +1099,20 @@ fn some_weather_and_news(app: &mut App) {
             night_code: Some(0),
             high: Some([6.4, 8.0, 9.2, 7.1, 1.8, 4.0, 11.0][at]),
             low: Some([1.2, 2.0, -1.0, 4.4, -3.6, 0.2, 5.0][at]),
-            chance: Some([70.0, 20.0, 5.0, 95.0, 80.0, 30.0, 60.0][at]),
+            chance: None,
             rain: Some([3.2, 0.2, 0.0, 14.6, 5.0, 0.4, 8.8][at]),
             wind: Some(12.0 + at as f64),
-            gust: Some(24.0),
+            gust: None,
             from: Some(225.0),
             humidity: Some(84.0),
         }
     };
     let hour = |ahead: i64| {
         let at = ahead as usize;
-        Hour { time: Utc::now() + Duration::hours(ahead), code: [12, 7, 3, 1, 0, 2, 15, 18][at / 3 % 8], warmth: Some(6.0 - at as f64 / 5.0), feels: Some(3.0), chance: Some(70.0 - at as f64), rain: Some(0.4), wind: Some(12.0) }
+        Hour { time: Utc::now() + Duration::hours(ahead), code: [12, 7, 3, 1, 0, 2, 15, 18][at / 3 % 8], warmth: Some(6.0 - at as f64 / 5.0), feels: Some(3.0), chance: None, rain: Some([0.4, 0.0, 0.0, 0.0, 0.0, 0.0, 1.9, 0.6][at / 3 % 8]), wind: Some(12.0) }
     };
-    app.weather.kept.forecast = Some(Forecast { place: place.clone(), fetched: Utc::now(), days: (0..7).map(day).collect(), hours: (0..40).map(hour).collect() });
+    app.weather.kept.forecast = Some(Forecast { place: place.clone(), fetched: Utc::now(), days: (0..7).map(day).collect(), hours: (0..40).map(hour).collect(), maker: Maker::Norway, until: None, made: None });
     app.weather.kept.place = Some(place);
-    app.weather.kept.has_key = true;
     for ago in 0..40 {
         let at = f64::from(ago);
         let reading = Reading {
@@ -1621,6 +1620,26 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
     for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting] {
         all.push((format!("Settings-{part:?}"), Box::new(move |app, ctx| app.open_settings(part, ctx))));
     }
+    for (name, place) in [("Weather-first", false), ("Weather-waiting", true), ("Weather-refused-key", true)] {
+        all.push((name.into(), Box::new(move |app, ctx| {
+            app.go(Page::Weather, ctx);
+            app.weather.view = crate::weather::View::Forecast;
+            if name == "Weather-refused-key" {
+                some_weather_and_news(app);
+                app.weather.kept.has_key = true;
+                app.weather.key_trouble = Some("The Met Office did not accept the key. Please check that you copied all of it, and chose the free Site Specific plan.");
+            } else {
+                app.weather.kept.place = companion_core::weather::towns("Leeds").pop().filter(|_| place);
+                app.weather.kept.forecast = None;
+            }
+        })));
+    }
+    all.push(("Weather-after".into(), Box::new(|app, ctx| {
+        app.go(Page::Weather, ctx);
+        app.weather.kept.has_key = false;
+        app.weather.key_trouble = None;
+        some_weather_and_news(app);
+    })));
     all.push(("Sheet-Typing".into(), Box::new(|app, ctx| {
         app.words.before.searched(companion_core::words::Where::Home, "Letters to the council", chrono::Utc::now());
         app.go(Page::Home, ctx);
@@ -2227,7 +2246,7 @@ fn a_weather_journal_is_written_shown_and_printed() {
     h.run_steps(3);
     assert_eq!(h.state().page, Page::Weather);
     // Nothing is set up, and it says what to do.
-    press(&mut h, "Where you are. Now Not chosen yet. Change".to_owned().as_str().replace("Where", "1. Where").as_str());
+    press(&mut h, "Where you are. Now Not chosen yet. Change");
     write(&mut h, "Town or postcode", "Lee");
     press(&mut h, "Find it");
     press(&mut h, "Choose Leeds");

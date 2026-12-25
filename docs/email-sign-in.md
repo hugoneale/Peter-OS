@@ -1,14 +1,20 @@
 # Signing in on Google's and Microsoft's own pages
 
-Both companies only show their sign-in page to programs they know. Registering is
-free. It gives Companion a name (a "client ID"), not a password to anybody's email.
+Both companies only show their sign-in page to programs they know. Registering
+costs nothing, but Microsoft now asks for a bank card to prove who you are. It gives Companion a name (a "client ID"), not a password to anybody's email.
 
 Gmail also works without this, with an app password. Outlook and Hotmail do not.
 
 ## Microsoft, for Outlook, Hotmail and Live
 
-1. Go to <https://entra.microsoft.com> and sign in with a Microsoft account. It may
-   ask you to make a free directory first.
+Microsoft no longer registers programs for a personal account by itself. It needs a
+"directory", which comes with a free Azure account. Making one asks for a phone
+number and a credit or debit card. Microsoft says that nothing is charged unless you
+move to a paid plan, though a hold of about one pound may show for a while. Do this
+once, for everybody who uses Companion. Nobody else needs an Azure account.
+
+1. Make a free account at <https://azure.microsoft.com/pricing/free-trial/>. If you
+   have one already, go straight on. Then sign in at <https://entra.microsoft.com>.
 2. Open **App registrations**, then **New registration**.
 3. Name: **Companion Desktop**.
 4. Accounts: **any organizational directory and personal Microsoft accounts**.
