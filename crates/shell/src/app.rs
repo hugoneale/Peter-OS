@@ -429,7 +429,12 @@ impl App {
                     n => format!("I found {n}. The newest is at the top."),
                 });
             }
-            Intent::Remember(event) => {
+            Intent::Remember(mut event) => {
+                // "Every day at 9", said in the evening, begins tomorrow.
+                let now = chrono::Local::now().naive_local();
+                if event.repeat == companion_core::calendar::Repeat::Daily && event.date == now.date() && event.time.is_some_and(|time| time < now.time()) {
+                    event.date = event.date + chrono::Days::new(1);
+                }
                 self.add_event(*event, ctx);
                 self.sheets.retain(|sheet| *sheet != Sheet::Event);
                 self.open_sheet(Sheet::CheckEvent);
@@ -519,6 +524,7 @@ impl App {
             self.letter = None;
         }
         self.photos.close();
+        self.circle.tree = None;
         if self.chat.is_open() {
             self.end_chat();
         }

@@ -87,6 +87,11 @@ pub struct Person {
     /// Where they live, on one line with commas.
     pub address: String,
     pub born: Option<Born>,
+    /// The year alone, when that is all that is known.
+    pub born_in: Option<i32>,
+    /// Somebody who has died is on the family tree, and nowhere else.
+    pub gone: bool,
+    pub died: Option<i32>,
     pub ties: Vec<Tie>,
     /// The address of the video room they share.
     pub room: String,
@@ -113,6 +118,20 @@ impl Person {
         let first = names.next().unwrap_or_default();
         // "Mrs Patel" is not called Mrs.
         if is_title(first) && names.next().is_some() { &self.name } else { first }
+    }
+
+    pub fn is_living(&self) -> bool {
+        !self.gone && self.died.is_none()
+    }
+
+    /// "1938 – 2019" or "Born 1941", as on a family tree. Empty when no year is known.
+    pub fn years(&self) -> String {
+        match (self.born.and_then(|born| born.year).or(self.born_in), self.died) {
+            (Some(born), Some(died)) => format!("{born} – {died}"),
+            (Some(born), None) => format!("Born {born}"),
+            (None, Some(died)) => format!("Died {died}"),
+            (None, None) => String::new(),
+        }
     }
 
     /// The number to ring first.
@@ -244,12 +263,17 @@ impl People {
         }
     }
 
+    /// Everybody who can be rung, written to or have a birthday.
+    pub fn living(&self) -> impl Iterator<Item = &Person> {
+        self.0.iter().filter(|person| person.is_living())
+    }
+
     pub fn helpers(&self) -> impl Iterator<Item = &Person> {
-        self.0.iter().filter(|person| person.helper)
+        self.living().filter(|person| person.helper)
     }
 
     pub fn with_email(&self, address: &str) -> Option<&Person> {
-        self.0.iter().find(|person| person.emails().any(|email| email.eq_ignore_ascii_case(address.trim())))
+        self.living().find(|person| person.emails().any(|email| email.eq_ignore_ascii_case(address.trim())))
     }
 
     /// Everybody related to this person, each with a line such as "Tom is Anna's son".
@@ -264,15 +288,32 @@ impl People {
         all
     }
 
+    /// How somebody is known to the user, as on a family tree: "Your daughter",
+    /// "Friend from church", or "Tom's wife" when only that is known.
+    pub fn relation(&self, id: u64) -> String {
+        let Some(person) = self.get(id) else { return String::new() };
+        let who = person.who.trim();
+        let word = who.strip_prefix("My ").or_else(|| who.strip_prefix("my ")).unwrap_or(who);
+        const CLOSE: [&str; 13] = ["mother", "father", "mum", "dad", "husband", "wife", "partner", "brother", "sister", "son", "daughter", "child", "parent"];
+        if CLOSE.iter().any(|close| word.eq_ignore_ascii_case(close)) {
+            return format!("Your {}", word.to_lowercase());
+        }
+        if !who.is_empty() {
+            return who.to_owned();
+        }
+        let tie = person.ties.iter().find_map(|tie| Some(format!("{}'s {}", self.get(tie.to)?.first_name(), tie.how)));
+        tie.unwrap_or_default()
+    }
+
     /// Somebody mentioned in a request, such as "call Anna" or "ring my daughter".
     pub fn mentioned(&self, text: &str) -> Option<&Person> {
         let said: Vec<String> = words(text).into_iter().map(|word| word.trim_end_matches("'s").trim_end_matches("’s").to_owned()).collect();
         let all = |names: &[String]| !names.is_empty() && names.iter().all(|name| name.len() > 1 && said.contains(name));
         let named = |person: &&Person| words(&person.name);
         // The whole name first, for when there are two Annas.
-        self.0.iter().find(|person| all(&named(person))).or_else(|| {
-            self.0.iter().find(|person| named(person).iter().find(|name| !is_title(name)).is_some_and(|first| all(std::slice::from_ref(first))))
-        }).or_else(|| self.0.iter().find(|person| all(&words(&person.who))))
+        self.living().find(|person| all(&named(person))).or_else(|| {
+            self.living().find(|person| named(person).iter().find(|name| !is_title(name)).is_some_and(|first| all(std::slice::from_ref(first))))
+        }).or_else(|| self.living().find(|person| all(&words(&person.who))))
     }
 
     /// Reads "what is Anna's phone number", "when is Tom's birthday" and "email Susan".
@@ -401,5 +442,12 @@ mod tests {
         let letter = asking("Bob Smith", "Margaret", "The printer does nothing.", Some(&["Battery: 40%".into()]));
         assert!(letter.starts_with("Hello Bob,") && letter.contains("Companion wrote this part:\n- Battery: 40%") && letter.ends_with("Thank you,\nMargaret"));
         assert!(!asking("Bob", "", "x", None).contains("Companion"));
+    }
+
+    #[test]
+    fn a_relation_is_said_as_on_a_family_tree() {
+        let person = |id, name: &str, who: &str, ties| Person { id, name: name.into(), who: who.into(), ties, ..Person::default() };
+        let people = People(vec![person(1, "Anna Smith", "my daughter", vec![]), person(2, "Michael", "Son-in-law", vec![]), person(3, "Tom", "", vec![Tie { to: 1, how: "son".into() }]), person(4, "Joan", "", vec![])]);
+        assert_eq!([1, 2, 3, 4, 9].map(|id| people.relation(id)), ["Your daughter", "Son-in-law", "Anna's son", "", ""]);
     }
 }

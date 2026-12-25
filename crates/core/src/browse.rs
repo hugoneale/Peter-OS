@@ -146,6 +146,8 @@ pub enum Event {
     WantsFiles { many: bool },
     Question { kind: Question, text: String, start: String },
     PdfSaved { tab: Tab, path: std::path::PathBuf, ok: bool },
+    /// A button on the page asked to print it.
+    WantsPrint { tab: Tab },
     /// This page is asking about cookies, and nothing has been pressed.
     CookieQuestion { tab: Tab, question: CookieQuestion },
     /// The page is asking whether the user is a robot, or no longer is.
@@ -167,6 +169,9 @@ pub struct PageBox {
     pub id: u32,
     pub label: String,
     pub text: String,
+    /// What it held before it was pressed.
+    #[serde(default)]
+    pub before: String,
     /// Enter does something here, such as looking for the words.
     pub search: bool,
     /// Whether ordinary words belong in it, and not a card number or a code.

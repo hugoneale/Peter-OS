@@ -9,6 +9,7 @@ pub mod copying;
 pub mod details;
 pub mod calendar;
 pub mod favourites;
+pub mod family;
 pub mod files;
 pub mod games;
 pub mod guides;

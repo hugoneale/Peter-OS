@@ -76,13 +76,13 @@
   const byId = (box, name) => tidy((box.getAttribute(name) || '').split(/\s+/).map((id) => id && document.getElementById(id)?.innerText).filter(Boolean).join(' '));
   const nameOf = (box) => byId(box, 'aria-labelledby') || tidy(box.getAttribute('aria-label')) || tidy(box.labels?.[0]?.innerText)
     || (['INPUT', 'SELECT', 'TEXTAREA'].includes(box.tagName) ? '' : tidy(box.innerText)) || tidy(box.querySelector('img[alt]')?.alt)
-    || tidy(box.placeholder) || tidy(box.title) || (['submit', 'button', 'reset'].includes(box.type) ? tidy(box.value) || 'Button' : '');
+    || tidy(box.placeholder) || tidy(box.title) || (['submit', 'button', 'reset'].includes(box.type) ? tidy(box.value) || 'Button' : box.type === 'file' ? 'Choose a file' : '');
   const kindOf = (box) => {
     const role = box.getAttribute('role');
     if (box.tagName === 'INPUT') {
       if (box.type === 'hidden') return null;
       if (['checkbox', 'radio'].includes(box.type)) return 'Tick';
-      return ['submit', 'button', 'reset', 'image'].includes(box.type) ? 'Button' : box.type === 'password' ? 'Secret' : 'Box';
+      return ['submit', 'button', 'reset', 'image', 'file'].includes(box.type) ? 'Button' : box.type === 'password' ? 'Secret' : 'Box';
     }
     if (box.tagName === 'TEXTAREA' || box.isContentEditable && !box.parentElement?.isContentEditable) return 'Box';
     if (box.tagName === 'SELECT') return 'List';
@@ -184,6 +184,8 @@
   // ---- The box being typed in, which is also shown large ----
   let typing = [];
   const LINES = ['text', 'search', 'email', 'url', 'tel'];
+  let was = ['', null];
+  document.addEventListener('mousedown', (e) => { const box = e.composedPath()[0]; was = [box.value ?? '', box]; }, true);
   const pressed = (box) => {
     if (box?.tagName !== 'INPUT' || !LINES.includes(box.type) || box.readOnly || box.disabled) return;
     const hints = `${box.autocomplete} ${box.name} ${box.id} ${box.inputMode}`.toLowerCase();
@@ -191,7 +193,7 @@
     const id = typing.push(box) - 1;
     const search = box.type === 'search' || box.getAttribute('role') === 'combobox' || box.enterKeyHint === 'search' || !!box.closest('[role=search]') || /search|(^|\W)q(\W|$)/.test(hints);
     const words = ['text', 'search'].includes(box.type) && !/user|login|email|code|number|numeric|decimal|phone|post|zip/.test(hints);
-    tell({ typing: { id, label: nameOf(box), text: box.value, search, words } });
+    tell({ typing: { id, label: nameOf(box), text: box.value, before: was[1] === box ? was[0] : box.value, search, words } });
   };
   // Just after the page has done whatever it does when the box is pressed.
   document.addEventListener('click', (e) => e.isTrusted && setTimeout(() => pressed(document.activeElement?.shadowRoot?.activeElement || document.activeElement), 60), true);

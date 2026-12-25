@@ -141,7 +141,9 @@ pub fn understand(text: &str, known: &[Known], today: NaiveDate) -> Option<Ask> 
         return (!about.is_empty()).then(|| Ask::Spent { about: about.join(" ") });
     }
     let paper = has(&["bill", "bills", "letter", "letters", "document", "documents", "statement", "invoice", "receipt", "policy", "contract", "insurance", "appointment", "quote", "will", "report", "note", "notes", "form"]);
-    let price = has(&["price", "cost", "total", "amount", "owe"]) || has(&["much"]) && has(&["how"]);
+    let price = has(&["price", "cost", "total", "amount", "owe"]) || has(&["much"]) && has(&["how"])
+        // "What was my electricity bill?" is about the money, and "what does it say" is not.
+        || begins(&["what", "whats", "what's"]) && has(&["bill", "bills"]) && !has(&["say", "says", "about", "for", "from", "when", "day", "date", "due"]);
     let about = || telling.iter().filter(|word| !["price", "cost", "total", "amount", "owe", "pay", "paid"].contains(&word.as_str())).cloned().collect::<Vec<_>>().join(" ");
     if price && mine && paper {
         return Some(Ask::Price { about: about(), latest });
@@ -172,6 +174,8 @@ mod tests {
         assert_eq!(ask("show my pictures"), None);
         assert_eq!(ask("Can you organise photos of my children?"), Some(Ask::Organise { who: Who { names: vec!["Susan".into()], unknown: None } }));
         assert_eq!(ask("What was the price on my latest energy bill?"), Some(Ask::Price { about: "energy bill".into(), latest: true }));
+        assert_eq!(ask("what was my electricity bill"), Some(Ask::Price { about: "electricity bill".into(), latest: false }));
+        assert!(matches!(ask("what does my electricity bill say"), Some(Ask::Fact { .. })));
         assert_eq!(ask("when is my hospital appointment"), Some(Ask::Fact { about: "hospital appointment".into(), latest: false }));
         assert_eq!(ask("Did I get an email from the surgery?"), Some(Ask::Email { about: "surgery".into() }));
         assert_eq!(ask("how much did I spend on food"), Some(Ask::Spent { about: "food".into() }));

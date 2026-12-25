@@ -4,12 +4,13 @@ use crate::{
     layout,
     pages::settings::Group,
     sheets::Sheet,
+    typing,
     web::View,
     widgets::{self, Icon, Style},
 };
 use companion_core::words::Where;
 use companion_core::{browse::{Command, PartKind, CookieQuestion, Cookies, RobotCheck, Tab, host}, intent::Page, web};
-use eframe::egui::{Align, Color32, Key, Layout, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
+use eframe::egui::{Align, Color32, Key, Layout, Modifiers, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 
 /// Something the user did in the row of tabs or buttons.
 enum Press {
@@ -235,6 +236,21 @@ impl App {
         });
         if narrow {
             ui.horizontal_wrapped(|ui| self.page_buttons(ui, &page, &mut press));
+        }
+        // The keys that other browsers have.
+        if self.dialog.is_none() && self.sheets.is_empty() && self.printing.is_none() && !typing::is_open(ctx) {
+            let pressed = |held, key| ctx.input_mut(|i| i.consume_key(held, key));
+            if pressed(Modifiers::CTRL, Key::T) {
+                press = Some(Press::NewTab);
+            } else if pressed(Modifiers::CTRL, Key::W) {
+                press = Some(Press::CloseTab(tab));
+            } else if pressed(Modifiers::CTRL, Key::R) || pressed(Modifiers::NONE, Key::F5) {
+                press = Some(Press::Say(Command::Reload { tab }));
+            } else if page.back && pressed(Modifiers::ALT, Key::ArrowLeft) {
+                press = Some(Press::Say(Command::Back { tab }));
+            } else if page.forward && pressed(Modifiers::ALT, Key::ArrowRight) {
+                press = Some(Press::Say(Command::Forward { tab }));
+            }
         }
         match press {
             None => {}
