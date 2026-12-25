@@ -86,6 +86,7 @@ fn page_words(page: Page) -> &'static str {
         Page::Internet => "internet browser website web google",
         Page::Money => "budget bills savings bank spending",
         Page::Documents => "letters write writing typing word",
+        Page::Map => "maps directions route walk drive journey bus train places",
         Page::Spreadsheets => "excel table sums",
         Page::Presentations => "presentation powerpoint",
         Page::Photos => "photographs photos camera albums",

@@ -1089,6 +1089,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "companion_map"
+version = "0.16.0"
+dependencies = [
+ "companion_core",
+ "flate2",
+ "tiny-skia",
+]
+
+[[package]]
 name = "companion_office"
 version = "0.16.0"
 dependencies = [
@@ -1152,6 +1161,7 @@ dependencies = [
  "companion_core",
  "companion_feeds",
  "companion_mail",
+ "companion_map",
  "companion_paper",
  "companion_platform",
  "companion_sense",
@@ -5758,6 +5768,20 @@ checksum = "7e689342a48d2ea927c87ea50cabf8594854bf940e9310208848d680d668ed85"
 dependencies = [
  "num-conv",
  "time-core",
+]
+
+[[package]]
+name = "tiny-skia"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47ffee5eaaf5527f630fb0e356b90ebdec84d5d18d937c5e440350f88c5a91ea"
+dependencies = [
+ "arrayref",
+ "arrayvec",
+ "bytemuck",
+ "cfg-if",
+ "log",
+ "tiny-skia-path",
 ]
 
 [[package]]

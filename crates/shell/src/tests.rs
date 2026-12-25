@@ -15,8 +15,8 @@ use egui_kittest::{
 };
 use std::{fs, path::Path, time::Duration};
 
-const PLACES: [&str; 12] = [
-    "Home", "Internet", "My Money", "Documents", "Pictures", "Email", "Contacts", "My Files", "Help", "Settings",
+const PLACES: [&str; 13] = [
+    "Home", "Internet", "My Money", "Documents", "Pictures", "Email", "Contacts", "My Files", "Map", "Help", "Settings",
     companion_platform::LEAVE_BUTTON, "Turn off",
 ];
 
@@ -106,7 +106,7 @@ fn navigation_never_moves() {
         let at_first = places(&harness);
         assert!(at_first.iter().all(|rect| rect.bottom() <= 760.0 && rect.height() >= 36.0), "{profile:?}: {at_first:?}");
         assert!(at_first.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()), "{profile:?}: {at_first:?}");
-        for name in &PLACES[..10] {
+        for name in &PLACES[..11] {
             press(&mut harness, name);
             assert_eq!(places(&harness), at_first, "{profile:?} on {name}");
             // The assistant stays along the bottom, and the page keeps its room.
@@ -120,7 +120,7 @@ fn navigation_never_moves() {
 fn normal_windows_is_two_presses_from_every_screen() {
     let computer = Computer::new(ready());
     let mut harness = computer.open();
-    for name in &PLACES[..10] {
+    for name in &PLACES[..11] {
         press(&mut harness, name);
         press(&mut harness, companion_platform::LEAVE_BUTTON);
         press(&mut harness, "Stay here");
@@ -382,7 +382,7 @@ fn private_web_pages_need_a_yes_and_no_page_is_offered_when_turned_off() {
 fn every_button_has_a_name() {
     let computer = Computer::new(ready());
     let mut harness = computer.open();
-    for name in &PLACES[..10] {
+    for name in &PLACES[..11] {
         press(&mut harness, name);
         for node in harness.query_all_by(|node| node.role() == egui::accesskit::Role::Button) {
             use egui_kittest::kittest::NodeT;
@@ -592,7 +592,7 @@ fn pictures_of_every_screen() {
         ledger.add(day, "Groceries", 5_215, Direction::Out);
         ledger.set_budget(Some(60_000));
         assert!(harness.state_mut().money_changed());
-        for name in &PLACES[..10] {
+        for name in &PLACES[..11] {
             press(&mut harness, name);
             for _ in 0..30 {
                 std::thread::sleep(Duration::from_millis(10));
@@ -1548,7 +1548,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         app.web.pages.clear();
         app.web.current = None;
     })));
-    for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News, Page::Calendar, Page::People, Page::Player, Page::Games, Page::Hobbies] {
+    for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News, Page::Calendar, Page::People, Page::Player, Page::Games, Page::Hobbies, Page::Map] {
         all.push((format!("{page:?}"), Box::new(move |app, ctx| {
             app.go(page, ctx);
         })));
@@ -1586,6 +1586,18 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
             if let Some(sheet) = sheet {
                 app.open_sheet(sheet);
             }
+        })));
+    }
+    for (name, tab) in [("Plan", crate::map::Tab::Plan), ("Saved", crate::map::Tab::Places), ("Near", crate::map::Tab::Near), ("History", crate::map::Tab::History)] {
+        all.push((format!("Map-{name}"), Box::new(move |app, ctx| {
+            some_journeys(app, ctx);
+            app.map.tab = tab;
+        })));
+    }
+    for sheet in [Sheet::MapFind, Sheet::MapSpot, Sheet::MapMark, Sheet::MapStop(1), Sheet::MapJourney, Sheet::MapSteps, Sheet::MapTimes] {
+        all.push((format!("Sheet-{sheet:?}"), Box::new(move |app, ctx| {
+            some_journeys(app, ctx);
+            app.open_sheet(sheet);
         })));
     }
     for kind in companion_core::games::Kind::ALL {
@@ -1784,7 +1796,7 @@ const WINDOWS: [([f32; 2], f32, f32); 9] = [
 /// both ways.
 fn with_the_panel() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
     let mut all: Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> = Vec::new();
-    for page in [Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News, Page::Calendar, Page::People, Page::Games, Page::Hobbies] {
+    for page in [Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::Scam, Page::Weather, Page::News, Page::Calendar, Page::People, Page::Games, Page::Hobbies, Page::Map] {
         all.push((format!("{page:?} beside the panel"), Box::new(move |app, ctx| {
             app.go(page, ctx);
             app.chat.beside = true;
@@ -1865,6 +1877,10 @@ fn pictures_at_every_size() {
         music_and_films(computer.dir.path());
         let mut harness = computer.open_at(size, false);
         let ctx = harness.ctx.clone();
+        // A folder of real pieces of the map, as the program keeps them.
+        if let Ok(pieces) = std::env::var("MAP_PIECES") {
+            harness.state_mut().map.pieces.folder = pieces.into();
+        }
         let services = &mut harness.state_mut().brain.services;
         services.on = true;
         services.connected = vec!["groq".into(), "claude".into()];
@@ -1873,6 +1889,10 @@ fn pictures_at_every_size() {
         for (name, go) in everywhere().into_iter().filter(|(name, _)| name.contains(&only)) {
             go(harness.state_mut(), &ctx);
             harness.run_steps(6);
+            for _ in 0..if name.contains("Map") { 40 } else { 0 } {
+                std::thread::sleep(Duration::from_millis(100));
+                harness.run_steps(1);
+            }
             if name.starts_with("Change-") || name.contains("picture") {
                 std::thread::sleep(Duration::from_millis(700));
                 harness.run_steps(4);
@@ -1886,6 +1906,139 @@ fn pictures_at_every_size() {
             harness.render().unwrap().save(Path::new(&out).join(format!("{index}-{name}.png"))).unwrap();
         }
     }
+}
+
+/// Two places with notes, and a walk between them, in the middle of Zurich.
+fn some_journeys(app: &mut App, ctx: &egui::Context) {
+    use companion_core::map::{How, Journey, Line, Mark, Sort, Spot, Step, Stop, Way};
+    let day = |back| companion_core::intent::today() - chrono::Days::new(back);
+    app.go(Page::Map, ctx);
+    let atlas = &mut app.map.atlas;
+    *atlas = Default::default();
+    let (home, station, lake) = (Spot::new(47.3739, 8.5451), Spot::new(47.3779, 8.5403), Spot::new(47.3667, 8.5417));
+    atlas.keep_mark(Mark { name: "Home".into(), sort: Sort::Home, spot: home, note: "The blue door".into(), ..Mark::default() });
+    let mark = atlas.keep_mark(Mark { name: "The bench by the lake".into(), sort: Sort::Memory, spot: lake, note: "Where we had our picnic".into(), went: vec![day(3), day(400)], ..Mark::default() });
+    let line = vec![home, Spot::new(47.3752, 8.5431), Spot::new(47.3765, 8.5412), station, Spot::new(47.3731, 8.5398), lake];
+    let steps = [("Set off along Niederdorfstrasse", home), ("Turn left onto Bahnhofbrücke", station), ("You have arrived, on the right", lake)].map(|(words, spot)| Step { words: words.into(), metres: if spot == lake { 0.0 } else { 700.0 }, spot });
+    let way = Way { metres: Line(line.clone()).metres(), line: Line(line), seconds: 1500.0, steps: steps.to_vec() };
+    let stops = [("Home", home), ("Zürich Hauptbahnhof, Bahnhofplatz, Zurich", station), ("The bench by the lake", lake)].map(|(name, spot)| Stop { name: name.into(), spot }).to_vec();
+    let mut walk = Journey { how: How::Walk, stops, note: "Tea at the station".into(), way: Some(way), went: vec![day(10)], ..Journey::default() };
+    walk.id = atlas.keep_journey(walk.clone());
+    atlas.plan = walk.clone();
+    app.map.journey = walk;
+    app.map.form = atlas.mark(mark).cloned().unwrap();
+    app.map.chosen = Some(Stop { name: "The bench by the lake".into(), spot: lake });
+    app.map.typed = "lee".into();
+    app.see_map().show(station, 15);
+    app.map.fit_plan();
+    app.find_on_map(false, ctx);
+}
+
+#[test]
+fn a_journey_is_planned_and_kept() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    let intent = companion_core::intent::understand("Plan a walk to Leeds", companion_core::intent::today());
+    h.state_mut().carry_out(intent, &ctx);
+    settle(&mut h);
+    let choose = |h: &mut Harness<'_, App>, name: &str| {
+        h.get_all_by_role(egui::accesskit::Role::Button).find(|node| node.accesskit_node().label().is_some_and(|label| label.contains(name))).unwrap_or_else(|| panic!("no {name}")).click();
+        settle(h);
+    };
+    choose(&mut h, "Leeds");
+    // Without a home on the map it has to ask.
+    assert_eq!(h.state().sheets.last(), Some(&crate::sheets::Sheet::MapFind));
+    h.state_mut().map.typed = "Bradford".into();
+    press(&mut h, "Search");
+    choose(&mut h, "Bradford");
+    let plan = h.state().map.atlas.plan.clone();
+    assert_eq!(plan.title(), "A walk from Bradford to Leeds");
+    // Turned round, kept with a note, and there again next time.
+    press(&mut h, "The way back");
+    press(&mut h, "Keep it");
+    h.state_mut().map.journey.note = "Take a flask".into();
+    press(&mut h, "I went today");
+    press(&mut h, "Save");
+    drop(h);
+    let mut h = computer.open();
+    press(&mut h, "Map");
+    let atlas = &h.state().map.atlas;
+    assert_eq!((atlas.journeys.len(), atlas.history().len(), atlas.plan.title()), (1, 1, "A walk from Leeds to Bradford".into()));
+    assert!(atlas.plan.said().contains("Take a flask"));
+    press(&mut h, "Start again with a new journey");
+    assert!(h.state().map.atlas.plan.stops.is_empty() && h.state().map.atlas.journeys.len() == 1);
+    let tab = |h: &mut Harness<'_, App>, name: &str| {
+        h.get_by_role_and_label(egui::accesskit::Role::Tab, name).click();
+        settle(h);
+    };
+    tab(&mut h, "History");
+    choose(&mut h, "A walk from Leeds");
+    assert!(h.state().map.atlas.plan.is_ready());
+}
+
+#[test]
+fn the_map_works_without_a_mouse() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    press(&mut h, "Map");
+    let map = |h: &Harness<'_, App>| h.get_by_role(egui::accesskit::Role::Image).accesskit_node().label().unwrap_or_default();
+    assert!(map(&h).starts_with("Map. In the middle: "), "{}", map(&h));
+    h.get_by_role(egui::accesskit::Role::Image).focus();
+    h.run_steps(2);
+    let before = h.state().map.sight.as_ref().unwrap().spot();
+    h.key_press(egui::Key::ArrowUp);
+    h.key_press(egui::Key::ArrowRight);
+    h.key_press(egui::Key::Plus);
+    h.run_steps(3);
+    let sight = h.state().map.sight.as_ref().unwrap();
+    assert!(sight.spot().north > before.north && sight.spot().east > before.east && sight.target == 7, "{:?} {}", sight.spot(), sight.target);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(h.state().sheets.last(), Some(&crate::sheets::Sheet::MapSpot));
+    press(&mut h, "Keep it with a note");
+    h.state_mut().map.form.name.clear();
+    press(&mut h, "Save");
+    assert!(h.state().map.wrong.is_some() && h.state().map.atlas.marks.is_empty());
+    h.state_mut().map.form.name = "Gran's farm".into();
+    press(&mut h, "Save");
+    assert_eq!(h.state().map.atlas.marks[0].name, "Gran's farm");
+    // It is saved with the other records, and can be taken off again.
+    assert!(computer.data().join("map.json").exists());
+    h.get_all_by_role(egui::accesskit::Role::Button).find(|node| node.accesskit_node().label().is_some_and(|label| label.contains("Gran's farm"))).unwrap().click();
+    settle(&mut h);
+    press(&mut h, "Notes and days");
+    press(&mut h, "Take it off the map");
+    assert!(h.state().map.atlas.marks.is_empty());
+}
+
+#[test]
+fn a_way_of_my_own_is_drawn_by_pressing_the_map() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    press(&mut h, "Map");
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "Draw my own").click();
+    settle(&mut h);
+    let area = h.get_by_role(egui::accesskit::Role::Image).rect();
+    for by in [egui::vec2(-90.0, 0.0), egui::vec2(20.0, 60.0), egui::vec2(80.0, -40.0)] {
+        for pressed in [true, false] {
+            h.hover_at(area.center() + by);
+            h.event(egui::Event::PointerButton { pos: area.center() + by, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+            h.step();
+        }
+        // Not a double press.
+        for _ in 0..30 {
+            h.step();
+        }
+    }
+    let plan = &h.state().map.atlas.plan;
+    assert_eq!(plan.stops.len(), 3);
+    assert!(plan.length().unwrap().contains("miles"), "{:?}", plan.length());
+    press(&mut h, "Undo the last press");
+    press(&mut h, "I have finished drawing");
+    assert_eq!(h.state().map.atlas.plan.stops.len(), 2);
+    // The map is only ever asked for on the page, and never in a test.
+    assert!(!computer.data().join("map-pieces").exists());
 }
 
 #[test]
@@ -1930,7 +2083,7 @@ fn words_on_paper_are_easy_to_read() {
             pairs.push(("words", words, behind));
         }
     }
-    for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings] {
+    for page in [Page::Home, Page::Internet, Page::Money, Page::Documents, Page::Photos, Page::Email, Page::Files, Page::Help, Page::Settings, Page::People, Page::Map] {
         pairs.push(("menu picture", sign, look.menu_colour(page).unwrap()));
     }
     let contrast = |a: Color32, b: Color32| [1.0, 1.0 - DEPTH].map(|grain| {
@@ -3853,7 +4006,7 @@ setInterval(() => { $('seen').textContent = 'Seen: ' + ['title','first','last','
 
 /// Needs a display and SafeSerf. The page is served from here.
 #[test]
-#[ignore = "needs a display and SafeSerf"]
+#[ignore = "needs a display and Internet"]
 fn a_real_form_is_filled_in_and_never_sent() {
     use std::io::{Read, Write};
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

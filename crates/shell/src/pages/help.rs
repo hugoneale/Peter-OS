@@ -148,6 +148,7 @@ impl App {
             Page::Player => ("This is where your music and films are.", "Press one to play it. The large button in the middle stops and starts it."),
             Page::Hobbies => ("These are guides for plants, cooking and more.", "Press one to look inside."),
             Page::Calendar => ("This is your calendar.", "Type what is on and when, then press Add. I will remind you."),
+            Page::Map => ("This is a map. You can plan a journey, or keep notes about places.", "Press Where from? to begin, or press anywhere on the map."),
             Page::News => ("These are the latest headlines.", "Press a headline to read a little more."),
             Page::Settings => ("You can change how things look and sound.", "Press a choice to try it. You can always change it back."),
         };
