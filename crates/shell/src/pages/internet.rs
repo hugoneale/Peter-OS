@@ -389,7 +389,7 @@ impl App {
         let text = match (allow, other) {
             (true, _) => "This website keeps checking that you are a person. Letting the check remember you uses a cookie, only on this website.",
             (false, Some(_)) => "This website keeps checking that you are a person. It may work better in your other browser.",
-            (false, None) => "This website keeps checking that you are a person. It may work better in Firefox, which a helper can install.",
+            (false, None) => "This website keeps checking that you are a person. It may work better in Chrome, which a helper can install.",
         };
         let mut answer = None;
         widgets::banner(ui, &look, look.accent, look.on_accent, text, &answers.iter().map(String::as_str).collect::<Vec<_>>(), |choice| answer = Some(choice));

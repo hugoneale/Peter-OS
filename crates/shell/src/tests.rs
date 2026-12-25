@@ -1928,7 +1928,7 @@ fn any_screen_can_be_read_aloud_from_top_to_bottom() {
 }
 
 /// Needs a display, SafeSerf, and `shop.test` serving a page that has a frame of
-/// `check.hcaptcha.com` in it. A pretend Firefox on the PATH is opened too.
+/// `check.hcaptcha.com` in it. A pretend `google-chrome` on the PATH is opened too.
 #[test]
 #[ignore]
 fn a_robot_check_can_be_allowed_and_opened_elsewhere_from_the_page() {
@@ -1950,7 +1950,7 @@ fn a_robot_check_can_be_allowed_and_opened_elsewhere_from_the_page() {
     if let Ok(out) = std::env::var("SHOTS") {
         h.render().unwrap().save(Path::new(&out).join("robot-check.png")).unwrap();
     }
-    press(&mut h, "Open in Firefox");
+    press(&mut h, "Open in Chrome");
     press(&mut h, "Let it remember me here");
     wait(&mut h, 3.0);
     assert_eq!(h.state().settings.robot_checks, ["shop.test"]);

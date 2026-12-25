@@ -274,25 +274,64 @@ fn caller() -> Option<&'static str> {
     ["firefox", "google-chrome", "chromium-browser", "chromium", "microsoft-edge"].into_iter().find(|name| on_path(name))
 }
 
-/// The name of another browser on this computer, for a website that does not
-/// work in SafeSerf.
+/// Other browsers for a website that does not work in SafeSerf, best first: the
+/// name people know, and what starts it. Fedora comes with Firefox and without
+/// Chrome, so there is nearly always one. Those with a dot are Flatpaks.
+const OTHERS: [(&str, &str); 7] = [
+    ("Chrome", "google-chrome"),
+    ("Chrome", "google-chrome-stable"),
+    ("Chrome", "com.google.Chrome"),
+    ("Chromium", "chromium-browser"),
+    ("Chromium", "chromium"),
+    ("Edge", "microsoft-edge"),
+    ("Firefox", "firefox"),
+];
+
+fn best_other(here: impl Fn(&str) -> bool) -> Option<(&'static str, &'static str)> {
+    OTHERS.into_iter().find(|(_, program)| here(program))
+}
+
+fn is_here(program: &str) -> bool {
+    if !program.contains('.') {
+        return super::on_path(program);
+    }
+    let place = format!("flatpak/exports/bin/{program}");
+    super::on_path("flatpak") && (std::path::Path::new("/var/lib").join(&place).exists() || super::xdg("XDG_DATA_HOME", ".local/share").join(place).exists())
+}
+
+/// The name of the browser that `open_in_other_browser` opens.
 pub fn other_browser() -> Option<&'static str> {
-    Some(match caller()? {
-        "firefox" => "Firefox",
-        "google-chrome" => "Chrome",
-        "microsoft-edge" => "Edge",
-        _ => "Chromium",
-    })
+    best_other(is_here).map(|(name, _)| name)
 }
 
 pub fn open_in_other_browser(address: &str) -> Result<()> {
-    let program = caller().ok_or("This needs Firefox, which is free. A helper can install it from Software.")?;
+    let (name, program) = best_other(is_here).ok_or("This needs Chrome, which is free. A helper can install it from Software.")?;
     if !super::is_safe_address(address) {
         return Err("That web address does not look right, so I have not opened it.".into());
     }
-    let mut open = command(program);
+    let mut open = if program.contains('.') {
+        let mut flatpak = command("flatpak");
+        flatpak.args(["run", program]);
+        flatpak
+    } else {
+        command(program)
+    };
     open.arg(address);
-    if super::launch(open) { Ok(()) } else { Err("I could not open the other browser.".into()) }
+    if super::launch(open) { Ok(()) } else { Err(format!("I could not open {name}.")) }
+}
+
+#[cfg(test)]
+mod other_browsers {
+    use super::*;
+
+    #[test]
+    fn chrome_comes_first_and_the_button_never_names_one_that_is_not_here() {
+        let named = |here: &[&str]| best_other(|program| here.contains(&program)).map(|(name, _)| name);
+        assert_eq!(named(&["firefox", "chromium", "google-chrome"]), Some("Chrome"));
+        assert_eq!(named(&["firefox", "com.google.Chrome"]), Some("Chrome"));
+        assert_eq!(named(&["firefox"]), Some("Firefox"));
+        assert_eq!(named(&[]), None);
+    }
 }
 
 pub fn can_call() -> bool {
