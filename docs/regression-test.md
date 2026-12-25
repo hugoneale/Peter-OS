@@ -1,62 +1,82 @@
-# The full regression test, 0.15.1 to 0.15.2
+# The full regression test, 0.17.0 and 0.17.1
 
-Done on 24 December 2026, in a Linux container with a pretend screen of 1920 by
-1080. It was not done on a real Fedora computer.
+Done on 25 December 2026. Linux was tested in an Ubuntu container with a
+pretend screen, and Windows in Wine, a stand-in for Windows. Neither was a real
+Fedora or Windows computer. The fixes below come after 0.17.1, so they are in the
+next version and not in 0.17.1 itself.
 
-## Tested by using the app with a mouse and keyboard
+## Linux
 
-- First start and all seven steps of setting up.
-- Every place on the menu, by mouse. The menu, the page and the assistant by
-  keyboard, and a document started, written and saved without the mouse.
-- Writing a letter, with spelling and saving by itself.
-- Choosing a PIN, a PIN that is too easy, and the recovery code.
-- SafeSerf: searching, new tabs, typing, Enter, scrolling, lists and questions on
-  a page, cookies, signing in, keeping a password and filling it in again,
-  sending a file, favourites, printing, and a page that does not open.
-- Turn off and Normal Desktop, as far as their question.
-- Things going wrong: the program stopped by force, damaged files, a full disk,
-  and no internet.
+### Passed
 
-## Tested by programs
+- 267 automatic tests, on the finished code. One of them failed first, because it
+  expected a daily reminder to begin today at any hour. It was changed to match the
+  new behaviour and passes.
+- With a mouse and keyboard: first start, all 11 menu pages, all 10 parts of
+  Settings, letters, spelling, documents, spreadsheets, slides, pictures, music,
+  films, games, calendar, reminders, contacts, money, the PIN, favourites and
+  searching from Home.
+- The family tree makes itself from Contacts, asks where a grandchild belongs, and
+  prints on one page.
+- The browser: new tab, typing at once, Enter, address box, lists and questions on
+  pages, back and forward, downloads, passwords, sign-in and printing a page.
+- Things going wrong: closed by force, damaged files, a full disk, no internet.
+- The menu and the browser from the keyboard alone.
+- Against something pretend: email, a bank's page beside the budget, a printer.
+- Screens at the smallest window, and with writing at twice the size. A dozen
+  of the newest were looked at, and the rest were checked by program.
 
-- 133 tests of the engines and 58 of the screens.
-- All 129 screens and pop-ups drawn at five window sizes. Those at the largest
-  size were looked at one by one, and sixteen of them again in the evening look
-  and the strong contrast look.
-- Crosswords, sudoku, word searches, jumbled words and pairs.
+### Found and put right
 
-## Tested against something pretend
+1. On a slow computer, letters typed before the large typing box opened were lost
+   or mixed up.
+2. Print on a website opened a different, small print window. It uses ours now.
+3. A question asked by a website did not take typing or Enter.
+4. Escape did not close the print window.
+5. Ctrl+T, Ctrl+W, Ctrl+R, F5 and Alt with the arrows did nothing.
+6. The scroll bars on websites were dark blue.
+7. A screen reader could not name the button that chooses a file on a website.
+8. "Dentist on Tuesday at 2:30" typed on Home searched the internet. It offers to
+   go in the calendar now.
+9. Wide pictures were shown on upright paper before printing.
+10. "What was my electricity bill" did not give the amount.
+11. A daily reminder made after its time said it would begin today.
+12. When something could not be printed, the picture of the paper still said
+    "Getting it ready". This one builds, but was not looked at on the screen.
 
-- Email, with a mail server in the container and a slow line.
-- A bank's website beside the budget.
-- Printing, to a queue that writes a file.
-- USB sticks, Wi-Fi, sound and a video call window.
-- The AI, with nine questions and saved answers, among them a page that tried to
-  give it orders and a request to delete everything. Both were refused.
+### Found and left
 
-## What it found, now put right
+- A screen reader can still reach what is behind a pop-up.
+- The Privacy page shows its title twice.
 
-- A letter that could not be saved because the disk was full was lost on leaving
-  the page. It now stays until it can be saved, and Turn off and Normal Desktop
-  stop once to say so. Documents, spreadsheets and slides do the same, and
-  they also failed to save after room was made, which is put right. Finish no
-  longer says something is saved when it is not.
-- The first letters were lost when typing quickly after opening a tab or a large
-  typing box. The start page of a new tab was hidden for a moment while the engine
-  got its empty page ready.
-- SafeSerf's address box disappeared when the Companion panel was open beside a
-  website. The other buttons now go on a second line.
-- Lists and questions on websites did not answer to the keyboard.
-- “Fill in my password” did not come back after pressing Back.
-- Some typing boxes and the sheet in the print window had no edge, the Wi-Fi sign
-  was the one for Bluetooth, and Send could be pushed out of sight.
+## Windows
 
-## Not tested, because it needs the real thing
+### Passed, in Wine
 
-- Installing on Fedora, starting with the computer, and going back to GNOME.
+- Setting up, all 11 menu pages, letters with spelling and saving, choosing a PIN,
+  a wrong PIN, contacts, the family tree from Contacts, calendar, Home search,
+  sudoku, pictures, My Files, and starting again after being closed by force.
+- Turn off as far as its question, and going back to normal Windows.
+- The version with all the fixes above builds, starts and keeps what 0.17.1 saved.
+
+### Does not work yet
+
+- Music and films do not play. The page says the part that plays them is missing.
+- Websites open in Microsoft Edge and not inside Companion.
+- Spreadsheets need Microsoft Excel, and do not open inside Companion.
+
+### Could not be tested in Wine
+
+- Opening PDFs and the picture of the paper before printing. Both use a part of
+  Windows that Wine does not have, so they show "I can't read this document".
+- Sound, microphone, reading aloud, Wi-Fi, brightness, real printers and starting
+  with the computer.
+- Email, weather, news and maps with the internet.
+
+## Not tested on either, because it needs the real thing
+
+- Real email accounts, live AI, the live forecast, news, shops, routes and maps.
 - Real speakers, microphones, cameras, printers, USB sticks and Wi-Fi.
-- Bought films, which need Fedora's extra film plugins.
-- The Orca screen reader, by somebody who uses one.
-- Real email accounts, live AI services, the live Met Office forecast and news.
-- Windows 11, beyond checking that the code builds for it.
-- An independent look at the PIN, the passwords, SafeSerf and email.
+- Installing on a real Fedora or Windows computer.
+- Three tests of sound, video call windows and a pretend network, and the talk with
+  a stand-in AI, were not run again this time.
