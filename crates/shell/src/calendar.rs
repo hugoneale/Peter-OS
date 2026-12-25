@@ -94,6 +94,17 @@ impl App {
         }
     }
 
+    /// "Turning 77", on a birthday of somebody whose year is known.
+    pub fn turning(&self, event: &Event, date: NaiveDate) -> Option<String> {
+        let born = self.circle.people.get(event.birthday_of?)?.born?;
+        born.turns(date).map(|age| format!("Turning {age}"))
+    }
+
+    /// Whose birthday it is, or who it is with.
+    pub fn people_in(&self, event: &Event) -> Vec<(u64, String)> {
+        event.birthday_of.iter().chain(&event.with).filter_map(|id| self.circle.people.get(*id)).map(|person| (person.id, person.first_name().to_owned())).collect()
+    }
+
     pub fn reminder_said(&self, event: &Event, date: NaiveDate) -> String {
         let day = day_said(date, today());
         let time = event.time.map_or_else(String::new, |time| format!(" at {}", clock(time)));
@@ -124,6 +135,11 @@ impl App {
     pub fn add_event(&mut self, event: Event, ctx: &Context) {
         if self.page != Page::Calendar {
             self.go(Page::Calendar, ctx);
+        }
+        let mut event = event;
+        // "Lunch with Anna" is with Anna. It is shown, and can be taken out.
+        if event.id == 0 && event.with.is_empty() && let Some(person) = self.circle.people.mentioned(&event.title) {
+            event.with.push(person.id);
         }
         let date = event.date;
         self.days.form = Form::new(event, date);

@@ -476,8 +476,19 @@ impl App {
         self.refresh_email();
     }
 
+    /// Everybody who can be written to: those written to lately, then the rest of
+    /// the contacts. A contact goes by the name that the user gave them.
     pub fn email_people(&self) -> Vec<companion_mail::Person> {
-        self.email.people().to_vec()
+        let contacts = &self.circle.people;
+        let mut all: Vec<_> = self.email.people().iter().map(|person| Person { name: contacts.with_email(&person.address).map_or_else(|| person.name.clone(), |known| known.name.clone()), address: person.address.clone() }).collect();
+        for contact in &contacts.0 {
+            for address in contact.emails() {
+                if !all.iter().any(|person| person.address.eq_ignore_ascii_case(address)) {
+                    all.push(Person { name: contact.name.clone(), address: address.to_owned() });
+                }
+            }
+        }
+        all
     }
 
     pub fn search_email(&mut self) {

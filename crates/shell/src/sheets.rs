@@ -58,6 +58,10 @@ pub enum Sheet {
     Reminder(u64, chrono::NaiveDate),
     /// Somebody being added or changed.
     Person,
+    /// How the person in the form is related to somebody else.
+    Relate,
+    /// Who something in the calendar is with.
+    With,
     /// One person, and how to reach them.
     Reach(u64),
     /// Asking them for help with the computer.
@@ -150,7 +154,9 @@ impl App {
             Sheet::SaidBefore => ("What we said before".into(), 860.0),
             Sheet::Reminder(..) => ("A reminder for you".into(), 760.0),
             Sheet::Story => ("News".into(), 860.0),
-            Sheet::Person => (if self.circle.form.id == 0 { "Add somebody".into() } else { "Change this".into() }, 900.0),
+            Sheet::Person => (if self.circle.form.id == 0 { "Add somebody".into() } else { format!("Change {}", self.circle.form.first_name()) }, 900.0),
+            Sheet::Relate => ("How are they related?".into(), 860.0),
+            Sheet::With => ("Who is it with?".into(), 860.0),
             Sheet::Reach(id) => (self.circle.people.get(id).map_or_else(String::new, |person| person.name.clone()), 860.0),
             Sheet::AskHelp(_) => ("What do you need help with?".into(), 900.0),
             Sheet::ForHelper => ("How this computer is".into(), 900.0),
@@ -267,6 +273,8 @@ impl App {
             Sheet::CheckEvent => self.check_event_sheet(ui),
             Sheet::SaidBefore => self.said_before_sheet(ui),
             Sheet::Person => self.person_sheet(ui),
+            Sheet::Relate => self.relate_sheet(ui),
+            Sheet::With => self.with_sheet(ui),
             Sheet::Reach(id) => self.reach_sheet(ui, id),
             Sheet::AskHelp(id) => self.ask_help_sheet(ui, id),
             Sheet::ForHelper => self.for_helper_sheet(ui),

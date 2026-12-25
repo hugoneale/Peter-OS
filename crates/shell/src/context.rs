@@ -177,7 +177,7 @@ impl App {
         self.part(id)?;
         let text = match id {
             "screens" => "Home: ask for help. Internet: look at websites and search. My Money: write down spending and set a budget. \
-                Documents: write letters, and open documents, spreadsheets and slides. Pictures: see photographs. Email: open email. \
+                Documents: write letters, and open documents, spreadsheets and slides. Pictures: see photographs. Email: open email. Contacts: phone numbers, addresses and birthdays of people the user knows. \
                 My Files: find anything saved. Weather: the forecast and a weather journal. News: headlines. Calendar: appointments, birthdays and reminders. Music and films: play music and films from this computer. Games: sudoku, crosswords, word searches, jumbled words and matching pairs. Hobbies: guides to plants, cooking, technology and entertainment. Help: short lessons. Settings: writing size, colours, voice, AI, PIN and starting up. \
                 Turn off: turns the computer off, after asking. Normal Desktop: leaves this program, after asking."
                 .to_owned(),

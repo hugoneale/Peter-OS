@@ -345,7 +345,7 @@ impl App {
         people
     }
 
-    /// The people in My people, and anybody else whose face has a name.
+    /// The people in Contacts, and anybody else whose face has a name.
     pub fn known_people(&self) -> Vec<Known<'_>> {
         let named = &self.recall.names.0;
         let mut known: Vec<Known> = named.iter().map(|one| Known { name: &one.name, who: self.circle.people.0.iter().find(|person| person.name.eq_ignore_ascii_case(&one.name)).map_or("", |person| person.who.as_str()), has_face: true }).collect();
