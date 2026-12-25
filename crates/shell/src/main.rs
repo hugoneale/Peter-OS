@@ -153,16 +153,18 @@ fn screen(graphics: Graphics, in_window: bool) -> ExitCode {
     let mut viewport = ViewportBuilder::default()
         .with_title("Companion Desktop")
         .with_app_id("CompanionDesktop")
-        .with_inner_size([1280.0, 760.0])
         .with_active(true);
     if let Ok(icon) = image::load_from_memory(include_bytes!("../../../assets/icon.png")) {
         let icon = icon.into_rgba8();
         let (width, height) = icon.dimensions();
         viewport = viewport.with_icon(IconData { rgba: icon.into_raw(), width, height });
     }
-    if !in_window {
-        viewport = viewport.with_fullscreen(true).with_decorations(false);
-    }
+    // Windows would shrink the full screen to this size if both were asked for.
+    viewport = if in_window {
+        viewport.with_inner_size([1280.0, 760.0])
+    } else {
+        viewport.with_fullscreen(true).with_decorations(false)
+    };
     let options = eframe::NativeOptions {
         viewport,
         renderer: match graphics {
