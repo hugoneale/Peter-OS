@@ -2760,6 +2760,26 @@ fn a_headline_opens_and_other_outlets_can_be_chosen() {
 }
 
 #[test]
+fn a_locked_document_says_when_the_password_is_wrong() {
+    let computer = Computer::new(ready());
+    let file = computer.dir.path().join("locked.pdf");
+    std::fs::write(&file, include_bytes!("../../paper/tests/files/locked.pdf")).unwrap();
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    h.state_mut().read_file(&file, &ctx);
+    wait_for(&mut h, |app| app.caption() == "This document needs a password.");
+    for (password, answer) in [("wrong", "That password did not work. Please try it again."), ("secret", "Here is “locked”.")] {
+        h.run_steps(3);
+        h.get_by_label("Its password").focus();
+        h.run_steps(2);
+        h.get_by_label("Its password").type_text(password);
+        h.run_steps(3);
+        press(&mut h, "Open it");
+        wait_for(&mut h, |app| app.caption() == answer);
+    }
+}
+
+#[test]
 fn an_appointment_is_added_in_words_and_a_reminder_is_given() {
     use crate::sheets::Sheet;
     use companion_core::{calendar::{Calendar, Repeat, Sort}, intent::today};
