@@ -22,7 +22,7 @@ use companion_core::{
     games,
     guides::{Entry, Guide},
     intent::{Page, today},
-    people::Person,
+    people::{People, Person},
 };
 use companion_sense::find::{LEAST, Wanted};
 use eframe::egui::Context;
@@ -130,15 +130,24 @@ fn next_day(event: &Event, today: NaiveDate) -> NaiveDate {
 }
 
 /// How somebody is described, and everything they can be found by.
-fn person_said(person: &Person) -> (String, String) {
-    let about: Vec<&str> = [&person.who, &person.phone, &person.email].into_iter().map(|text| text.trim()).filter(|text| !text.is_empty()).collect();
-    // The company in an email address says nothing about them.
-    let mut words = format!("{} {} {}", person.who, person.phone, person.email.split('@').next().unwrap_or_default());
-    if !person.phone.is_empty() {
+fn person_said(person: &Person, people: &People) -> (String, String) {
+    let about: Vec<&str> = [&person.who, person.number(), &person.email].into_iter().map(|text| text.trim()).filter(|text| !text.is_empty()).collect();
+    let mut words = format!("contact {} {} {} {}", person.who, person.phone, person.mobile, person.address);
+    if !person.number().is_empty() {
         words += " telephone phone number";
     }
-    if !person.email.is_empty() {
-        words += " email address";
+    if !person.address.is_empty() {
+        words += " address";
+    }
+    // The company in an email address says nothing about them.
+    for email in person.emails() {
+        words += &format!(" email {}", email.split('@').next().unwrap_or_default());
+    }
+    for tie in &person.ties {
+        words += &format!(" {} {}", tie.how, people.get(tie.to).map_or("", |other| other.name.as_str()));
+    }
+    if let Some(day) = person.born.and_then(|born| born.next(today())) {
+        words += &day.format(" birthday born %-d %B").to_string();
     }
     (about.join(", "), words)
 }
@@ -152,7 +161,7 @@ impl App {
         }
         let mut found = self.find_files(&mut wanted, question, kind);
         if kind.is_none() {
-            self.find_own(&mut wanted, &mut found);
+            self.find_own(&mut wanted, question, &mut found);
             self.find_in_companion(&mut wanted, &mut found);
         }
         // "Garden" is a better answer to "garden" than "The garden in June".
@@ -206,16 +215,18 @@ impl App {
     }
 
     /// People, the calendar, and what the user has written or kept.
-    fn find_own(&mut self, wanted: &mut Wanted, found: &mut Vec<Thing>) {
+    fn find_own(&mut self, wanted: &mut Wanted, question: &str, found: &mut Vec<Thing>) {
         let mut add = |icon, title: &str, about: String, score: f32, to| {
             if score >= LEAST {
                 found.push(Thing { icon, title: title.to_owned(), about, score, when: None, to });
             }
         };
         for person in &self.circle.people.0 {
-            let (about, words) = person_said(person);
+            let (about, words) = person_said(person, &self.circle.people);
+            // A number is the same one with or without its spaces.
+            let number = !question.contains(char::is_alphabetic) && question.chars().filter(char::is_ascii_digit).count() > 3 && person.matches(question);
             // Somebody comes before their letters and photographs.
-            let score = wanted.suits(&person.name, &words) * 1.05;
+            let score = if number { 1.0 } else { wanted.suits(&person.name, &words) } * 1.05;
             add(Icon::People, &person.name, about, score, To::Person(person.id));
         }
         for (name, items) in self.photos_of_people().iter() {
@@ -309,6 +320,7 @@ impl App {
             }
             To::Person(id) => {
                 if self.go(Page::People, ctx) {
+                    self.circle.open = Some(id);
                     self.open_sheet(Sheet::Reach(id));
                 }
             }

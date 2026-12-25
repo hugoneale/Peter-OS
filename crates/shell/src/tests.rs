@@ -3388,7 +3388,7 @@ fn one_search_finds_everything_without_an_ai() {
     {
         let app = h.state_mut();
         app.circle.people.keep(Person { name: "Anna Smith".into(), who: "Daughter".into(), phone: "01632 960 118".into(), email: "anna@garden.test".into(), ..Person::default() });
-        app.circle.people.keep(Person { name: "Linda".into(), who: "Friend".into(), phone: "01632 960 204".into(), ..Person::default() });
+        app.circle.people.keep(Person { name: "Linda".into(), who: "Friend".into(), phone: "01632 960 204".into(), mobile: "07700 900 512".into(), address: "4 Mill Lane, Norwich".into(), ..Person::default() });
         let day = companion_core::intent::today() + chrono::Days::new(9);
         app.days.all.keep(Event { title: "Dentist".into(), ..Event::new(day) });
         app.guides.shelf.added.push(Guide::Cooking);
@@ -3412,6 +3412,9 @@ fn one_search_finds_everything_without_an_ai() {
         ("gas used", "Scan 0012"),
         ("wallpaper", "Colours and pictures"),
         ("garden", "Garden"),
+        ("07700900512", "Linda"),
+        ("Mill Lane", "Linda"),
+        ("who lives in Norwich", "Linda"),
         ("lodger", ""),
     ] {
         let found: Vec<String> = h.state_mut().find_everything(asked, None).into_iter().map(|one| one.title).collect();
