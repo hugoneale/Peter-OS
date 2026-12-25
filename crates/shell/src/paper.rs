@@ -390,7 +390,7 @@ impl Printing {
     }
 
     fn is_sideways(&self) -> bool {
-        matches!(self.source, Source::Plan(_)) && !self.changes.upright
+        self.sheets.as_ref().map_or(matches!(self.source, Source::Plan(_)) && !self.changes.upright, |sheets| sheets.is_sideways())
     }
 
     fn paper(&self) -> egui::Vec2 {

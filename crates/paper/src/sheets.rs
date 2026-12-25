@@ -90,6 +90,7 @@ impl Sheets {
     /// `scratch` is a private folder. Slow, so not for the drawing thread.
     pub fn new(title: &str, source: &Source, changes: Changes, fonts: Fonts, scratch: &Path) -> Result<Self, Trouble> {
         let style = |size| Style { fonts, size, line: 1.4 };
+        let mut sideways = matches!(source, Source::Plan(_)) && !changes.upright;
         let made = match (source, changes.size) {
             (Source::Words(text), Size::LargePrint(size)) => words(title, text, &style(size)),
             (Source::Words(text), _) => words(title, text, &style(changes.letters())),
@@ -108,12 +109,18 @@ impl Sheets {
             }
             (Source::Picture(path), _) => {
                 let picture = read_picture(path).ok_or(Trouble::Broken)?;
+                sideways = picture.width() > picture.height();
                 pictures(title, std::iter::once(picture), 24.0).ok_or(Trouble::Broken)?
             }
         };
         let file = tempfile::Builder::new().suffix(".pdf").tempfile_in(scratch).map_err(|_| Trouble::Disk)?;
         std::fs::write(file.path(), made).map_err(|_| Trouble::Disk)?;
-        Ok(Self { title: title.into(), pdf: Pdf::open(file.path())?, changes, sideways: matches!(source, Source::Plan(_)) && !changes.upright, _made: Some(file) })
+        Ok(Self { title: title.into(), pdf: Pdf::open(file.path())?, changes, sideways, _made: Some(file) })
+    }
+
+    /// Whether the paper is on its side.
+    pub fn is_sideways(&self) -> bool {
+        self.sideways
     }
 
     pub fn count(&self) -> usize {
