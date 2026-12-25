@@ -100,6 +100,7 @@ enum Do {
     Print,
     Scam,
     Calendar,
+    Favourite,
     More,
     Link(String),
     Open(usize),
@@ -126,7 +127,7 @@ impl App {
             ("reading", &reading.address, reading.glance.uid).hash(&mut hash);
         } else {
             let page = email.shown.as_ref().and_then(|shown| email.boxes.iter().find(|mailbox| mailbox.account.address == *shown)).and_then(|mailbox| Some(mailbox.list.as_ref()?.number));
-            (&email.shown, &email.folder, email.searching, email.show_drafts, email.about.is_some(), page).hash(&mut hash);
+            (&email.shown, &email.folder, email.searching, email.show_drafts, email.show_favourites, email.about.is_some(), page).hash(&mut hash);
         }
         hash.finish()
     }
@@ -318,11 +319,12 @@ impl App {
         enum To {
             Folder(String),
             Drafts,
+            Favourites,
             More,
         }
         let look = self.look;
         let drafts = self.email.drafts.len();
-        let plain = !self.email.show_drafts;
+        let plain = !self.email.show_drafts && !self.email.show_favourites;
         let mut all: Vec<(String, bool, To)> = Vec::new();
         if let Some(shown) = self.email.shown.clone() {
             let folder = self.email.folder.clone();
@@ -340,15 +342,16 @@ impl App {
         } else {
             all.push(("Inbox".into(), plain, To::Folder("INBOX".into())));
         }
+        all.insert(all.len().min(1), ("Favourites".into(), self.email.show_favourites, To::Favourites));
         if drafts > 0 {
-            all.push((format!("Unfinished ({drafts})"), !plain, To::Drafts));
+            all.push((format!("Unfinished ({drafts})"), self.email.show_drafts, To::Drafts));
         }
         if self.email.shown.is_some() {
             all.push(("More folders".into(), false, To::More));
         }
         let (at, of, newer, older) = self.email.pages;
         let words = format!("Page {at} of {of}");
-        let wide = if plain && (newer || older) { layout::turner_width(ui, &look, &words) } else { 0.0 };
+        let wide = if !self.email.show_drafts && (newer || older) { layout::turner_width(ui, &look, &words) } else { 0.0 };
         let choices: Vec<_> = all.iter().map(|(name, here, _)| (name.as_str(), *here)).collect();
         let mut way = None;
         let pressed = widgets::segments_beside(ui, &look, Role::Tab, &choices, wide, |ui| {
@@ -363,8 +366,10 @@ impl App {
             Some(To::Folder(name)) => self.show_email_folder(name),
             Some(To::Drafts) => {
                 self.email.reading = None;
+                self.email.show_favourites = false;
                 self.email.show_drafts = true;
             }
+            Some(To::Favourites) => self.show_favourite_emails(),
             Some(To::More) => self.open_sheet(Sheet::EmailFolders),
             None => {}
         }
@@ -447,12 +452,21 @@ impl App {
 
     fn letter_rows(&mut self, ui: &mut Ui, bottom: f32) {
         let look = self.look;
+        let favourites = self.email.show_favourites;
         let many = self.email.shown.is_none();
         let mut rows: Vec<(String, String, Place, Glance)> = Vec::new();
         let (mut waiting, mut arrived) = (false, false);
         let mut pages = None;
-        let mut sent = false;
-        for mailbox in &self.email.boxes {
+        if favourites {
+            for one in &self.email.favourites {
+                let Some(mailbox) = self.email.boxes.iter().find(|mailbox| mailbox.account.address == one.address) else { continue };
+                if self.email.shown.as_ref().is_none_or(|shown| *shown == one.address) {
+                    let label = if many && self.email.boxes.len() > 1 { mailbox.account.label.clone() } else { String::new() };
+                    rows.push((one.address.clone(), label, one.place.clone(), one.glance.clone()));
+                }
+            }
+        }
+        for mailbox in self.email.boxes.iter().filter(|_| !favourites) {
             if self.email.shown.as_ref().is_some_and(|shown| *shown != mailbox.account.address) {
                 continue;
             }
@@ -460,15 +474,15 @@ impl App {
             let Some(list) = &mailbox.list else { continue };
             arrived = true;
             pages = Some((list.number, list.pages, list.total));
-            sent = !many && matches!(mailbox.kind(&list.place.folder), Folder::Sent | Folder::Drafts);
             let label = if many { mailbox.account.label.clone() } else { String::new() };
             rows.extend(list.glances.iter().map(|glance| (mailbox.account.address.clone(), label.clone(), list.place.clone(), glance.clone())));
         }
-        if many {
+        if many || favourites {
             rows.sort_by_key(|(_, _, _, glance)| std::cmp::Reverse(glance.date));
         }
         if rows.is_empty() {
             let words = match (waiting, arrived) {
+                _ if favourites => "You have no favourite emails yet. Open an email and press Add to favourites, and it will be here too.",
                 (true, _) => "Fetching your email…",
                 (_, true) if self.email.searching => "Nothing was found. Try just one word.",
                 (_, true) => "There is nothing in here.",
@@ -478,7 +492,7 @@ impl App {
             return widgets::ink(ui, &look, words, 20.0, true);
         }
         // As many as there is room for. The rest are on this mailbox's next page.
-        let foot = 48.0 * look.scale.sqrt() + if many { 30.0 * look.scale } else { 0.0 };
+        let foot = 48.0 * look.scale.sqrt() + if many && !favourites { 30.0 * look.scale } else { 0.0 };
         let shown = ((bottom - ui.cursor().top() - foot) / (widgets::letter_height(ui, &look) + 4.0)).floor().max(3.0) as usize;
         let parts = rows.len().div_ceil(shown);
         let part = self.email.part.min(parts - 1);
@@ -497,8 +511,10 @@ impl App {
         let reading = self.email.reading.as_ref().map(|reading| (reading.address.clone(), reading.place.clone(), reading.glance.uid));
         let mut open = None;
         for (address, label, place, glance) in these {
+            let sent = self.email.boxes.iter().any(|mailbox| mailbox.account.address == *address && matches!(mailbox.kind(&place.folder), Folder::Sent | Folder::Drafts));
+            let starred = !favourites && self.email.is_favourite(address, place, glance.uid);
             let who = if sent { format!("To {}", glance.to.shown()) } else { glance.from.shown().to_owned() };
-            let also: Vec<_> = [(glance.files, "has a file".to_owned()), (glance.answered, "answered".to_owned()), (!label.is_empty(), format!("in {label}"))].into_iter().filter(|(on, _)| *on).map(|(_, word)| word).collect();
+            let also: Vec<_> = [(starred, "favourite".to_owned()), (glance.files, "has a file".to_owned()), (glance.answered, "answered".to_owned()), (!label.is_empty(), format!("in {label}"))].into_iter().filter(|(on, _)| *on).map(|(_, word)| word).collect();
             let subject = if glance.subject.trim().is_empty() { "No subject" } else { glance.subject.trim() };
             let here = reading.as_ref().is_some_and(|(whose, folder, uid)| whose == address && folder == place && *uid == glance.uid);
             let scam = !sent && if here { self.email.reading.as_ref().is_some_and(|reading| !reading.signs.is_empty()) || looks_wrong(glance) } else { looks_wrong(glance) };
@@ -509,7 +525,7 @@ impl App {
         if let Some((address, place, glance)) = open {
             return self.read_email(&address, place, glance);
         }
-        if many && part + 1 == parts {
+        if many && !favourites && part + 1 == parts {
             widgets::ink(ui, &look, "For older ones, choose one of your addresses.", 17.0, false);
         }
     }
@@ -542,13 +558,14 @@ impl App {
             self.email.reading = Some(reading);
             return;
         };
+        let favourite = self.email.is_favourite(&reading.address, &reading.place, reading.glance.uid);
         let mut act = None;
         widgets::panel(ui, &look, |ui| {
             ui.set_min_height((tall.unwrap_or(38.0) - 38.0).max(0.0));
             self.letter_head(ui, &message);
             ui.add_space(4.0);
             let Some(bottom) = bottom else {
-                act = self.letter_buttons(ui);
+                act = self.letter_buttons(ui, favourite);
                 ui.separator();
                 act = self.letter_words(ui, &mut reading, &message).or(act.take());
                 return;
@@ -567,7 +584,7 @@ impl App {
             if ui.cursor().top() < start {
                 ui.add_space(start - ui.cursor().top());
             }
-            let shown = ui.scope(|ui| self.letter_buttons(ui));
+            let shown = ui.scope(|ui| self.letter_buttons(ui, favourite));
             let now = shown.response.rect.height();
             if (now - foot).abs() > 0.5 {
                 ui.data_mut(|data| data.insert_temp(egui::Id::unique("letter buttons"), now));
@@ -660,7 +677,7 @@ impl App {
     }
 
     /// What is done most, with everything else one press away.
-    fn letter_buttons(&self, ui: &mut Ui) -> Option<Do> {
+    fn letter_buttons(&self, ui: &mut Ui, favourite: bool) -> Option<Do> {
         let look = self.look;
         let mut act = None;
         let read = if self.is_speaking() { "Stop reading" } else { "Read aloud" };
@@ -670,6 +687,9 @@ impl App {
                 let (fill, ink) = look.accent_if(what == Do::Reply);
                 if widgets::small(ui, &look, label, fill, ink).clicked() {
                     act = Some(what);
+                }
+                if label == "Answer" && widgets::favourite(ui, &look, favourite, look.surface, look.ink).clicked() {
+                    act = Some(Do::Favourite);
                 }
             }
         });
@@ -744,6 +764,7 @@ impl App {
             }
             Do::NotSpam => self.move_email("INBOX", "It is in your Inbox."),
             Do::New => self.mark_as_new(),
+            Do::Favourite => self.favourite_email(),
             Do::Move(folder, label) => self.move_email(&folder, &format!("It is in {label}.")),
             Do::Link(link) => self.ask_first(Dialog::OpenLink(link)),
             Do::Read if speaking => self.stop_speaking(),

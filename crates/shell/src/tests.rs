@@ -1497,6 +1497,12 @@ fn a_film_plays_and_is_left_and_found_again() {
     until(&mut harness, "the end", &|app| app.player.on.as_ref().is_some_and(|on| on.ended));
 }
 
+/// A star for some of the files, but not all of them.
+fn star_everything(app: &mut App) {
+    let some: Vec<_> = app.files.iter().map(|item| item.path.clone()).filter(|path| !path.ends_with("Beach.png") && !path.ends_with("Walk.png")).collect();
+    app.set_favourites(&some, true, "They");
+}
+
 fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
     use crate::{pages::{money::Section, settings::{Group, Part}}, sheets::Sheet};
     use companion_core::intent::Page;
@@ -1600,6 +1606,31 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
             app.photos.look_at(view, None);
         })));
     }
+    all.push(("Favourite-emails".into(), Box::new(|app, ctx| {
+        app.go(Page::Email, ctx);
+        app.pretend_to_have_email(true);
+        app.favourite_email();
+        let reading = app.email.reading.take();
+        app.show_favourite_emails();
+        app.email.reading = reading;
+    })));
+    all.push(("Favourite-documents".into(), Box::new(|app, ctx| {
+        app.go(Page::Documents, ctx);
+        star_everything(app);
+        app.favourite_documents = true;
+    })));
+    all.push(("Favourite-pictures".into(), Box::new(|app, ctx| {
+        app.touch = None;
+        app.go(Page::Photos, ctx);
+        star_everything(app);
+        app.photos.look_at(crate::pages::photos::View::Favourites, None);
+    })));
+    all.push(("Favourite-one-picture".into(), Box::new(|app, ctx| {
+        app.go(Page::Photos, ctx);
+        star_everything(app);
+        let path = app.folders.pictures.clone().unwrap().join("Garden.png");
+        app.photos.open_one(&path);
+    })));
     for sheet in [Sheet::MovePhotos, Sheet::NameFolder] {
         all.push((format!("Sheet-{sheet:?}"), Box::new(move |app, ctx| {
             app.touch = None;
@@ -3177,6 +3208,102 @@ fn emails_are_read_beside_the_list() {
     settle(&mut h);
     press(&mut h, "Answer");
     assert_eq!(h.state().email.writing.as_ref().unwrap().draft.to, "Rose Smith <rose@garden.test>");
+}
+
+#[test]
+fn an_email_with_a_star_is_kept_among_the_favourites() {
+    use egui::accesskit::Role::Tab;
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    h.state_mut().go(Page::Email, &ctx);
+    h.state_mut().pretend_to_have_email(false);
+    settle(&mut h);
+    h.get_by_role_and_label(Tab, "Favourites").click();
+    settle(&mut h);
+    h.get_by_label_contains("You have no favourite emails yet");
+    assert!(h.query_by_label_contains("Lloyds Bank").is_none());
+
+    h.state_mut().pretend_to_have_email(true);
+    settle(&mut h);
+    press(&mut h, "Add to favourites");
+    h.get_by_label_contains("Sunday lunch. Today").accesskit_node().label().filter(|label| label.contains("favourite")).unwrap();
+    h.get_by_role_and_label(Tab, "Favourites").click();
+    settle(&mut h);
+    assert_eq!(h.query_all_by_label_contains("Rose Smith. Sunday lunch").count(), 1);
+    assert!(h.query_by_label_contains("Lloyds Bank").is_none());
+    // Nothing about it can be read in the records.
+    let kept = fs::read_to_string(computer.data().join("email-favourites-locked.json")).unwrap();
+    assert!(!kept.contains("rose") && !kept.contains("Sunday"));
+
+    // Moving it keeps the star, the Bin takes it away, and putting it back brings it back.
+    let open = |h: &mut Harness<'_, App>| {
+        let starred = h.state().email.favourites.clone();
+        h.state_mut().pretend_to_have_email(true);
+        h.state_mut().email.favourites = starred;
+    };
+    open(&mut h);
+    h.state_mut().move_email("Holidays", "Moved.");
+    let one = h.state().email.favourites[0].clone();
+    assert_eq!((one.place.folder.as_str(), one.place.stamp), ("Holidays", 0));
+    h.state_mut().put_back();
+    assert_eq!((h.state().email.favourites.len(), h.state().email.favourites[0].place.folder.as_str()), (1, "INBOX"));
+    h.state_mut().email.favourites.clear();
+    open(&mut h);
+    h.state_mut().favourite_email();
+    h.state_mut().delete_email();
+    assert!(h.state().email.favourites.is_empty());
+    h.state_mut().put_back();
+    assert_eq!(h.state().email.favourites.len(), 1);
+}
+
+#[test]
+fn pictures_and_documents_with_a_star_have_a_place_of_their_own() {
+    use egui::accesskit::Role::{RadioButton, Tab};
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    press(&mut h, "Documents");
+    until_files(&mut h);
+    press(&mut h, "Add Letter to the council to favourites");
+    h.get_by_role_and_label(Tab, "Spreadsheets").click();
+    settle(&mut h);
+    press(&mut h, "Add Household to favourites");
+    h.get_by_role_and_label(Tab, "Favourites").click();
+    settle(&mut h);
+    // Every kind of document together, and only the ones with a star.
+    h.get_by_label("Open Household");
+    h.get_by_label("Open Letter to the council");
+    assert!(h.query_by_label("Open Electricity bill March").is_none());
+    press(&mut h, "Take Household out of favourites");
+    assert!(h.query_by_label("Open Household").is_none());
+    assert!(computer.dir.path().join("Documents/Household.xlsx").exists());
+
+    press(&mut h, "Pictures");
+    until_files(&mut h);
+    h.get_by_role_and_label(RadioButton, "Favourites").click();
+    settle(&mut h);
+    h.get_by_label_contains("You have no favourites yet");
+    let garden = computer.dir.path().join("Pictures/Garden.png");
+    h.state_mut().photos.open_one(&garden);
+    h.get_by_role_and_label(RadioButton, "All").click();
+    settle(&mut h);
+    h.state_mut().photos.open_one(&garden);
+    settle(&mut h);
+    press(&mut h, "Add to favourites");
+    press(&mut h, "Back to all photographs");
+    h.get_by_role_and_label(RadioButton, "Favourites").click();
+    settle(&mut h);
+    assert_eq!(h.query_all_by_label_contains(", favourite").count(), 1);
+    // It is still one after it was moved, and after starting again.
+    let folder = computer.dir.path().join("Pictures/Home");
+    fs::create_dir(&folder).unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().move_photos(&[garden], &folder, "Home", &ctx);
+    until_files(&mut h);
+    h.get_by_label_contains("Photograph Garden");
+    drop(h);
+    let h = computer.open();
+    assert!(h.state().favourites.has(&folder.join("Garden.png")));
 }
 
 #[test]

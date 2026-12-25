@@ -7,6 +7,7 @@ pub mod backup;
 pub mod browse;
 pub mod copying;
 pub mod calendar;
+pub mod favourites;
 pub mod files;
 pub mod games;
 pub mod guides;

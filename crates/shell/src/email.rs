@@ -17,6 +17,7 @@ use companion_platform as platform;
 use eframe::egui::Context;
 use serde::{Deserialize, Serialize};
 use std::{
+    hash::{DefaultHasher, Hash, Hasher},
     io::Write,
     path::PathBuf,
     sync::mpsc::Receiver,
@@ -40,6 +41,32 @@ struct Saved {
 pub struct Kept {
     pub id: u64,
     pub draft: Draft,
+}
+
+/// An email with a star. Only this line about it is kept, and only here, so the
+/// email company is not told.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Favourite {
+    pub address: String,
+    pub place: Place,
+    pub glance: Glance,
+    /// The email's own name, to find it by after it has been moved.
+    id: String,
+}
+
+impl Favourite {
+    fn is(&self, address: &str, place: &Place, uid: u32) -> bool {
+        self.address == address && self.place == *place && self.glance.uid == uid
+    }
+
+    /// It is in this folder now, and its number there is not known yet.
+    fn moved_to(&mut self, folder: &str) {
+        self.place = Place { folder: folder.into(), stamp: 0 };
+        // Made from its name, so that two of them are never taken for each other.
+        let mut hash = DefaultHasher::new();
+        self.id.hash(&mut hash);
+        self.glance.uid = (hash.finish() as u32).max(1);
+    }
 }
 
 /// One account that is signed in.
@@ -129,6 +156,8 @@ struct Undo {
     from: String,
     to: String,
     id: String,
+    /// As it was among the favourites.
+    favourite: Option<Favourite>,
 }
 
 #[derive(Default)]
@@ -150,6 +179,9 @@ pub struct Email {
     pub parts: usize,
     pub new_folder: String,
     pub show_drafts: bool,
+    /// Newest first when shown, in the order they were added here.
+    pub favourites: Vec<Favourite>,
+    pub show_favourites: bool,
     pub reading: Option<Reading>,
     pub writing: Option<Writing>,
     pub adding: Option<Adding>,
@@ -172,6 +204,10 @@ impl Email {
 
     pub fn people(&self) -> &[Person] {
         &self.saved.people
+    }
+
+    pub fn is_favourite(&self, address: &str, place: &Place, uid: u32) -> bool {
+        self.favourites.iter().any(|one| one.is(address, place, uid))
     }
 
     pub fn can_undo(&self) -> bool {
@@ -252,8 +288,9 @@ impl App {
         }
         let Some((saved, _)) = self.vault.load::<Saved>("email") else { return };
         let Some((drafts, _)) = self.vault.load::<Vec<Kept>>("email-drafts") else { return };
+        let Some((favourites, _)) = self.vault.load::<Vec<Favourite>>("email-favourites") else { return };
         let resume = self.email.resume.take();
-        self.email = Email { open: true, saved, drafts, folder: INBOX.into(), ..Email::default() };
+        self.email = Email { open: true, saved, drafts, favourites, folder: INBOX.into(), ..Email::default() };
         for account in self.email.saved.accounts.clone() {
             self.sign_in_to(account, ctx);
         }
@@ -325,6 +362,12 @@ impl App {
             Answer::Folders(folders) => mailbox.folders = folders,
             Answer::List(page) => {
                 mailbox.busy = page.remembered;
+                // It may have been read or answered somewhere else.
+                for one in self.email.favourites.iter_mut().filter(|one| one.address == address && one.place == page.place) {
+                    if let Some(glance) = page.glances.iter().find(|glance| glance.uid == one.glance.uid) {
+                        one.glance = glance.clone();
+                    }
+                }
                 // The one that is showing is at least as new.
                 if page.remembered && mailbox.list.as_ref().is_some_and(|list| list.place.folder == page.place.folder && list.search.is_none()) {
                     return;
@@ -354,6 +397,12 @@ impl App {
                 if let Some(glance) = mailbox.list.as_mut().filter(|list| list.place == place).and_then(|list| list.glances.iter_mut().find(|glance| glance.uid == uid)) {
                     glance.new = false;
                 }
+                // One that was moved from here has a new number, which is known now.
+                let star = self.email.favourites.iter_mut().find(|one| one.is(&address, &place, uid) || one.address == address && one.place.stamp == 0 && one.id == message.id);
+                if let Some(one) = star.filter(|one| one.glance.new || one.place != place) {
+                    (one.place, one.glance.uid, one.glance.new) = (place.clone(), uid, false);
+                    let _ = self.vault.save("email-favourites", &self.email.favourites);
+                }
                 if let Some(reading) = self.email.reading.as_mut().filter(|reading| reading.address == address && reading.place == place && reading.glance.uid == uid) {
                     let had = !reading.signs.is_empty();
                     reading.signs = companion_mail::signs(&message);
@@ -362,6 +411,28 @@ impl App {
                         self.say("Please be careful with this email. I have written down why.");
                     }
                 }
+            }
+            Answer::Found { place, uid, now, now_uid } => {
+                mailbox.busy = false;
+                if (&place, uid) == (&now, now_uid) {
+                    return;
+                }
+                if let Some(reading) = self.email.reading.as_mut().filter(|reading| reading.address == address && reading.place == place && reading.glance.uid == uid) {
+                    (reading.place, reading.glance.uid) = (now.clone(), now_uid);
+                }
+                if let Some(one) = self.email.favourites.iter_mut().find(|one| one.is(&address, &place, uid)) {
+                    (one.place, one.glance.uid) = (now, now_uid);
+                    let _ = self.vault.save("email-favourites", &self.email.favourites);
+                }
+            }
+            Answer::Missing { place, uid } => {
+                mailbox.busy = false;
+                self.email.favourites.retain(|one| !one.is(&address, &place, uid));
+                let _ = self.vault.save("email-favourites", &self.email.favourites);
+                if self.email.reading.as_ref().is_some_and(|reading| reading.address == address && reading.place == place && reading.glance.uid == uid) {
+                    self.finish_reading();
+                }
+                self.say("That email has been deleted, here or somewhere else, so I have taken it out of your favourites.");
             }
             Answer::Changed => {
                 mailbox.busy = false;
@@ -462,18 +533,49 @@ impl App {
     }
 
     pub fn show_account(&mut self, address: Option<String>) {
+        let favourites = self.email.show_favourites;
         self.email.shown = address;
         self.show_email_folder(INBOX);
+        self.email.show_favourites = favourites;
     }
 
     pub fn show_email_folder(&mut self, folder: &str) {
         self.email.folder = folder.into();
         self.email.searching = false;
         self.email.show_drafts = false;
+        self.email.show_favourites = false;
         self.email.part = 0;
         self.email.search.clear();
         self.email.reading = None;
         self.refresh_email();
+    }
+
+    pub fn show_favourite_emails(&mut self) {
+        self.stop_speaking();
+        self.email.searching = false;
+        self.email.search.clear();
+        self.email.show_drafts = false;
+        self.email.show_favourites = true;
+        self.email.part = 0;
+        self.email.reading = None;
+    }
+
+    /// Gives the email that is open a star, or takes it away.
+    pub fn favourite_email(&mut self) {
+        let Some(reading) = &self.email.reading else { return };
+        let Some(message) = &reading.message else { return };
+        let before = self.email.favourites.clone();
+        self.email.favourites.retain(|one| !one.is(&reading.address, &reading.place, reading.glance.uid));
+        let on = self.email.favourites.len() == before.len();
+        if on {
+            let glance = Glance { new: false, ..reading.glance.clone() };
+            self.email.favourites.push(Favourite { address: reading.address.clone(), place: reading.place.clone(), glance, id: message.id.clone() });
+        }
+        if self.vault.save("email-favourites", &self.email.favourites).is_err() {
+            self.email.favourites = before;
+            return self.say("I could not save that. The disk may be full.");
+        }
+        self.say(if on { "That email is in your favourites now. Press Favourites above the list to see them all." } else { "That email is out of your favourites. It has not been deleted." });
     }
 
     pub fn email_people(&self) -> Vec<companion_mail::Person> {
@@ -482,6 +584,7 @@ impl App {
 
     pub fn search_email(&mut self) {
         self.email.searching = !self.email.search.trim().is_empty();
+        self.email.show_favourites = false;
         self.email.part = 0;
         self.refresh_email();
     }
@@ -498,8 +601,13 @@ impl App {
 
     pub fn read_email(&mut self, address: &str, place: Place, glance: Glance) {
         self.stop_speaking();
+        // One with a star may have been moved since it was put there.
+        let id = self.email.favourites.iter().find(|one| one.is(address, &place, glance.uid)).map(|one| one.id.clone());
         if let Some(mailbox) = self.email.mailbox(address) {
-            mailbox.ask(Ask::Read { place: place.clone(), uid: glance.uid });
+            mailbox.ask(match id {
+                Some(id) => Ask::Find { place: place.clone(), uid: glance.uid, id, have: false },
+                None => Ask::Read { place: place.clone(), uid: glance.uid },
+            });
         }
         self.show(format!("From {}: {}", glance.from.shown(), glance.subject));
         self.email.reading = Some(Reading { address: address.into(), glance, place, message: None, signs: Vec::new(), moving: false, earlier: false });
@@ -554,7 +662,14 @@ impl App {
         let Some(reading) = self.email.reading.take() else { return };
         self.stop_speaking();
         let id = reading.message.as_ref().map(|message| message.id.clone()).unwrap_or_default();
-        self.email.undo = (!id.is_empty()).then(|| Undo { address: reading.address.clone(), from: to.into(), to: reading.place.folder.clone(), id });
+        let thrown = self.email.mailbox(&reading.address).is_some_and(|mailbox| matches!(mailbox.kind(to), Folder::Bin | Folder::Spam));
+        let at = self.email.favourites.iter().position(|one| one.is(&reading.address, &reading.place, reading.glance.uid));
+        let favourite = at.map(|at| self.email.favourites[at].clone());
+        if let Some(at) = at {
+            if thrown { drop(self.email.favourites.remove(at)) } else { self.email.favourites[at].moved_to(to) }
+            let _ = self.vault.save("email-favourites", &self.email.favourites);
+        }
+        self.email.undo = (!id.is_empty()).then(|| Undo { address: reading.address.clone(), from: to.into(), to: reading.place.folder.clone(), id, favourite });
         if let Some(mailbox) = self.email.mailbox(&reading.address) {
             if let Some(list) = &mut mailbox.list {
                 list.glances.retain(|glance| glance.uid != reading.glance.uid);
@@ -579,7 +694,11 @@ impl App {
     pub fn erase_email(&mut self) {
         let Some(reading) = self.email.reading.take() else { return };
         if let Some(mailbox) = self.email.mailbox(&reading.address) {
-            mailbox.ask(Ask::Erase { place: reading.place, uid: reading.glance.uid });
+            mailbox.ask(Ask::Erase { place: reading.place.clone(), uid: reading.glance.uid });
+        }
+        if self.email.is_favourite(&reading.address, &reading.place, reading.glance.uid) {
+            self.email.favourites.retain(|one| !one.is(&reading.address, &reading.place, reading.glance.uid));
+            let _ = self.vault.save("email-favourites", &self.email.favourites);
         }
         self.email.undo = None;
         self.say("That email is gone.");
@@ -587,6 +706,12 @@ impl App {
 
     pub fn put_back(&mut self) {
         let Some(undo) = self.email.undo.take() else { return };
+        if let Some(mut one) = undo.favourite {
+            self.email.favourites.retain(|other| other.address != one.address || other.id != one.id);
+            one.moved_to(&undo.to);
+            self.email.favourites.push(one);
+            let _ = self.vault.save("email-favourites", &self.email.favourites);
+        }
         if let Some(mailbox) = self.email.mailbox(&undo.address) {
             mailbox.ask(Ask::PutBack { from: undo.from, to: undo.to, id: undo.id });
             self.say("I have put that email back.");
@@ -596,7 +721,10 @@ impl App {
     pub fn mark_as_new(&mut self) {
         let Some(reading) = self.email.reading.take() else { return };
         if let Some(mailbox) = self.email.mailbox(&reading.address) {
-            mailbox.ask(Ask::Mark { place: reading.place, uid: reading.glance.uid, new: true });
+            mailbox.ask(Ask::Mark { place: reading.place.clone(), uid: reading.glance.uid, new: true });
+        }
+        if let Some(one) = self.email.favourites.iter_mut().find(|one| one.is(&reading.address, &reading.place, reading.glance.uid)) {
+            one.glance.new = true;
         }
         self.say("It will show as new again.");
     }
@@ -982,6 +1110,8 @@ impl App {
         self.email.about = None;
         self.email.boxes.retain(|mailbox| mailbox.account.address != address);
         self.email.saved.accounts.retain(|account| account.address != address);
+        self.email.favourites.retain(|one| one.address != address);
+        let _ = self.vault.save("email-favourites", &self.email.favourites);
         self.vault.empty_drawer(address);
         self.email.shown = self.email.saved.accounts.first().map(|account| account.address.clone());
         self.email.folder = INBOX.into();

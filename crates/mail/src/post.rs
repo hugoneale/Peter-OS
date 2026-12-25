@@ -93,6 +93,9 @@ pub enum Ask {
     Folders,
     List { folder: String, page: u32, search: Option<String> },
     Read { place: Place, uid: u32 },
+    /// Opens an email that was last seen here, wherever it is now. With `have`,
+    /// it is on the screen already, and only its place is wanted.
+    Find { place: Place, uid: u32, id: String, have: bool },
     /// It was opened from the ones kept here, so the company is told.
     Seen { place: Place, uid: u32 },
     /// Something has arrived or changed.
@@ -111,6 +114,10 @@ pub enum Answer {
     Folders(Vec<Folders>),
     List(Page),
     Message { place: Place, uid: u32, message: Box<Message> },
+    /// Where an email that was looked for is now.
+    Found { place: Place, uid: u32, now: Place, now_uid: u32 },
+    /// It was looked for everywhere, and it is not in the mailbox any more.
+    Missing { place: Place, uid: u32 },
     /// Something in this folder has changed, so its list is out of date.
     Changed,
     Sent,
@@ -146,6 +153,7 @@ impl Post {
             here: None,
             pass: None,
             folders: Vec::new(),
+            everything: None,
             answers: tell.clone(),
             wake: wake.clone(),
             seen: None,
@@ -172,20 +180,27 @@ impl Post {
                     let _ = self.tell.send(Answer::List(Page { remembered: true, ..page }));
                 }
             }
-            (Ask::Read { place, uid }, Some(drawer)) if drawer.has(&letter_name(place, *uid)) => {
+            (Ask::Read { place, uid } | Ask::Find { place, uid, .. }, Some(drawer)) if drawer.has(&letter_name(place, *uid)) => {
                 // Not on the screen's own thread, because it may be large.
                 let (drawer, place, uid) = (drawer.clone(), place.clone(), *uid);
                 let (tell, wake, office) = (self.tell.clone(), self.wake.clone(), self.ask.clone());
+                let id = if let Ask::Find { id, .. } = &ask { Some(id.clone()) } else { None };
                 std::thread::spawn(move || {
                     match drawer.get(&letter_name(&place, uid)).and_then(|bytes| read::read(&bytes)) {
                         Some(message) => {
                             let _ = tell.send(Answer::Message { place: place.clone(), uid, message: Box::new(message) });
                             wake();
-                            let _ = office.send(Ask::Seen { place, uid });
+                            let _ = office.send(match id {
+                                Some(id) => Ask::Find { place, uid, id, have: true },
+                                None => Ask::Seen { place, uid },
+                            });
                         }
                         None => {
                             drawer.remove(&letter_name(&place, uid));
-                            let _ = office.send(Ask::Read { place, uid });
+                            let _ = office.send(match id {
+                                Some(id) => Ask::Find { place, uid, id, have: false },
+                                None => Ask::Read { place, uid },
+                            });
                         }
                     }
                 });
@@ -266,6 +281,8 @@ struct Office {
     here: Option<Place>,
     pass: Option<(String, Instant)>,
     folders: Vec<Folders>,
+    /// Gmail's folder of everything, which also has what was archived.
+    everything: Option<String>,
     answers: Sender<Answer>,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// How the inbox was when it was last counted.
@@ -457,7 +474,7 @@ impl Office {
         }
         match result {
             Ok(answer) => {
-                let count = matches!(answer, Answer::List(_) | Answer::Changed | Answer::Message { .. });
+                let count = matches!(answer, Answer::List(_) | Answer::Changed | Answer::Message { .. } | Answer::Found { .. });
                 let read = if let Answer::Message { uid, .. } = &answer { Some(*uid) } else { None };
                 self.tell(answer);
                 if let Some(uid) = read {
@@ -541,6 +558,7 @@ impl Office {
                 let message = self.read(place, *uid)?;
                 Ok(Answer::Message { place: place.clone(), uid: *uid, message: Box::new(message) })
             }
+            Ask::Find { place, uid, id, have } => self.find(place, *uid, id, *have),
             Ask::Mark { place, uid, new } => {
                 self.open(place)?;
                 let change = if *new { "-FLAGS.SILENT (\\Seen)" } else { "+FLAGS.SILENT (\\Seen)" };
@@ -575,6 +593,49 @@ impl Office {
         }
     }
 
+    /// Where it was last seen is tried first, then every folder but Spam and the Bin.
+    fn find(&mut self, place: &Place, uid: u32, id: &str, have: bool) -> Result<Answer, Trouble> {
+        let there = self.open(place).and_then(|()| self.fetch(place, uid, place, uid, have));
+        if !matches!(there, Err(Trouble::Gone | Trouble::Other(_))) {
+            return there;
+        }
+        if self.folders.is_empty() {
+            self.folders = self.find_folders()?;
+        }
+        let others = self.folders.iter().filter(|folder| !matches!(folder.kind, Folder::Spam | Folder::Bin) && folder.name != place.folder).map(|folder| folder.name.clone());
+        let all: Vec<String> = std::iter::once(place.folder.clone()).chain(others).chain(self.everything.clone()).collect();
+        // It is only called missing when every folder could be looked in.
+        let mut unsure = None;
+        for folder in all {
+            match self.select(&folder).and_then(|(now, _)| Ok((now, self.with_id(id)?))) {
+                Ok((now, Some(found))) => return self.fetch(place, uid, &now, found, have),
+                Ok((_, None)) => {}
+                // A folder that was renamed or removed is not a reason to stop.
+                Err(Trouble::Other(_)) if folder == place.folder => {}
+                Err(trouble @ Trouble::Other(_)) => unsure = Some(trouble),
+                Err(trouble) => return Err(trouble),
+            }
+        }
+        unsure.map_or_else(|| Ok(Answer::Missing { place: place.clone(), uid }), Err)
+    }
+
+    /// The email that was looked for, from the folder that is open now.
+    fn fetch(&mut self, place: &Place, uid: u32, now: &Place, now_uid: u32, have: bool) -> Result<Answer, Trouble> {
+        let found = Answer::Found { place: place.clone(), uid, now: now.clone(), now_uid };
+        if have {
+            if self.with(|session| session.uid_search(format!("UID {now_uid} UNDELETED")))?.is_empty() {
+                return Err(Trouble::Gone);
+            }
+            let _ = self.with(|session| session.uid_store(now_uid.to_string(), "+FLAGS.SILENT (\\Seen)"));
+            return Ok(found);
+        }
+        if (now, now_uid) != (place, uid) {
+            self.tell(found);
+        }
+        let message = self.read(now, now_uid)?;
+        Ok(Answer::Message { place: now.clone(), uid: now_uid, message: Box::new(message) })
+    }
+
     fn find_folders(&mut self) -> Result<Vec<Folders>, Trouble> {
         let names = self.with(|session| session.list(Some(""), Some("*")))?;
         let mut found: Vec<Folders> = Vec::new();
@@ -587,7 +648,11 @@ impl Office {
             let whole = utf7_imap::decode_utf7_imap(name.name().to_owned());
             let label = name.delimiter().and_then(|mark| whole.rsplit(mark).next()).unwrap_or(&whole).to_owned();
             // Gmail's view of everything would show each email twice.
-            if marked("\\\\all") || marked("(all") || marks.iter().any(|mark| mark == "all") || marked("flagged") || marked("important") {
+            if marked("\\\\all") || marked("(all") || marks.iter().any(|mark| mark == "all") {
+                self.everything = Some(name.name().to_owned());
+                continue;
+            }
+            if marked("flagged") || marked("important") {
                 continue;
             }
             let kind = if name.name().eq_ignore_ascii_case("INBOX") {

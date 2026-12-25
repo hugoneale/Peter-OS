@@ -160,3 +160,55 @@ fn a_whole_conversation() {
     assert_eq!(second.glances[0].subject, "Number 4");
     assert_eq!(first.pages, first.total.div_ceil(20));
 }
+
+/// Needs the same server, and one email or more in Jean's inbox.
+#[test]
+#[ignore]
+fn an_email_with_a_star_is_found_wherever_it_went() {
+    let jean = account("jean@mail.test", "rose-garden", false);
+    let post = Post::open(jean, Apps::default(), None, || {});
+    post.ask(Ask::Folders);
+    let folders = wait(&post, |answer| if let Answer::Folders(all) = answer { Some(all) } else { None });
+    let bin = folders.iter().find(|folder| folder.kind == Folder::Bin).unwrap().name.clone();
+    post.ask(Ask::Make("Starred place".into()));
+    wait(&post, |answer| matches!(answer, Answer::Folders(_)).then_some(()));
+    let inbox = list(&post, "INBOX", 0, None);
+    let (place, uid) = (inbox.place.clone(), inbox.glances[0].uid);
+    let id = read(&post, &place, uid).id;
+    let find = |place: &Place, uid: u32, have: bool| post.ask(Ask::Find { place: place.clone(), uid, id: id.clone(), have });
+    let found = || wait(&post, |answer| match answer {
+        Answer::Found { now, now_uid, .. } => Some(Some((now, now_uid))),
+        Answer::Missing { .. } => Some(None),
+        _ => None,
+    });
+
+    // Where it was, nothing more is said than what is in it.
+    find(&place, uid, false);
+    wait(&post, |answer| match answer {
+        Answer::Message { message, .. } => Some(assert_eq!(message.id, id)),
+        Answer::Found { .. } | Answer::Missing { .. } => panic!("it had not moved"),
+        _ => None,
+    });
+    // In another folder, it says where before it opens it.
+    post.ask(Ask::Move { place: place.clone(), uid, to: "Starred place".into() });
+    changed(&post);
+    find(&place, uid, false);
+    let (now, now_uid) = found().expect("it is in the other folder");
+    assert_eq!(now.folder, "Starred place");
+    let (there, message) = wait(&post, |answer| if let Answer::Message { place, message, .. } = answer { Some((place, message)) } else { None });
+    assert_eq!((there, message.id.as_str()), (now.clone(), id.as_str()));
+    find(&place, uid, true);
+    assert_eq!(found(), Some((now.clone(), now_uid)));
+    // From a folder that never was, and from its number alone.
+    find(&Place { folder: "Gone away".into(), stamp: 0 }, 7, true);
+    assert_eq!(found(), Some((now.clone(), now_uid)));
+    // In the Bin it counts as deleted, and it can be put back.
+    post.ask(Ask::Move { place: now.clone(), uid: now_uid, to: bin.clone() });
+    changed(&post);
+    find(&now, now_uid, false);
+    assert_eq!(found(), None);
+    post.ask(Ask::PutBack { from: bin, to: "INBOX".into(), id: id.clone() });
+    changed(&post);
+    find(&now, now_uid, true);
+    assert_eq!(found().unwrap().0.folder, "INBOX");
+}
