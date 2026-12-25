@@ -10,7 +10,7 @@ use crate::{
 };
 use companion_core::{
     calendar::{Event, day_said},
-    family::{Family, ME},
+    family::{Family, KNOWN_AS, ME, whose},
     intent::{Page, today},
     people::{Born, Person, asking, room_service, spaced},
 };
@@ -305,16 +305,15 @@ impl App {
         let ctx = ui.ctx().clone();
         let mut changed = false;
         let gone = self.circle.form.gone;
+        self.who_they_are(ui, &mut changed);
         let (form, born, died) = (&mut self.circle.form, &mut self.circle.born, &mut self.circle.died);
         // Nobody needs the telephone number of somebody who has died. What was kept stays.
-        let boxes: &[usize] = if gone { &[0, 1, 5, 6] } else { &[0, 1, 2, 3, 4, 5] };
+        let boxes: &[usize] = if gone { &[5, 6] } else { &[2, 3, 4, 5] };
         layout::blocks(ui, &look, boxes.len(), 300.0, 2, |ui, index, width| {
             ui.vertical(|ui| {
                 ui.set_width(width);
                 let width = width - 4.0;
                 changed |= match boxes[index] {
-                    0 => widgets::field(ui, &look, "Their name", &mut form.name, width, true),
-                    1 => widgets::wording(ui, &look, "Who they are to you, such as daughter", &mut form.who, width, true),
                     2 => widgets::field(ui, &look, "Mobile phone", &mut form.mobile, width, true),
                     3 => widgets::field(ui, &look, "Home phone", &mut form.phone, width, true),
                     4 => widgets::field(ui, &look, "Email address", &mut form.email, width, true),
@@ -359,13 +358,139 @@ impl App {
         }
     }
 
+    /// Their name, and a list that drops down to choose who they are. When that
+    /// does not say where they go on the family tree, it asks.
+    fn who_they_are(&mut self, ui: &mut Ui, changed: &mut bool) {
+        const OTHER: &str = "Something else";
+        let look = self.look;
+        let mut turned = None;
+        let (form, open) = (&mut self.circle.form, self.circle.who_open);
+        layout::blocks(ui, &look, 2, 300.0, 2, |ui, index, width| {
+            ui.vertical(|ui| {
+                ui.set_width(width);
+                if index == 0 {
+                    *changed |= widgets::field(ui, &look, "Their name", &mut form.name, width - 4.0, true).changed();
+                } else {
+                    turned = Some(widgets::drop_box(ui, &look, "Who they are to you", form.who.trim(), "Press to choose", open, width - 4.0));
+                }
+            });
+        });
+        let Some(turned) = turned else { return };
+        // With the keyboard, what is chosen is where the list starts.
+        let mut start = false;
+        if turned.clicked() {
+            self.circle.who_open = !open;
+            start = !open && turned.has_focus();
+        }
+        if self.circle.who_open && !start && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.circle.who_open = false;
+            turned.request_focus();
+        }
+        if self.circle.who_open {
+            let mut chosen = None;
+            let typed = self.circle.who_typed;
+            let now = if typed { OTHER.to_owned() } else { self.circle.form.who.trim().to_owned() };
+            let first = if now.is_empty() { KNOWN_AS[0].1[0].to_owned() } else { now.clone() };
+            widgets::panel(ui, &look, |ui| {
+                for (kind, all) in KNOWN_AS {
+                    ui.label(RichText::new(kind).font(look.bold(18.0)).color(look.ink_soft));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                        // Anything that is not on the list comes last.
+                        let last = kind == KNOWN_AS[KNOWN_AS.len() - 1].0;
+                        for who in all.iter().copied().chain(last.then_some(OTHER)) {
+                            let on = now.eq_ignore_ascii_case(who);
+                            let (fill, ink) = if on { (look.accent, look.on_accent) } else { (look.navigation, look.on_dark) };
+                            let shown = widgets::small_with(ui, &look, on.then_some(Icon::Tick), who, fill, ink);
+                            shown.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, who));
+                            if start && first.eq_ignore_ascii_case(who) {
+                                shown.request_focus();
+                            }
+                            if shown.clicked() {
+                                chosen = Some((who, shown.has_focus()));
+                            }
+                        }
+                    });
+                }
+            });
+            if let Some((who, by_keyboard)) = chosen {
+                self.circle.who_open = false;
+                self.circle.who_typed = who == OTHER;
+                if who != OTHER {
+                    self.choose_who(who);
+                } else if !typed {
+                    self.choose_who("");
+                }
+                if by_keyboard {
+                    turned.request_focus();
+                }
+                *changed = true;
+            }
+        } else if self.circle.who_typed {
+            let width = ui.available_width() - 4.0;
+            *changed |= widgets::wording(ui, &look, "Type who they are, such as window cleaner", &mut self.circle.form.who, width, true).changed();
+        }
+        self.whose_they_are(ui);
+    }
+
+    pub fn whose_question(&self) -> Option<String> {
+        let name = Some(self.circle.form.first_name()).filter(|name| !name.is_empty()).unwrap_or("this person");
+        whose(&self.circle.form.who).map(|whose| whose.question(name))
+    }
+
+    /// "Whose son is Tom?", with whoever it is likely to be as buttons.
+    fn whose_they_are(&mut self, ui: &mut Ui) {
+        const MOST: usize = 6;
+        let look = self.look;
+        let id = self.circle.form.id;
+        let (Some(whose), Some(question)) = (whose(&self.circle.form.who), self.whose_question()) else { return };
+        if self.circle.who_open || !self.circle.people.0.iter().any(|person| person.id != id) {
+            return;
+        }
+        let now = self.belongs_to(whose);
+        let mut all: Vec<u64> = whose.likely(&Family::of(&self.circle.people), &self.circle.people).into_iter().filter(|other| *other != id).take(MOST).collect();
+        all.extend(now.filter(|now| !all.contains(now)));
+        let (mut pressed, mut more) = (None, false);
+        widgets::subheading(ui, &look, &question);
+        ui.horizontal_wrapped(|ui| {
+            for other in &all {
+                let Some(person) = self.circle.people.get(*other) else { continue };
+                let on = now == Some(*other);
+                let (fill, ink) = if on { (look.accent, look.on_accent) } else { (look.surface, look.ink) };
+                let shown = widgets::small_with(ui, &look, on.then_some(Icon::Tick), &person.name, fill, ink);
+                shown.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, &person.name));
+                if shown.clicked() {
+                    pressed = Some(*other);
+                }
+            }
+            more = widgets::small_with(ui, &look, Some(Icon::People), if all.is_empty() { "Choose from my contacts" } else { "Somebody else" }, look.navigation, look.on_dark).clicked();
+        });
+        if let Some(to) = pressed {
+            self.place_with(to);
+        }
+        if more {
+            self.circle.choosing.clear();
+            self.open_sheet(Sheet::Whose);
+        }
+    }
+
+    pub fn whose_sheet(&mut self, ui: &mut Ui) {
+        let not = [self.circle.form.id];
+        if let Some(id) = self.choose_contact(ui, &not, true) {
+            self.place_with(id);
+            self.sheets.retain(|sheet| *sheet != Sheet::Whose);
+        }
+    }
+
     /// Who else in the list they are related to, and what is only sometimes wanted.
     fn ties(&mut self, ui: &mut Ui) {
         let look = self.look;
         let mut out = None;
         let others = self.circle.people.0.iter().any(|person| person.id != self.circle.form.id);
+        // The answer to whose they are is shown with the question.
+        let shown = whose(&self.circle.form.who).and_then(|whose| self.belongs_to(whose));
         ui.horizontal_wrapped(|ui| {
-            for (index, tie) in self.circle.form.ties.iter().enumerate() {
+            for (index, tie) in self.circle.form.ties.iter().enumerate().filter(|(_, tie)| Some(tie.to) != shown) {
                 let Some(other) = self.circle.people.get(tie.to) else { continue };
                 if widgets::small_with(ui, &look, Some(Icon::People), &format!("{}'s {}: take out", other.name, tie.how), look.surface, look.ink).clicked() {
                     out = Some(index);

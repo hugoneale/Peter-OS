@@ -233,6 +233,11 @@ live, who they are to you, how they are related to others in the list, their bir
 and a link to a video room. Type part of a name, a number or a town to find somebody.
 People kept under My people in an older version are already there.
 
+* **Who they are to you** is a list to choose from: family, friends, neighbours, the doctor
+  and so on, with "Something else" to type anything that is not on it. For a grandchild,
+  an in-law, an aunt or a cousin it then asks whose, with the likely people as buttons,
+  and that puts them in the right place on the family tree. `KNOWN_AS` and `whose` in
+  `crates/core/src/family.rs` are the list and the questions.
 * **Birthdays** go in the calendar by themselves, with a reminder the day before that can
   be changed there. The year may be left out. A birthday typed in the calendar earlier is
   used, and not put in twice. Taking somebody out takes their birthday out.

@@ -38,6 +38,151 @@ fn kin(how: &str) -> Option<Kin> {
     })
 }
 
+/// What can be chosen for who somebody is to the user, under a heading for each kind.
+pub const KNOWN_AS: [(&str, &[&str]); 3] = [
+    ("Close family", &["Husband", "Wife", "Partner", "Mother", "Father", "Son", "Daughter", "Brother", "Sister", "Grandson", "Granddaughter", "Grandmother", "Grandfather"]),
+    ("More family", &["Son-in-law", "Daughter-in-law", "Brother-in-law", "Sister-in-law", "Mother-in-law", "Father-in-law", "Aunt", "Uncle", "Niece", "Nephew", "Cousin", "Stepson", "Stepdaughter", "Great-grandson", "Great-granddaughter"]),
+    ("Friends and helpers", &["Friend", "Neighbour", "Carer", "Doctor", "Nurse", "Dentist", "Pharmacist", "Cleaner", "Gardener", "Hairdresser"]),
+];
+
+/// The place somebody has beside whoever they belong to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Place {
+    Child,
+    Parent,
+    Married,
+    Sibling,
+    /// Married to a brother or sister of the user, or a brother or sister of the
+    /// user's partner.
+    InLaw,
+}
+
+/// Where the person they belong to is likely to be, seen from the user.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Among {
+    Children,
+    Grandchildren,
+    Parents,
+    Partners,
+    Siblings,
+    PartnersAndSiblings,
+    AuntsAndUncles,
+}
+
+/// What has to be asked before somebody can stand on the tree: a grandchild is
+/// the child of a son or daughter, but of which?
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Whose {
+    place: Place,
+    among: Among,
+    /// What they are to the person they belong to, such as "son".
+    how: &'static str,
+}
+
+/// Nothing for a daughter or a friend, because there is nothing more to ask.
+pub fn whose(who: &str) -> Option<Whose> {
+    let words = crate::intent::words(who);
+    if words.len() > 4 || words.iter().any(|word| matches!(word.as_str(), "god" | "ex" | "former")) {
+        return None;
+    }
+    let has = |word: &str| words.iter().any(|one| one == word);
+    let step = has("step") || words.iter().any(|word| word.len() > 4 && word.starts_with("step"));
+    let (law, great) = (has("law"), has("great"));
+    let ask = |place, among, how| Some(Whose { place, among, how });
+    words.iter().find_map(|word| {
+        let word = word.strip_prefix("step").filter(|rest| !rest.is_empty()).unwrap_or(word);
+        if law {
+            return match word {
+                "son" => ask(Place::Married, Among::Children, "husband"),
+                "daughter" => ask(Place::Married, Among::Children, "wife"),
+                "mother" => ask(Place::Parent, Among::Partners, "mother"),
+                "father" => ask(Place::Parent, Among::Partners, "father"),
+                "brother" => ask(Place::InLaw, Among::PartnersAndSiblings, "brother"),
+                "sister" => ask(Place::InLaw, Among::PartnersAndSiblings, "sister"),
+                _ => None,
+            };
+        }
+        let below = if great { Among::Grandchildren } else { Among::Children };
+        match word {
+            "son" if step => ask(Place::Child, Among::Partners, "son"),
+            "daughter" if step => ask(Place::Child, Among::Partners, "daughter"),
+            "grandson" => ask(Place::Child, below, "son"),
+            "granddaughter" => ask(Place::Child, below, "daughter"),
+            "grandchild" => ask(Place::Child, below, "child"),
+            // A great-grandparent is too far away to say whose from here.
+            _ if great => None,
+            "grandmother" | "gran" | "nan" | "granny" | "grandma" => ask(Place::Parent, Among::Parents, "mother"),
+            "grandfather" | "grandad" | "granddad" | "grandpa" => ask(Place::Parent, Among::Parents, "father"),
+            "grandparent" => ask(Place::Parent, Among::Parents, "parent"),
+            "aunt" | "auntie" => ask(Place::Sibling, Among::Parents, "sister"),
+            "uncle" => ask(Place::Sibling, Among::Parents, "brother"),
+            "niece" => ask(Place::Child, Among::Siblings, "daughter"),
+            "nephew" => ask(Place::Child, Among::Siblings, "son"),
+            "cousin" => ask(Place::Child, Among::AuntsAndUncles, "child"),
+            _ => None,
+        }
+    })
+}
+
+impl Whose {
+    pub fn question(self, name: &str) -> String {
+        match self.place {
+            Place::Married => format!("Who is {name} married to?"),
+            Place::InLaw => format!("Whose {} is {name}, or who is {name} married to?", self.how),
+            _ => format!("Whose {} is {name}?", self.how),
+        }
+    }
+
+    /// What they are to `to`.
+    pub fn how(self, family: &Family, to: u64) -> &'static str {
+        match (self.place, self.how) {
+            (Place::InLaw, how) if family.near(ME).partners.contains(&to) => how,
+            (Place::InLaw, "sister") => "wife",
+            (Place::InLaw, _) => "husband",
+            (_, how) => how,
+        }
+    }
+
+    /// Whether a relation in the list is an answer to this.
+    pub fn is_answered_by(self, how: &str) -> bool {
+        matches!((self.place, kin(how)), (Place::Child, Some(Kin::Child)) | (Place::Parent, Some(Kin::Parent)) | (Place::Married, Some(Kin::Partner)) | (Place::Sibling, Some(Kin::Sibling)) | (Place::InLaw, Some(Kin::Sibling | Kin::Partner)))
+    }
+
+    /// Whoever it is likely to be, from what is known already.
+    pub fn likely(self, family: &Family, people: &People) -> Vec<u64> {
+        let near = family.near(ME);
+        let found = match self.among {
+            Among::Children => near.children,
+            Among::Grandchildren => near.children.iter().flat_map(|child| family.near(*child).children).collect(),
+            Among::Parents => near.parents,
+            Among::Partners => near.partners,
+            Among::Siblings => near.siblings,
+            Among::PartnersAndSiblings => [near.partners, near.siblings].concat(),
+            Among::AuntsAndUncles => people.0.iter().filter(|person| whose(&person.who).is_some_and(|whose| whose.place == Place::Sibling)).map(|person| person.id).collect(),
+        };
+        family.in_order(found)
+    }
+}
+
+/// Who somebody is to the user when they are added beside `to` on the tree: a
+/// daughter's son is a grandson.
+pub fn known_through(family: &Family, to: u64, how: &str) -> Option<&'static str> {
+    let near = family.near(ME);
+    let how = how.to_lowercase();
+    let is = |pairs: &[(&str, &'static str)]| pairs.iter().find(|(one, _)| *one == how).map(|(_, who)| *who);
+    if near.children.contains(&to) {
+        is(&[("son", "Grandson"), ("daughter", "Granddaughter"), ("husband", "Son-in-law"), ("wife", "Daughter-in-law")])
+    } else if near.siblings.contains(&to) {
+        is(&[("son", "Nephew"), ("daughter", "Niece"), ("husband", "Brother-in-law"), ("wife", "Sister-in-law")])
+    } else if near.parents.contains(&to) {
+        is(&[("mother", "Grandmother"), ("father", "Grandfather"), ("sister", "Aunt"), ("brother", "Uncle")])
+    } else if near.partners.contains(&to) {
+        is(&[("mother", "Mother-in-law"), ("father", "Father-in-law"), ("sister", "Sister-in-law"), ("brother", "Brother-in-law")])
+    } else {
+        None
+    }
+}
+
 /// Who somebody's nearest are, for one person at a time in very large writing.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Near {
@@ -101,7 +246,7 @@ impl Family {
                     Some(Kin::Partner) => pair(&mut family.partners, person.id, to),
                     Some(Kin::Sibling) => pair(&mut family.siblings, person.id, to),
                     Some(Kin::Grandparent | Kin::Grandchild) => far.push(person.id),
-                    None if to == ME && crate::intent::words(how).iter().any(|word| matches!(word.as_str(), "law" | "aunt" | "auntie" | "uncle" | "niece" | "nephew" | "cousin")) => far.push(person.id),
+None if to == ME && whose(how).is_some() => far.push(person.id),
                     None => {}
                 }
             }
@@ -422,5 +567,35 @@ mod tests {
         assert_eq!(john.years(), "1938 – 2019");
         assert!(people.mentioned("ring John").is_none() && people.with_email("john@garden.test").is_none());
         assert!(Family::of(&people).near(ME).partners.contains(&4));
+    }
+
+    #[test]
+    fn it_asks_whose_only_when_that_is_not_plain() {
+        let people = people(&[
+            ("John", "Husband", 1938, &[]), ("Anna", "Daughter", 1968, &[]), ("Robert", "Son", 1971, &[]), ("Susan", "Sister", 1944, &[]),
+            ("Edith", "Mother", 1913, &[]), ("Tom", "Grandson", 2008, &[("son", "Anna")]), ("Joan", "Aunt", 1920, &[("sister", "Edith")]),
+        ]);
+        let family = Family::of(&people);
+        let asked = |who: &str| whose(who).map(|whose| (whose.question("Pat"), names(&people, &whose.likely(&family, &people)).join(" ")));
+        for (who, question, likely) in [
+            ("Granddaughter", "Whose daughter is Pat?", "Anna Robert"), ("my grandson", "Whose son is Pat?", "Anna Robert"), ("Son-in-law", "Who is Pat married to?", "Anna Robert"),
+            ("Mother-in-law", "Whose mother is Pat?", "John"), ("Grandfather", "Whose father is Pat?", "Edith"), ("Uncle", "Whose brother is Pat?", "Edith"), ("Niece", "Whose daughter is Pat?", "Susan"),
+            ("Cousin", "Whose child is Pat?", "Joan"), ("Great-grandson", "Whose son is Pat?", "Tom"), ("Stepdaughter", "Whose daughter is Pat?", "John"),
+            ("Sister-in-law", "Whose sister is Pat, or who is Pat married to?", "John Susan"),
+        ] {
+            assert_eq!(asked(who), Some((question.into(), likely.into())), "{who}");
+        }
+        for who in ["Daughter", "Husband", "Friend", "Doctor", "", "Great friend", "Friend from church"] {
+            assert_eq!(asked(who), None, "{who}");
+        }
+        // A husband's sister, and a sister's wife, are both sisters-in-law.
+        let law = whose("Sister-in-law").unwrap();
+        assert_eq!([1, 4].map(|to| law.how(&family, to)), ["sister", "wife"]);
+        // Each family word in the list has a place on the tree, or asks for one.
+        for who in KNOWN_AS[..2].iter().flat_map(|(_, all)| *all) {
+            assert!(whose(who).is_some() || kin(who).is_some(), "{who}");
+        }
+        assert!(KNOWN_AS[2].1.iter().all(|who| whose(who).is_none() && kin(who).is_none()));
+        assert_eq!([(2, "son"), (4, "Daughter"), (1, "mother"), (6, "son")].map(|(to, how)| known_through(&family, to, how)), [Some("Grandson"), Some("Niece"), Some("Mother-in-law"), None]);
     }
 }

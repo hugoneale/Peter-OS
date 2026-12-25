@@ -601,6 +601,39 @@ fn any_field(ui: &mut Ui, look: &Look, label: &str, text: &mut String, width: f3
     typing::line(ui, look, &Line { dark, secret, ..Line::new(label, width) }, text)
 }
 
+/// A labelled box that shows what is chosen. Pressing it drops a list of choices
+/// below it, which the page draws.
+pub fn drop_box(ui: &mut Ui, look: &Look, label: &str, chosen: &str, empty: &str, open: bool, width: f32) -> Response {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 5.0;
+        let name = ui.label(RichText::new(label).font(look.bold(18.0)).color(look.on_dark));
+        // The box says it all, so that it is not read twice.
+        ui.ctx().accesskit_node_builder(name.id, |node| node.set_hidden());
+        let words = if chosen.is_empty() { empty } else { chosen };
+        let sign = 16.0 * look.scale;
+        let mut job = egui::text::LayoutJob::simple(words.to_owned(), look.text(22.0), look.ink, width - sign - 44.0);
+        job.wrap.max_rows = 1;
+        let words = ui.painter().layout_job(job);
+        let (rect, response) = ui.allocate_exact_size(vec2(width, words.size().y + 28.0), Sense::click());
+        response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, label));
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_value(if chosen.is_empty() { empty } else { chosen });
+            node.set_expanded(open);
+        });
+        ui.painter().rect_filled(rect, 6.0, shade(look.surface, &response));
+        box_edge(ui, look, &response);
+        ui.painter().galley(pos2(rect.left() + 12.0, rect.center().y - words.size().y / 2.0), words, look.ink);
+        // An arrow that points at the list, or back up when it is open.
+        let middle = pos2(rect.right() - 16.0 - sign / 2.0, rect.center().y);
+        let down = if open { -1.0 } else { 1.0 } * sign * 0.3;
+        let arrow = vec![middle + vec2(-sign / 2.0, -down), middle + vec2(sign / 2.0, -down), middle + vec2(0.0, down)];
+        ui.painter().add(egui::Shape::convex_polygon(arrow, look.ink, Stroke::NONE));
+        focus_ring(ui, look, &response, 6.0);
+        response
+    })
+    .inner
+}
+
 /// The size of the name of a page.
 pub const TITLE: f32 = 32.0;
 
