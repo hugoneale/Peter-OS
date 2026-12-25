@@ -262,6 +262,15 @@ impl Look {
             style.spacing.scroll.floating = false;
             style.text_styles.iter_mut().for_each(|(_, font)| *font = look.text(20.0));
             style.visuals.panel_fill = look.background;
+            if look.paper {
+                // The bar for moving up and down: a brown handle in a paler groove.
+                style.visuals.extreme_bg_color = rgb(0xd3c4a2);
+                let held = &mut style.visuals.widgets;
+                for (part, colour) in [(&mut held.inactive, 0x6b5a40), (&mut held.hovered, 0x4f412c), (&mut held.active, 0x231c14)] {
+                    part.bg_fill = rgb(colour);
+                    part.fg_stroke.color = rgb(colour);
+                }
+            }
             style.visuals.window_fill = look.surface;
             style.visuals.override_text_color = None;
             style.visuals.selection.bg_fill = if light { rgb(0xa0d7d0) } else { rgb(0x2b6f7a) };

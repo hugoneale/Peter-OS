@@ -25,7 +25,9 @@ Letters and money records are kept.
 Every screen is laid out the same way: its name at the top left, its buttons at
 the top right with the main one last, choices joined in one strip with a tick on
 the one that is on, and pages to turn instead of long lists to scroll. New users
-start on the light look. The evening look and strong contrast are in Settings.
+start on the Paper look: writing paper, ink, green book cloth and printed titles, in
+the style of the 1940s. Daylight, Evening and Strong contrast are in Settings.
+Whoever had other colours before Paper came keeps them, and is offered it once.
 Somebody who already uses Companion keeps the look they have.
 
 **Companion** is a face at the top of the menu. On Home it takes the whole page,
