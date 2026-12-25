@@ -360,6 +360,7 @@
     coloured?.remove();
     coloured = null;
     if (!RULES[name]) return;
+    if (window.companionSheet) return void (coloured = window.companionSheet(RULES[name]));
     coloured = document.createElement('style');
     coloured.textContent = RULES[name];
     (document.head || document.documentElement).append(coloured);

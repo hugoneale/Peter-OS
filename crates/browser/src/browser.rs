@@ -1,16 +1,14 @@
-use crate::{checks, hands::{self, Held}, unseen};
+use crate::{checks, hands::{self, Held}, shared::{self, APART, MOST_TABS, NOT_OPENED, NOT_PROVED, PICTURES, STOPPED, WORDS, is_this_computer, not_protected, place_for}, unseen};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use companion_core::{
-    browse::{Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_PAGE_TAB, Key, Login, Mouse, PageColours, PageBox, Part, Question, RobotCheck, Tab, host},
-    details::Form,
-    files::Kind,
+    browse::{Choice, Command, Cookies, Cursor, Event, FIRST_PAGE_TAB, Key, Mouse, PageColours, Question, Tab, host},
     safety,
 };
 use gtk::{cairo, gdk, gio, glib, glib::prelude::*, prelude::*};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
-    io::{BufRead, Write},
+    io::BufRead,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -22,12 +20,6 @@ use webkit2gtk::{
     ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, URIResponseExt, UserContentManagerExt, WebContextExt, WebViewExt,
     WebsiteDataManagerExt, WebsiteDataManagerExtManual,
 };
-
-/// The name of the private space our script runs in.
-const APART: &str = "companion";
-const MOST_TABS: usize = 12;
-/// How many pictures of a page may be on their way to the screen at once.
-const PICTURES: u32 = 2;
 
 struct Browser {
     window: gtk::Window,
@@ -79,17 +71,14 @@ thread_local! {
 }
 
 fn tell(event: &Event) {
-    let mut out = std::io::stdout().lock();
-    let line = serde_json::to_string(event).unwrap_or_default();
-    if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
+    if !shared::tell(event) {
         gtk::main_quit();
     }
 }
 
 /// Arguments: the data folder, the downloads folder, and the file for pictures.
-pub fn run() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let [data, downloads, canvas, rest @ ..] = &args[..] else {
+pub fn run(args: &[String]) {
+    let [data, downloads, canvas, rest @ ..] = args else {
         eprintln!("This is part of Companion Desktop, and is started by it.");
         return;
     };
@@ -458,28 +447,8 @@ impl Browser {
         let (width, height) = self.size.get();
         let line = width as usize * 4;
         let mut drawn = self.drawn.borrow_mut();
-        if whole {
-            *drawn = (vec![0; line * height as usize], (width, height));
-        }
-        let old = &mut drawn.0;
-        let differs = |y: &usize| data[y * row..y * row + line] != old[y * line..(y + 1) * line];
-        let (top, bottom) = if whole {
-            (0, height as usize)
-        } else {
-            let Some(top) = (0..height as usize).find(differs) else { return };
-            (top, (top..height as usize).rfind(differs).unwrap_or(top) + 1)
-        };
         let mut pixels = self.sent.borrow_mut();
-        pixels.resize((bottom - top) * line, 0);
-        for (y, out) in (top..bottom).zip(pixels.chunks_exact_mut(line)) {
-            let new = &data[y * row..y * row + line];
-            old[y * line..(y + 1) * line].copy_from_slice(new);
-            for (out, p) in out.as_chunks_mut::<4>().0.iter_mut().zip(new.as_chunks::<4>().0) {
-                // From blue, green, red to red, green, blue, several at a time.
-                let p = u32::from_le_bytes(*p);
-                *out = (0xff00_0000 | (p >> 16 & 0xff) | (p & 0xff00) | (p & 0xff) << 16).to_le_bytes();
-            }
-        }
+        let Some((top, bottom)) = shared::different(data, row, (width, height), whole, &mut drawn, &mut pixels) else { return };
         // Nothing is written where the last one is still being read.
         use std::os::unix::fs::FileExt;
         let place = self.place.get();
@@ -703,20 +672,21 @@ impl Browser {
             let on_purpose = error.matches(webkit2gtk::NetworkError::Cancelled) || error.matches(webkit2gtk::PolicyError::FrameLoadInterruptedByPolicyChange);
             if !on_purpose {
                 if let Some(plain) = tried.borrow().get(address) {
-                    return not_protected(tab, plain);
+                    tell(&not_protected(tab, plain));
+                    return true;
                 }
-                let why = "I could not open this page. The address may be wrong, or the internet may be off.".into();
+                let why = NOT_OPENED.into();
                 tell(&Event::Stopped { tab, address: address.into(), why, can_accept: false });
             }
             true
         });
         view.connect_load_failed_with_tls_errors(move |_, address, _, _| {
-            let why = "This website could not prove who it is, so I have not opened it. Please do not type anything private there.".into();
+            let why = NOT_PROVED.into();
             tell(&Event::Stopped { tab, address: address.into(), why, can_accept: false });
             true
         });
         view.connect_web_process_terminated(move |view, _| {
-            let why = "This page stopped working. Press Try again.".into();
+            let why = STOPPED.into();
             tell(&Event::Stopped { tab, address: view.uri().unwrap_or_default().into(), why, can_accept: false });
         });
         view.connect_permission_request(|_, request| {
@@ -811,7 +781,7 @@ impl Browser {
                 decision.ignore();
                 if whole_page {
                     let address = answer.and_then(|answer| answer.uri()).unwrap_or_default().into();
-                    let why = "I could not open this page. The address may be wrong, or the internet may be off.".into();
+                    let why = NOT_OPENED.into();
                     tell(&Event::Stopped { tab, address, why, can_accept: false });
                 }
                 return true;
@@ -849,7 +819,7 @@ impl Browser {
             // Nearly every site has a protected version, so that is tried first.
             let secure = address.replacen("http://", "https://", 1);
             if self.tried.borrow_mut().insert(secure.clone(), address.clone()).is_some() {
-                not_protected(tab, &address);
+                tell(&not_protected(tab, &address));
                 return;
             }
             let view = view.clone();
@@ -871,76 +841,20 @@ fn glides(view: &WebView, on: bool) {
     }
 }
 
-fn not_protected(tab: Tab, address: &str) -> bool {
-    let why = "This website does not protect what you type or read, so other people could see it.".into();
-    tell(&Event::Stopped { tab, address: address.into(), why, can_accept: true });
-    true
-}
-
-fn is_this_computer(site: &str) -> bool {
-    let name = site.split(':').next().unwrap_or_default();
-    name == "localhost" || name == "127.0.0.1"
-}
-
 impl Browser {
     fn heard(&self, text: &str) {
         let Ok(message) = serde_json::from_str::<serde_json::Value>(text) else { return };
         let Some(tab) = message["tab"].as_u64().and_then(|tab| Tab::try_from(tab).ok()) else { return };
         let Some(view) = self.pages.borrow().get(&tab).cloned() else { return };
-        if let Some(there) = message["box"].as_bool() {
-            return tell(&Event::PasswordBox { tab, there });
-        }
-        if !message["form"].is_null() {
-            let form = serde_json::from_value::<Form>(message["form"].clone()).ok();
-            return tell(&Event::Form { tab, form });
-        }
-        if message["filled"].is_object() {
-            let boxes = message["filled"]["boxes"].as_u64().unwrap_or_default() as u32;
-            return tell(&Event::Filled { tab, boxes, password: message["filled"]["password"] == true });
-        }
-        if message["robot"].is_string() {
-            let check = match message["robot"].as_str() {
-                Some("inside") => Some(RobotCheck::Inside),
-                Some("own") => Some(RobotCheck::Own),
-                _ => None,
-            };
-            return tell(&Event::RobotCheck { tab, check });
-        }
-        if message["typing"].is_object() {
-            if let Ok(place) = serde_json::from_value::<PageBox>(message["typing"].clone()) {
-                tell(&Event::Typing { tab, place });
-            }
-            return;
-        }
-        if message["parts"].is_array() {
-            if let Ok(parts) = serde_json::from_value::<Vec<Part>>(message["parts"].clone()) {
-                tell(&Event::Outline { tab, parts });
-            }
-            return;
-        }
-        if let Some(state) = message["cookies"].as_str() {
-            let question = match state {
-                "asking" => CookieQuestion::YesOrNo,
-                "only-yes" => CookieQuestion::OnlyYes,
-                "stuck" => CookieQuestion::Stuck,
-                _ => CookieQuestion::Gone,
-            };
-            return tell(&Event::CookieQuestion { tab, question });
-        }
-        let part = |name: &str| message[name].as_str().unwrap_or_default().chars().take(500).collect::<String>();
-        let login = Login { host: part("host"), user: part("user"), password: part("password") };
-        // Passwords are only kept for protected sites.
-        let protected = view.uri().is_some_and(|uri| uri.starts_with("https://") || host(&uri).is_some_and(is_this_computer));
-        if protected && !login.password.is_empty() {
-            tell(&Event::SignedIn { tab, login });
+        if let Some(event) = shared::heard(tab, &message, &view.uri().unwrap_or_default()) {
+            tell(&event);
         }
     }
 }
 
 /// The words a person would see, up to a sensible length.
 fn read(view: &WebView, then: impl FnOnce(String) + 'static) {
-    let script = "(document.body ? document.body.innerText : '').replace(/\\n\\s*\\n+/g, '\\n').slice(0, 12000)";
-    view.evaluate_javascript(script, Some(APART), None, gio::Cancellable::NONE, move |result| {
+    view.evaluate_javascript(WORDS, Some(APART), None, gio::Cancellable::NONE, move |result| {
         then(result.map(|value| value.to_string()).unwrap_or_default());
     });
 }
@@ -955,15 +869,4 @@ fn jpeg(picture: cairo::Surface) -> Option<Vec<u8>> {
     let mut out = std::io::Cursor::new(Vec::new());
     image.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 75)).ok()?;
     Some(out.into_inner())
-}
-
-/// Only documents and pictures may be saved. Programs never are.
-fn place_for(folder: &Path, suggested: &str) -> Option<PathBuf> {
-    let clean: String = suggested.chars().filter(|c| !c.is_control() && !r#"/\:*?"<>|"#.contains(*c)).take(120).collect();
-    let name = Path::new(clean.trim_start_matches('.').trim());
-    Kind::of(name)?;
-    std::fs::create_dir_all(folder).ok()?;
-    let (stem, ext) = (name.file_stem()?.to_string_lossy(), name.extension()?.to_string_lossy());
-    let names = std::iter::once(format!("{stem}.{ext}")).chain((2..1000).map(|n| format!("{stem} {n}.{ext}")));
-    names.map(|name| folder.join(name)).find(|path| !path.exists())
 }
