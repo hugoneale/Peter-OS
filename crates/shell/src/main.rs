@@ -21,6 +21,7 @@ mod guides;
 mod layout;
 mod links;
 mod map;
+mod map_paper;
 mod needs;
 mod office;
 mod pages;

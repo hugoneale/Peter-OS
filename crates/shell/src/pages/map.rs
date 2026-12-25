@@ -16,7 +16,6 @@ use companion_core::{
 };
 use companion_feeds::maps;
 use companion_map::{Class, DEEPEST, FURTHEST, Key, Name, Subject};
-use companion_paper::{Paragraph, Source};
 use eframe::egui::{
     self, Align2, Color32, Context, EventFilter, Galley, Id, Painter, Pos2, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, epaint::TextShape, pos2, vec2,
 };
@@ -38,7 +37,7 @@ fn sort_icon(sort: Sort) -> Icon {
     }
 }
 
-fn been(day: NaiveDate) -> String {
+pub fn been(day: NaiveDate) -> String {
     if (today() - day).num_days() < 300 { day.format("%A %-d %B").to_string() } else { day.format("%-d %B %Y").to_string() }
 }
 
@@ -107,12 +106,12 @@ fn spot_label(painter: &Painter, look: &Look, at: Pos2, text: &str) {
     painter.text(at, Align2::CENTER_CENTER, text, font, look.on_accent);
 }
 
-fn letter(index: usize) -> String {
+pub fn letter(index: usize) -> String {
     char::from(b'A' + (index % 26) as u8).to_string()
 }
 
 /// A round number of yards or miles that is this many points long or a little less.
-fn scale_bar(metres: f64) -> (f64, String) {
+pub fn scale_bar(metres: f64) -> (f64, String) {
     const YARDS: [f64; 6] = [10.0, 20.0, 50.0, 100.0, 200.0, 500.0];
     let yard = 0.9144;
     let miles = metres / 1609.344;
@@ -176,6 +175,9 @@ impl App {
             }
             if self.map.atlas.marks.iter().any(|mark| mark.sort == Sort::Home) && widgets::small(ui, &look, "Show home", look.navigation, look.on_dark).clicked() {
                 self.show_home();
+            }
+            if widgets::small(ui, &look, "Print this map", look.navigation, look.on_dark).clicked() {
+                self.print_map(&ctx);
             }
             if widgets::small(ui, &look, "Find a place", look.accent, look.on_accent).clicked() {
                 self.look_for_place(Purpose::Look);
@@ -410,19 +412,6 @@ impl App {
         let look = &self.look;
         let land = map::colours(look).land;
         let halo = Color32::from_rgb(land[0], land[1], land[2]);
-        let order = |class: Class| match class {
-            Class::Country => 0,
-            Class::City => 1,
-            Class::Town => 2,
-            Class::Village => 3,
-            Class::Road => 4,
-            Class::Quarter => 5,
-            Class::Water => 6,
-            Class::Thing(_) => 7,
-            Class::House => 8,
-        };
-        let mut names: Vec<&Name> = all.iter().flat_map(|names| names.iter()).filter(|name| settled || order(name.class) < 4).collect();
-        names.sort_by(|a, b| order(a.class).cmp(&order(b.class)).then(a.rank.total_cmp(&b.rank)));
         let mut taken: Vec<Rect> = self.map.atlas.marks.iter().map(|mark| Rect::from_center_size(glass.at(mark.spot.flat()) - vec2(0.0, 15.0), vec2(34.0, 60.0))).collect();
         // What is written under the user's own places comes before all of them.
         if z > 10 {
@@ -434,53 +423,41 @@ impl App {
         if self.map.atlas.plan.how != How::Own {
             taken.extend(self.map.atlas.plan.stops.iter().map(|stop| Rect::from_center_size(glass.at(stop.spot.flat()), Vec2::splat(36.0))));
         }
-        let mut said: Vec<(&str, Pos2)> = Vec::new();
-        for name in names {
-            let at = glass.at(name.at);
-            if !glass.area.expand(120.0).contains(at) || matches!(name.class, Class::House) && z < 18 {
-                continue;
-            }
-            let again = if name.class == Class::Road { 330.0 } else { 260.0 };
-            if said.iter().any(|(text, there)| *text == name.text && there.distance(at) < again) {
-                continue;
-            }
-            let (font, ink) = match name.class {
-                Class::Country | Class::City => (look.bold(23.0), look.ink),
-                Class::Town => (look.bold(20.0), look.ink),
-                Class::Village => (look.bold(17.0), look.ink),
-                Class::Quarter => (look.bold(16.0), look.ink_soft),
-                Class::Road => (look.text(16.0), look.ink),
-                Class::Water => (look.text(16.0), look.accent_words),
-                Class::Thing(_) => (look.text(15.0), look.ink_soft),
-                Class::House => (look.text(14.0), look.ink_soft),
-            };
+        let taken = taken.into_iter().map(|rect| [rect.left(), rect.top(), rect.right(), rect.bottom()]).collect();
+        // While it comes closer only the large ones are worth writing.
+        let wanted = |name: &&Name| match name.class {
+            Class::Country | Class::City | Class::Town | Class::Village => true,
+            Class::House => settled && z > 17,
+            _ => settled,
+        };
+        let font = |class: Class| match class {
+            Class::Country | Class::City => (look.bold(23.0), look.ink),
+            Class::Town => (look.bold(20.0), look.ink),
+            Class::Village => (look.bold(17.0), look.ink),
+            Class::Quarter => (look.bold(16.0), look.ink_soft),
+            Class::Road => (look.text(16.0), look.ink),
+            Class::Water => (look.text(16.0), look.accent_words),
+            Class::Thing(_) => (look.text(15.0), look.ink_soft),
+            Class::House => (look.text(14.0), look.ink_soft),
+        };
+        let near = glass.area.expand(120.0);
+        let names = all.iter().flat_map(|names| names.iter()).filter(wanted);
+        let at = |flat| glass.at(flat).into();
+        let placed = companion_map::place(names, at, glass.points, [near.left(), near.top(), near.right(), near.bottom()], taken, |name| {
+            let (font, ink) = font(name.class);
             let mut job = egui::text::LayoutJob::simple(name.text.clone(), font, ink, 170.0 * look.scale);
             if name.class == Class::Road {
                 job.wrap = Default::default();
             }
-            job.halign = egui::Align::Min;
             let words = painter.layout_job(job);
-            let size = words.size();
-            if name.class == Class::Road && f64::from(size.x) > name.room * glass.points {
-                continue;
+            (words.size().into(), words)
+        });
+        for one in placed {
+            let ink = font(one.name.class).1;
+            if let Some(dot) = one.dot {
+                painter.circle(dot.into(), 4.0, ink, Stroke::new(1.5, halo));
             }
-            let dot = matches!(name.class, Class::Thing(_));
-            let middle = if dot { at + vec2(0.0, 7.0 + size.y / 2.0) } else { at };
-            let (sin, cos) = name.angle.sin_cos();
-            let room = vec2(size.x * cos.abs() + size.y * sin.abs(), size.x * sin.abs() + size.y * cos.abs());
-            let mut rect = Rect::from_center_size(middle, room + vec2(8.0, 2.0));
-            if dot {
-                rect.min.y = at.y - 5.0;
-            }
-            if taken.iter().any(|other| other.intersects(rect)) {
-                continue;
-            }
-            taken.push(rect);
-            said.push((&name.text, at));
-            if dot {
-                painter.circle(at, 4.0, ink, Stroke::new(1.5, halo));
-            }
-            written(painter, middle, words, ink, halo, name.angle);
+            written(painter, one.middle.into(), one.words, ink, halo, one.name.angle);
         }
     }
 
@@ -767,7 +744,7 @@ impl App {
                     self.open_sheet(Sheet::MapJourney);
                 }
                 if widgets::small(ui, &look, "Print", look.navigation, look.on_dark).clicked() {
-                    self.print_plan(plan, ctx);
+                    self.print_journey(ctx);
                 }
                 if widgets::small_with(ui, &look, Some(Icon::Speaker), "Read it to me", look.navigation, look.on_dark).clicked() {
                     let said = plan.said();
@@ -776,24 +753,6 @@ impl App {
                 }
             });
         });
-    }
-
-    fn print_plan(&mut self, plan: &Journey, ctx: &Context) {
-        let mut words = vec![Paragraph { text: plan.title(), heading: true, cells: Vec::new() }];
-        let plain = |text: String| Paragraph { text, heading: false, cells: Vec::new() };
-        words.extend(plan.length().map(plain));
-        if plan.how != How::Own {
-            words.extend(plan.stops.iter().enumerate().map(|(index, stop)| plain(format!("{}. {}", letter(index), stop.name))));
-        }
-        words.extend(Some(plan.note.trim()).filter(|note| !note.is_empty()).map(|note| plain(format!("Note: {note}"))));
-        let steps = plan.way.iter().flat_map(|way| &way.steps);
-        let mut rows: Vec<Paragraph> = steps.enumerate().map(|(index, step)| Paragraph::row(vec![(index + 1).to_string(), step.words.clone(), if step.metres < 10.0 { String::new() } else { distance(step.metres) }], false)).collect();
-        if !rows.is_empty() {
-            rows.insert(0, Paragraph::row(["Step", "What to do", "Then go on for"].map(String::from).to_vec(), true));
-        }
-        words.append(&mut rows);
-        words.push(plain(format!("The way is from OpenStreetMap. {}. Please follow the signs where they differ.", maps::CREDIT)));
-        self.print(Icon::Map, "Map", &plan.title(), Source::Words(words), ctx);
     }
 
     /// The user's own places, and the journeys that were kept.

@@ -1,8 +1,12 @@
 //! What will come out of the printer.
 
-use crate::{Fonts, Ink, Mark, Paragraph, Pdf, Style, Trouble, adjust, drawings, pictures, words};
+use crate::{A4, Fonts, Ink, Mark, Page, Paragraph, Pdf, Style, Trouble, adjust, drawings, pages, pictures, words};
 use image::{ImageReader, RgbImage, imageops};
-use std::path::{Path, PathBuf};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 #[derive(Clone, Debug)]
 pub enum Source {
@@ -11,6 +15,33 @@ pub enum Source {
     Picture(PathBuf),
     /// Lines, boxes and words, such as a puzzle. One list for each page.
     Drawing(Vec<Vec<Mark>>),
+    /// Pages that are drawn afresh for each choice, such as a map.
+    Plan(Plan),
+}
+
+type Make = dyn Fn(Changes) -> Vec<Page> + Send + Sync;
+
+#[derive(Clone)]
+pub struct Plan {
+    /// Slow, so not for the drawing thread.
+    pub make: Arc<Make>,
+    /// Whether there are words as well as the picture.
+    pub both: bool,
+}
+
+impl fmt::Debug for Plan {
+    fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
+        write!(to, "Plan {{ both: {} }}", self.both)
+    }
+}
+
+/// Which part of a plan to print.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Show {
+    #[default]
+    Both,
+    Picture,
+    Words,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -30,12 +61,24 @@ pub struct Changes {
     pub size: Size,
     pub ink: Ink,
     pub colours_apart: bool,
+    /// Only for a plan. The paper is on its side when this is not set.
+    pub upright: bool,
+    pub show: Show,
+}
+
+impl Changes {
+    /// How large ordinary words are, in points.
+    pub fn letters(self) -> f32 {
+        if let Size::LargePrint(size) = self.size { size } else { 13.0 }
+    }
 }
 
 pub struct Sheets {
     title: String,
     pdf: Pdf,
     changes: Changes,
+    /// Every page is on its side.
+    sideways: bool,
     /// Kept only so that it is deleted afterwards.
     _made: Option<tempfile::NamedTempFile>,
 }
@@ -49,8 +92,9 @@ impl Sheets {
         let style = |size| Style { fonts, size, line: 1.4 };
         let made = match (source, changes.size) {
             (Source::Words(text), Size::LargePrint(size)) => words(title, text, &style(size)),
-            (Source::Words(text), _) => words(title, text, &style(13.0)),
+            (Source::Words(text), _) => words(title, text, &style(changes.letters())),
             (Source::Drawing(pages), _) => drawings(title, pages, fonts),
+            (Source::Plan(plan), _) => pages(title, &(plan.make)(changes), &style(changes.letters() + 1.0), if changes.upright { A4 } else { (A4.1, A4.0) }),
             (Source::Pdf(path), Size::LargePrint(size)) => {
                 let pdf = Pdf::open(path)?;
                 let text: Vec<Paragraph> = (0..pdf.pages).flat_map(|page| pdf.words(page)).collect();
@@ -60,7 +104,7 @@ impl Sheets {
                 words(title, &text, &style(size))
             }
             (Source::Pdf(path), _) => {
-                return Ok(Self { title: title.into(), pdf: Pdf::open(path)?, changes, _made: None });
+                return Ok(Self { title: title.into(), pdf: Pdf::open(path)?, changes, sideways: false, _made: None });
             }
             (Source::Picture(path), _) => {
                 let picture = read_picture(path).ok_or(Trouble::Broken)?;
@@ -69,7 +113,7 @@ impl Sheets {
         };
         let file = tempfile::Builder::new().suffix(".pdf").tempfile_in(scratch).map_err(|_| Trouble::Disk)?;
         std::fs::write(file.path(), made).map_err(|_| Trouble::Disk)?;
-        Ok(Self { title: title.into(), pdf: Pdf::open(file.path())?, changes, _made: Some(file) })
+        Ok(Self { title: title.into(), pdf: Pdf::open(file.path())?, changes, sideways: matches!(source, Source::Plan(_)) && !changes.upright, _made: Some(file) })
     }
 
     pub fn count(&self) -> usize {
@@ -80,6 +124,8 @@ impl Sheets {
     pub fn draw(&self, sheet: usize, width: u32) -> Option<RgbImage> {
         let two = self.changes.size == Size::TwoSheets;
         let (page, half) = if two { (sheet / 2, sheet % 2) } else { (sheet, 0) };
+        // As many dots in an inch, whichever way round the paper is.
+        let width = if self.sideways { (width as f32 * A4.1 / A4.0) as u32 } else { width };
         let mut drawn = self.pdf.draw(page, if two { width * 3 / 2 } else { width })?;
         match self.changes.ink {
             Ink::AsItIs => {}
@@ -103,7 +149,7 @@ impl Sheets {
     }
 
     fn is_unchanged(&self) -> bool {
-        matches!(self.changes, Changes { size: Size::AsItIs | Size::LargePrint(_), ink: Ink::AsItIs, colours_apart: false })
+        matches!(self.changes, Changes { size: Size::AsItIs | Size::LargePrint(_), ink: Ink::AsItIs, colours_apart: false, .. })
     }
 
     /// The file for the printer. `picked` holds the sheets wanted, from 0.

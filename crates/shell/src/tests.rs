@@ -1977,6 +1977,93 @@ fn a_journey_is_planned_and_kept() {
     assert!(h.state().map.atlas.plan.is_ready());
 }
 
+/// With SCREENS and MAP_PIECES set, what comes out is saved to be looked at.
+#[test]
+#[cfg(not(windows))]
+fn a_journey_and_the_map_are_printed_either_way_round() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    if let Ok(pieces) = std::env::var("MAP_PIECES") {
+        h.state_mut().map.pieces.folder = pieces.into();
+    }
+    some_journeys(h.state_mut(), &ctx);
+    if std::env::var("FAR").is_ok() {
+        // Far enough that streets can be seen only on the maps of the ends.
+        let far = companion_core::map::Spot::new(47.2266, 8.8184);
+        let plan = &mut h.state_mut().map.atlas.plan;
+        plan.stops[2] = companion_core::map::Stop { name: "Rapperswil, by the castle".into(), spot: far };
+        plan.way.as_mut().unwrap().line.0.push(far);
+        plan.name.clear();
+    }
+    settle(&mut h);
+    let waited = |h: &mut Harness<'_, App>| {
+        for _ in 0..1200 {
+            h.run_steps(1);
+            if let Some(sheets) = h.state().sheets_to_print() {
+                return sheets;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("nothing to print: {}", h.state().caption());
+    };
+    let choose = |h: &mut Harness<'_, App>, name: &str| {
+        h.get_by_label(name).scroll_to_me();
+        h.run_steps(12);
+        h.get_by_label(name).click();
+        h.run_steps(3);
+        assert!(h.state().sheets_to_print().is_none(), "{name} changed nothing");
+    };
+    let keep = |sheets: &companion_paper::Sheets, name: &str| {
+        for sheet in 0..sheets.count() {
+            let page = sheets.draw(sheet, 900).unwrap();
+            assert!(page.pixels().any(|dot| dot.0[0] < 90), "{name} {sheet} is empty");
+            if let Ok(out) = std::env::var("SCREENS") {
+                fs::create_dir_all(&out).unwrap();
+                page.save(Path::new(&out).join(format!("{name}-{sheet}.png"))).unwrap();
+            }
+        }
+        let page = sheets.draw(0, 300).unwrap();
+        page.width() > page.height()
+    };
+    h.state_mut().print_journey(&ctx);
+    let sheets = waited(&mut h);
+    let count = sheets.count();
+    assert!(count > 1 && keep(&sheets, "journey"), "landscape is the usual");
+    // The one that made the map is named beside it.
+    let file = computer.dir.path().join("map.pdf");
+    sheets.save(&file, &(0..count).collect::<Vec<_>>()).unwrap();
+    let pdf = companion_paper::Pdf::open(&file).unwrap();
+    let said = |page| pdf.words(page).iter().map(|one| one.text.clone()).collect::<Vec<_>>().join(" ");
+    assert!(said(0).contains("OpenStreetMap") && said(0).contains("openstreetmap.org/copyright"), "{}", said(0));
+    assert!(said(count - 1).contains("1. Set off along Niederdorfstrasse"), "{}", said(count - 1));
+    if let Ok(out) = std::env::var("SCREENS") {
+        h.run_steps(10);
+        std::thread::sleep(Duration::from_millis(600));
+        h.run_steps(5);
+        h.render().unwrap().save(Path::new(&out).join("window.png")).unwrap();
+    }
+    choose(&mut h, "Portrait");
+    assert!(!keep(&waited(&mut h), "journey-upright"));
+    choose(&mut h, "Landscape");
+    choose(&mut h, "Easier to read");
+    keep(&waited(&mut h), "journey-easy");
+    choose(&mut h, "Very large print");
+    choose(&mut h, "Colours: Black on white");
+    let sheets = waited(&mut h);
+    keep(&sheets, "journey-black");
+    assert!(sheets.draw(0, 600).unwrap().pixels().all(|dot| dot.0[0] == dot.0[1] && dot.0[1] == dot.0[2]), "no colours are left");
+    choose(&mut h, "Only the words");
+    assert!(waited(&mut h).count() > 0);
+    press(&mut h, "Don't print");
+    h.state_mut().print_map(&ctx);
+    let sheets = waited(&mut h);
+    assert_eq!(sheets.count(), 2, "the map, and the places on it");
+    keep(&sheets, "map");
+    choose(&mut h, "Only the map");
+    assert_eq!(waited(&mut h).count(), 1);
+}
+
 #[test]
 fn the_map_works_without_a_mouse() {
     let computer = Computer::new(ready());

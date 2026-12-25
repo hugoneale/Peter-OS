@@ -12,8 +12,8 @@ pub use adjust::{Ink, colours_apart, dark, stronger};
 pub use image::RgbImage;
 pub use inside::inside;
 pub use pdf::{Pdf, Trouble};
-pub use sheets::{Changes, Sheets, Size, Source};
-pub use write::{Fonts, Mark, Style, drawings, pictures, words};
+pub use sheets::{Changes, Plan, Sheets, Show, Size, Source};
+pub use write::{Fonts, Mark, Page, Ruler, Style, drawings, pages, pictures, words};
 
 /// A run of words that belongs together.
 #[derive(Clone, Debug, PartialEq, Eq)]

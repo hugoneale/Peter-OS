@@ -13,7 +13,7 @@ pub mod help;
 pub mod home;
 pub mod internet;
 pub mod letter;
-mod map;
+pub mod map;
 pub mod money;
 pub mod news;
 pub mod office;

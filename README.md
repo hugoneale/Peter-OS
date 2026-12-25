@@ -549,6 +549,12 @@ that people all over the world keep up to date.
   starts and ends. The times can be written in the note of the journey.
 - **Draw my own.** Each press on the map goes on with the line, and its length is
   measured. It suits a walk across fields that no route planner knows.
+- **Print.** A journey prints as a large map with the stops lettered, street maps of
+  where it starts and ends when it is long, and every step in words. "Print this map"
+  prints what the map shows, with the user's own places and notes. The paper is on
+  its side at first, and Portrait turns it upright. Easier to read makes the words
+  larger and the colours stronger, and Black on white leaves out all colour. The
+  makers of the map are named under every one.
 - **Saved.** Any place can be kept with a name and a note: home, friends, the
   doctor, or a memory. Whole journeys are kept in the same list.
 - **Near.** Toilets, benches, buses, chemists, cafés, parking and history within

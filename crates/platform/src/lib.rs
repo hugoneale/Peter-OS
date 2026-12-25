@@ -214,6 +214,13 @@ pub struct Paper<'a> {
     pub draw: &'a dyn Fn(usize, u32) -> Option<(u32, u32, Vec<u8>)>,
 }
 
+/// A picture turned a quarter, for a page that is on its side.
+#[cfg(any(windows, test))]
+fn turned(width: u32, height: u32, colours: &[u8]) -> Vec<u8> {
+    let (width, height) = (width as usize, height as usize);
+    (0..width).flat_map(|x| (0..height).rev().flat_map(move |y| &colours[(y * width + x) * 3..][..3])).copied().collect()
+}
+
 /// What the microphone heard.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Heard {
@@ -250,4 +257,15 @@ fn allow(path: &std::path::Path) -> Result<()> {
 fn is_safe_address(address: &str) -> bool {
     address.starts_with("https://")
         && !address.bytes().any(|b| b <= b' ' || b == b'"' || b == b'\'' || b >= 0x7f)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_wide_page_is_turned_a_quarter() {
+        // Three across and two down: what was on the left is at the top afterwards.
+        let page: Vec<u8> = (0..6).flat_map(|dot| [dot; 3]).collect();
+        let turned: Vec<u8> = super::turned(3, 2, &page).chunks(3).map(|dot| dot[0]).collect();
+        assert_eq!(turned, [3, 0, 4, 1, 5, 2]);
+    }
 }

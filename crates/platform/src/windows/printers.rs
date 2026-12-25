@@ -159,7 +159,12 @@ pub fn print(job: &PrintJob, paper: &Paper) -> Result<String> {
 unsafe fn draw(page: HDC, paper: &Paper, number: usize) -> bool {
     // SAFETY: as promised by the caller.
     let (wide, tall) = unsafe { (GetDeviceCaps(Some(page), HORZRES), GetDeviceCaps(Some(page), VERTRES)) };
-    let Some((width, height, colours)) = (paper.draw)(number, 2000) else { return false };
+    let Some((mut width, mut height, mut colours)) = (paper.draw)(number, 2000) else { return false };
+    // A wide page would come out small on upright paper, so it is turned to fill it.
+    if (width > height) != (wide > tall) {
+        colours = crate::turned(width, height, &colours);
+        (width, height) = (height, width);
+    }
     // Windows wants blue first, and every row filled up to a multiple of four.
     let row = (width as usize * 3).next_multiple_of(4);
     let mut dots = vec![255u8; row * height as usize];
