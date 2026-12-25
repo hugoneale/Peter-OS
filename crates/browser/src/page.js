@@ -359,12 +359,12 @@
   };
   let coloured;
   window.companionColours = (name) => {
-    coloured?.remove();
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets].filter((sheet) => sheet !== coloured);
     coloured = null;
     if (!RULES[name]) return;
-    if (window.companionSheet) return void (coloured = window.companionSheet(RULES[name]));
-    coloured = document.createElement('style');
-    coloured.textContent = RULES[name];
-    (document.head || document.documentElement).append(coloured);
+    // This also works on websites that forbid styles they did not make themselves.
+    coloured = new CSSStyleSheet();
+    coloured.replaceSync(RULES[name]);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, coloured];
   };
 })();

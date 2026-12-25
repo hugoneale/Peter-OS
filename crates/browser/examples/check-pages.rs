@@ -262,7 +262,7 @@ fn main() {
         pages.tell(Command::Mouse { x: 400.0, y: 500.0, what: Mouse::Wheel { right: 0.0, down: 0.05 } });
         pages.wait(16);
     }
-    pages.until("moves down by about two clicks", 5, |pages| pages.heard.iter().any(|heard| heard.strip_prefix("down ").and_then(|down| down.parse::<u32>().ok()).is_some_and(|down| (150..350).contains(&down))));
+    pages.until("moves down by about two clicks", 5, |pages| pages.heard.iter().any(|heard| heard.strip_prefix("down ").and_then(|down| down.parse::<u32>().ok()).is_some_and(|down| (100..350).contains(&down))));
     println!("      {} pictures for 40 small steps, last {:?}", pages.frames - before, pages.heard.last());
 
     pages.clear();

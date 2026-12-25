@@ -715,16 +715,18 @@ impl Browser {
             true
         });
         let browser = Rc::downgrade(self);
-        view.connect_show_option_menu(move |_, menu, _, _| {
-            let Some(browser) = browser.upgrade() else { return false };
+        // Asked for by its name: opened with the keyboard there is no mouse event
+        // to pass on, and the library's own way of asking stops the program then.
+        view.connect_local("show-option-menu", false, move |about| {
+            let (Some(browser), Ok(menu)) = (browser.upgrade(), about[1].get::<OptionMenu>()) else { return Some(false.to_value()) };
             let items = (0..menu.n_items()).filter_map(|index| menu.item(index)).map(|mut item| Choice {
                 name: item.label().unwrap_or_default().into(),
                 on: item.is_enabled() && !item.is_group_label(),
                 chosen: item.is_selected(),
             });
             tell(&Event::List { items: items.collect() });
-            *browser.list.borrow_mut() = Some(menu.clone());
-            true
+            *browser.list.borrow_mut() = Some(menu);
+            Some(true.to_value())
         });
         let browser = Rc::downgrade(self);
         view.connect_run_file_chooser(move |_, request| {

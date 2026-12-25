@@ -3,16 +3,12 @@
 // in the wrong place, so those are shown by the main screen instead.
 window.webkit = { messageHandlers: { companion: { postMessage: (text) => companionTell(text) } } };
 window.companionTab = TAB;
-// These sheets work on websites that forbid styles they did not make themselves.
-window.companionSheet = (rules) => {
-  const sheet = new CSSStyleSheet();
-  sheet.replaceSync(rules);
-  document.adoptedStyleSheets.push(sheet);
-  return { remove: () => { document.adoptedStyleSheets = document.adoptedStyleSheets.filter((one) => one !== sheet); } };
-};
 (() => {
   const tell = (message) => companionTell(JSON.stringify({ tab: window.companionTab, ...message }));
-  window.companionSheet(BARS + 'input::-webkit-calendar-picker-indicator{display:none!important}');
+  // This also works on websites that forbid styles they did not make themselves.
+  const bars = new CSSStyleSheet();
+  bars.replaceSync(BARS + 'input::-webkit-calendar-picker-indicator{display:none!important}');
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, bars];
   addEventListener('companion-print', () => tell({ print: true }));
   let list, items = [];
   const open = (box) => {
