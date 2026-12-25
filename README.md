@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.15.2-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.17.0-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -545,7 +545,7 @@ that people all over the world keep up to date.
   walk or a bicycle ride is worked out along the roads and paths, with how far
   and how long it is, one large step at a time, read aloud or printed.
 - **Bus or train.** Times change every day, so they are looked up on Google Maps,
-  Traveline or National Rail in SafeSerf. Google is told only where the journey
+  Traveline or National Rail in Internet. Google is told only where the journey
   starts and ends. The times can be written in the note of the journey.
 - **Draw my own.** Each press on the map goes on with the line, and its length is
   measured. It suits a walk across fields that no route planner knows.
@@ -631,6 +631,11 @@ Needs Rust 1.95 or newer (`rustc --version`). Use rustup if Fedora's is older.
 - `companion-desktop --stop-starting` stops it opening by itself.
 - If it fails four times in two minutes it closes and stops starting by itself.
 - Notes about faults are in `~/.local/share/companion-desktop/problems.txt`.
+- If the screen is slow, start it from a terminal with
+  `COMPANION_TIMES=times.csv companion-desktop`, use it for a minute, and send the file
+  to whoever is helping. It holds only times and the names of screens: when, which
+  screen, milliseconds for our part and for the whole picture, and how many pictures of
+  web pages there have been.
 
 ## How it is arranged
 
