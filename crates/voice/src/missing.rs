@@ -13,6 +13,9 @@ impl Speech {
     pub fn is_ready(&self) -> bool {
         false
     }
+    pub fn is_possible(&self) -> bool {
+        false
+    }
     pub fn say(&self, _: &str, _: &str, _: i32) {}
     pub fn warm(&self) {}
     pub fn stop(&self) {}

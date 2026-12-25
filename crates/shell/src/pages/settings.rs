@@ -367,11 +367,11 @@ impl App {
         if layout::tiles(ui, &look, 400.0, 1, &[aloud]).is_some() {
             self.settings.speak = !self.settings.speak;
         }
-        if Speech::POSSIBLE && !self.speech.is_ready() {
+        if self.speech.is_possible() && !self.speech.is_ready() {
             widgets::panel(ui, &look, |ui| {
                 widgets::ink(ui, &look, "A realistic voice, and talking with me", 24.0, true);
                 widgets::ink(ui, &look, "This lets me speak like a person and hear you. It works on this computer, so what you say aloud is never recorded or sent as sound.", 20.0, false);
-                widgets::ink(ui, &look, &format!("It needs one download of about {} megabytes.", download::megabytes()), 20.0, false);
+                widgets::ink(ui, &look, &format!("It needs one download of about {} megabytes.", download::megabytes(&self.voice_folder)), 20.0, false);
                 if let Some(download) = &self.download {
                     let part = download.progress();
                     let text = if part > 0.995 { "Nearly ready. Unpacking…".to_owned() } else { format!("{:.0}% has arrived", part * 100.0) };
@@ -381,6 +381,9 @@ impl App {
                     self.get_voice(&ctx);
                 }
             });
+        }
+        if Speech::POSSIBLE && !self.speech.is_possible() {
+            widgets::ink(ui, &look, "The realistic voice could not start on this computer, so I am using the computer's own voice.", 20.0, false);
         }
         if self.speech.is_ready() {
             self.groups(ui, &[Group::Voice, Group::Speed]);

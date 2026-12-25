@@ -409,13 +409,18 @@ by name, by meaning and by what is inside documents.
 ## The realistic voice and talking
 
 Press **Talk**, or Settings, **Voice and talking**. The voice and hearing files are
-downloaded once (461 MB, from the sherpa-onnx project on GitHub) and checked
-against fixed fingerprints. After that, speech works without the internet and
+downloaded once (461 MB, or 495 MB on Windows, from the sherpa-onnx project on
+GitHub) and checked against fixed fingerprints. On Windows the extra is the speech
+library itself; if the computer will not load it, the Windows voice and hearing are
+used instead. After that, speech works without the internet and
 sound never leaves the computer. A talk ends with the button, by saying "goodbye",
 or after three quiet minutes. It does not listen while it is speaking.
 
 To try sound on its own:
 `cargo run --release -p companion_voice --example check -- ~/voice-test`
+
+With the files already there, `--example check-voice -- ~/voice-test` needs no
+microphone: it says a sentence into a WAV file and writes down what it hears in it.
 
 Voices: Kokoro (Apache 2.0). Hearing: Moonshine and Silero (MIT).
 
@@ -657,7 +662,7 @@ Needs Rust 1.95 or newer (`rustc --version`). Use rustup if Fedora's is older.
 | --- | --- |
 | `crates/core` | Requests, money records, file search, letters, settings, saving, fault rules. No screen or system calls. |
 | `crates/platform` | The only code that talks to Fedora or Windows. Each function does one named thing; there is no general "run a command". |
-| `crates/voice` | The realistic voice, hearing, and their download. Linux only so far. |
+| `crates/voice` | The realistic voice, hearing, and their download. |
 | `crates/ai` | AI services, keys, sign-in, and the complete list of actions an AI may ask for. |
 | `crates/feeds` | The weather forecast, the news headlines, and what the map asks for. |
 | `crates/map` | Reads and draws pieces of the map. No screen or internet. |

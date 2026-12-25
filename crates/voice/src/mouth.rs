@@ -1,5 +1,7 @@
 //! Speaks. Sentences are made one at a time and played as soon as each is ready.
 
+#[cfg(windows)]
+use crate::sherpa as sherpa_onnx;
 use crate::{download::VOICE, spoken};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use loqui_g2p::{Dialect, G2p, OovFallback};
@@ -97,6 +99,23 @@ fn load(folder: &Path) -> Option<OfflineTts> {
     OfflineTts::create(&OfflineTtsConfig { model, ..Default::default() })
 }
 
+/// One sentence as sound at `rate`, with a short pause after it. Empty if it could not be made.
+fn make(tts: &OfflineTts, sounds: &G2p, sentence: &str, voice: i32, speed: f32, rate: u32) -> Vec<f32> {
+    let phonemes = sounds.phonemize(sentence).chars().map(|c| c as i32).collect();
+    let options = GenerationConfig { sid: voice, speed, phoneme_codepoints: Some(vec![phonemes]), ..Default::default() };
+    let Some(audio) = tts.generate_with_config("", &options, None::<fn(&[f32], f32) -> bool>) else { return Vec::new() };
+    let resampled = LinearResampler::create(audio.sample_rate(), rate as i32).map(|r| r.resample(audio.samples(), true));
+    let mut samples = resampled.unwrap_or_default();
+    samples.extend(std::iter::repeat_n(0.0, rate as usize / 7));
+    samples
+}
+
+/// The same sound as `say` plays, kept instead, for trying the voice out.
+pub fn render(folder: &Path, text: &str, voice: i32, speed: f32, rate: u32) -> Option<Vec<f32>> {
+    let (tts, sounds) = load(folder).zip(G2p::new(Dialect::British, OovFallback::Neural).ok())?;
+    Some(spoken::sentences(text).iter().flat_map(|sentence| make(&tts, &sounds, sentence, voice, speed, rate)).collect())
+}
+
 fn work(folder: &Path, orders: &Receiver<Order>, shared: &Arc<Shared>) {
     let mut tools: Option<(OfflineTts, G2p)> = None;
     let mut speaker: Option<(cpal::Stream, u32)> = None;
@@ -133,19 +152,11 @@ fn work(folder: &Path, orders: &Receiver<Order>, shared: &Arc<Shared>) {
             if !current() {
                 break;
             }
-            let phonemes = sounds.phonemize(&sentence).chars().map(|c| c as i32).collect();
-            let options = GenerationConfig {
-                sid: order.voice,
-                speed: order.speed,
-                phoneme_codepoints: Some(vec![phonemes]),
-                ..Default::default()
-            };
-            let Some(audio) = tts.generate_with_config("", &options, None::<fn(&[f32], f32) -> bool>) else { continue };
-            let resampled = LinearResampler::create(audio.sample_rate(), *rate as i32).map(|r| r.resample(audio.samples(), true));
+            let samples = make(tts, sounds, &sentence, order.voice, order.speed, *rate);
             // Checked with the queue held, so stopped speech can never slip in.
             let mut waiting = shared.waiting.lock().unwrap();
             if current() {
-                waiting.extend(resampled.unwrap_or_default());
+                waiting.extend(samples);
                 waiting.extend(std::iter::repeat_n(0.0, *rate as usize / 7));
             }
         }

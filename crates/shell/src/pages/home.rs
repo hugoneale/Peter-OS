@@ -248,7 +248,7 @@ impl App {
         if self.brain.services.on && !self.brain.is_connected() && !self.brain.is_checking() {
             notices.push((Icon::Assistant, "Finish connecting the AI".into(), format!("{} still needs something", self.brain.name()), Some(To::Part(Part::Assistant))));
         }
-        if companion_voice::Speech::POSSIBLE && !self.speech.is_ready() && self.download.is_none() {
+        if self.speech.is_possible() && !self.speech.is_ready() && self.download.is_none() {
             notices.push((Icon::Speaker, "Get the realistic voice".into(), "So that we can talk".into(), Some(To::Part(Part::Voice))));
         }
         if !self.vault.has_pin() {

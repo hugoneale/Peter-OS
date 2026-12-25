@@ -18,15 +18,18 @@ struct Part {
     fingerprint: &'static str,
     /// The folder inside the archive, or the file itself.
     result: &'static str,
+    /// The only files wanted from the archive. Empty means all of it.
+    keep: &'static [&'static str],
 }
 
-const PARTS: [Part; 3] = [
+const PARTS: &[Part] = &[
     // Silero voice detection, MIT.
     Part {
         address: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
         size: 643_854,
         fingerprint: "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
         result: "silero_vad.onnx",
+        keep: &[],
     },
     // Moonshine English speech recognition, MIT.
     Part {
@@ -34,6 +37,7 @@ const PARTS: [Part; 3] = [
         size: 111_266_225,
         fingerprint: "43232c1d13013d37317163baec3135bd771a186a4356f28c889bab453bb0e891",
         result: "sherpa-onnx-moonshine-base-en-quantized-2026-02-27",
+        keep: &[],
     },
     // Kokoro voices, Apache 2.0.
     Part {
@@ -41,22 +45,50 @@ const PARTS: [Part; 3] = [
         size: 349_886_476,
         fingerprint: "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4",
         result: "kokoro-multi-lang-v1_0",
+        keep: &[],
+    },
+    // The speech library for Windows: sherpa-onnx, Apache 2.0, and ONNX Runtime, MIT.
+    // Linux has it built into the program.
+    #[cfg(windows)]
+    Part {
+        address: "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release.tar.bz2",
+        size: 33_731_595,
+        fingerprint: "111d4a471e049b65137bef589837f4fdcab4d4732cc4e4a7f2412f16063d41bc",
+        result: "sherpa-onnx-v2.0.4-win-x64-shared-MT-Release",
+        keep: &["lib/onnxruntime.dll", "lib/sherpa-onnx-c-api.dll"],
     },
 ];
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) const DETECTOR: &str = PARTS[0].result;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) const RECOGNISER: &str = PARTS[1].result;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) const VOICE: &str = PARTS[2].result;
 
-pub fn is_complete(folder: &Path) -> bool {
-    PARTS.iter().all(|part| folder.join(part.result).exists())
+/// The folder holding the speech library's DLLs.
+#[cfg(windows)]
+pub(crate) fn library(folder: &Path) -> PathBuf {
+    folder.join(PARTS[3].result)
 }
 
-pub fn megabytes() -> u64 {
-    PARTS.iter().map(|part| part.size).sum::<u64>() / 1_000_000
+pub fn is_complete(folder: &Path) -> bool {
+    PARTS.iter().all(|part| is_here(part, folder))
+}
+
+/// How much is still to be fetched.
+pub fn megabytes(folder: &Path) -> u64 {
+    PARTS.iter().filter(|part| !is_here(part, folder)).map(|part| part.size).sum::<u64>() / 1_000_000
+}
+
+fn is_here(part: &Part, folder: &Path) -> bool {
+    let result = folder.join(part.result);
+    // Security software may take away a single DLL, which must then be fetched again.
+    result.exists() && part.keep.iter().all(|file| result.join(file_name(file)).exists())
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
 }
 
 /// A download running in the background. Dropping it stops the download.
@@ -99,12 +131,12 @@ fn fetch_all(folder: &Path, done: &AtomicU64, stop: &AtomicBool, wake: &dyn Fn()
     let disk = |_| "I could not save the voice. The disk may be full.".to_owned();
     fs::create_dir_all(folder).map_err(disk)?;
     let mut before = 0;
-    for part in &PARTS {
-        if !folder.join(part.result).exists() {
+    for part in PARTS {
+        if !is_here(part, folder) {
             let file = folder.join(format!("{}.part", part.result));
             fetch(part, &file, before, done, stop, wake)?;
             if part.address.ends_with(".tar.bz2") {
-                unpack(&file, folder, part.result).map_err(disk)?;
+                unpack(&file, folder, part).map_err(disk)?;
                 let _ = fs::remove_file(&file);
             } else {
                 fs::rename(&file, folder.join(part.result)).map_err(disk)?;
@@ -169,17 +201,68 @@ fn fingerprint(file: &Path) -> std::io::Result<String> {
 
 /// Unpacks beside the final place, then moves it in one step, so a half-finished
 /// folder is never mistaken for a complete one.
-#[cfg(target_os = "linux")]
-fn unpack(archive: &Path, folder: &Path, name: &str) -> std::io::Result<()> {
+#[cfg(any(target_os = "linux", windows))]
+fn unpack(archive: &Path, folder: &Path, part: &Part) -> std::io::Result<()> {
     let work = folder.join("unpacking");
     let _ = fs::remove_dir_all(&work);
     let reader = bzip2::read::BzDecoder::new(fs::File::open(archive)?);
-    tar::Archive::new(reader).unpack(&work)?;
-    fs::rename(work.join(name), folder.join(name))?;
+    let mut contents = tar::Archive::new(reader);
+    if part.keep.is_empty() {
+        contents.unpack(&work)?;
+    } else {
+        let into = work.join(part.result);
+        fs::create_dir_all(&into)?;
+        for entry in contents.entries()? {
+            let mut entry = entry?;
+            let path = entry.path()?.into_owned();
+            if let Some(file) = part.keep.iter().find(|file| path.ends_with(file)) {
+                entry.unpack(into.join(file_name(file)))?;
+            }
+        }
+        if !is_here(part, &work) {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
+        // What is left of an earlier copy would stop the new one moving into its place.
+        let _ = fs::remove_dir_all(folder.join(part.result));
+    }
+    fs::rename(work.join(part.result), folder.join(part.result))?;
     fs::remove_dir_all(work)
 }
 
-#[cfg(not(target_os = "linux"))]
-fn unpack(_: &Path, _: &Path, _: &str) -> std::io::Result<()> {
+#[cfg(not(any(target_os = "linux", windows)))]
+fn unpack(_: &Path, _: &Path, _: &Part) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(all(test, any(target_os = "linux", windows)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_files_wanted_are_unpacked_and_a_missing_one_is_noticed() {
+        let folder = tempfile::tempdir().unwrap();
+        let archive = folder.path().join("library.part");
+        let writer = bzip2::write::BzEncoder::new(fs::File::create(&archive).unwrap(), Default::default());
+        let mut pack = tar::Builder::new(writer);
+        for name in ["release/bin/tool.exe", "release/bin/speech.dll", "release/lib/speech.dll", "release/lib/speech.lib"] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(name.len() as u64);
+            header.set_mode(0o755);
+            pack.append_data(&mut header, name, name.as_bytes()).unwrap();
+        }
+        pack.into_inner().unwrap().finish().unwrap();
+        let part = Part { address: "", size: 0, fingerprint: "", result: "release", keep: &["lib/speech.dll"] };
+
+        unpack(&archive, folder.path(), &part).unwrap();
+        let kept: Vec<_> = fs::read_dir(folder.path().join("release")).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(kept, ["speech.dll"]);
+        assert_eq!(fs::read_to_string(folder.path().join("release/speech.dll")).unwrap(), "release/lib/speech.dll");
+        assert!(!folder.path().join("unpacking").exists());
+
+        // Taken away, as security software might, it is noticed and can be unpacked again.
+        fs::remove_file(folder.path().join("release/speech.dll")).unwrap();
+        assert!(!is_here(&part, folder.path()));
+        unpack(&archive, folder.path(), &part).unwrap();
+        assert!(is_here(&part, folder.path()));
+    }
 }
