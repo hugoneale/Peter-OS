@@ -37,6 +37,7 @@ tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
 companion_browser.workspace = true
+companion_office.workspace = true
 companion_player.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]

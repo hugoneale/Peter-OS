@@ -98,20 +98,13 @@ fn text(text: &str) -> CString {
 impl Office {
     /// Starts the engine, with settings of its own in this folder.
     pub fn start(program: &Path, profile: &Path) -> Option<Self> {
-        let library = text(library(program)?.to_str()?);
+        let library = library(program)?;
         let program = text(program.to_str()?);
         let profile = text(&address(profile)?);
-        // SAFETY: the two functions have had these shapes since LibreOffice 5, and
-        // the strings outlive the calls. The library is never closed.
+        // SAFETY: the function has had this shape since LibreOffice 5, and the
+        // strings outlive the call.
         unsafe {
-            let handle = libc::dlopen(library.as_ptr(), libc::RTLD_LAZY | libc::RTLD_GLOBAL);
-            if handle.is_null() {
-                return None;
-            }
-            let hook = libc::dlsym(handle, c"libreofficekit_hook_2".as_ptr());
-            if hook.is_null() {
-                return None;
-            }
+            let hook = hook(&library)?;
             let hook: unsafe extern "C" fn(*const c_char, *const c_char) -> *mut Kit = std::mem::transmute(hook);
             let kit = hook(program.as_ptr(), profile.as_ptr());
             (!kit.is_null()).then_some(Self { kit })
@@ -150,16 +143,54 @@ unsafe fn take(text: *mut c_char, free: unsafe extern "C" fn(*mut c_char)) -> Op
     }
 }
 
+/// The way into LibreOffice, which stays open from here on.
+#[cfg(unix)]
+fn hook(library: &Path) -> Option<*const c_void> {
+    let library = text(library.to_str()?);
+    // SAFETY: the strings outlive the calls.
+    unsafe {
+        let handle = libc::dlopen(library.as_ptr(), libc::RTLD_LAZY | libc::RTLD_GLOBAL);
+        if handle.is_null() {
+            return None;
+        }
+        let hook = libc::dlsym(handle, c"libreofficekit_hook_2".as_ptr());
+        (!hook.is_null()).then_some(hook.cast_const())
+    }
+}
+
+#[cfg(windows)]
+fn hook(library: &Path) -> Option<*const c_void> {
+    use windows::{
+        Win32::System::LibraryLoader::{GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW},
+        core::{HSTRING, s},
+    };
+    // SAFETY: the path is a whole one, so what it needs is looked for beside it.
+    unsafe {
+        let library = LoadLibraryExW(&HSTRING::from(library), None, LOAD_WITH_ALTERED_SEARCH_PATH).ok()?;
+        GetProcAddress(library, s!("libreofficekit_hook_2")).map(|hook| hook as *const c_void)
+    }
+}
+
 pub fn address(path: &Path) -> Option<String> {
+    let path = path.to_str()?;
+    #[cfg(windows)]
+    let path = &from_windows(path);
     let mut address = String::from("file://");
-    for byte in path.to_str()?.bytes() {
-        if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) {
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-_.~:".contains(&byte) {
             address.push(char::from(byte));
         } else {
             address += &format!("%{byte:02X}");
         }
     }
     Some(address)
+}
+
+/// "C:\Letters" is "/C:/Letters", and "\\\\server\Letters" is "server/Letters".
+#[cfg(any(windows, test))]
+fn from_windows(path: &str) -> String {
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path).replace('\\', "/");
+    path.strip_prefix("//").map_or_else(|| format!("/{path}"), str::to_owned)
 }
 
 // SAFETY, for all of these: `raw` is a document that is still open, its class has
@@ -232,9 +263,11 @@ impl Document {
     }
 
     pub fn size(&self) -> (i64, i64) {
-        let (mut width, mut height) = (0, 0);
+        // On Windows these are half as long.
+        let (mut width, mut height): (c_long, c_long) = (0, 0);
         unsafe { (self.class().size_of)(self.raw, &mut width, &mut height) };
-        (width, height)
+        #[allow(clippy::unnecessary_cast)]
+        (width as i64, height as i64)
     }
 
     /// Whether the colours are in the order blue, green, red.
@@ -288,5 +321,19 @@ impl Document {
 impl Drop for Document {
     fn drop(&mut self) {
         unsafe { (self.class().destroy)(self.raw) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folders_of_windows_have_addresses() {
+        assert_eq!(from_windows(r"C:\Users\Ann\My letter.docx"), "/C:/Users/Ann/My letter.docx");
+        assert_eq!(from_windows(r"\\server\Letters\a.odt"), "server/Letters/a.odt");
+        assert_eq!(from_windows(r"\\?\C:\a.odt"), "/C:/a.odt");
+        #[cfg(unix)]
+        assert_eq!(address(Path::new("/home/ann/Café 1.odt")).as_deref(), Some("file:///home/ann/Caf%C3%A9%201.odt"));
     }
 }

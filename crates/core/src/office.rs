@@ -36,15 +36,29 @@ impl Sort {
     }
 }
 
-/// LibreOffice's own folder, on Fedora and on others, if it has the part that
-/// other programs can use.
+/// LibreOffice's own folder, if it has the part that other programs can use.
+#[cfg(not(windows))]
 pub fn installed() -> Option<PathBuf> {
     let places = ["/usr/lib64/libreoffice/program", "/usr/lib/libreoffice/program", "/opt/libreoffice/program"];
     places.into_iter().map(PathBuf::from).find(|folder| library(folder).is_some())
 }
 
+/// The one that belongs to the whole computer, or else Companion's own copy.
+#[cfg(windows)]
+pub fn installed() -> Option<PathBuf> {
+    let whole = std::env::var_os("ProgramFiles").map(|folder| Path::new(&folder).join("LibreOffice"));
+    whole.into_iter().chain(own_folder()).map(|folder| folder.join("program")).find(|folder| library(folder).is_some())
+}
+
+/// Where Companion keeps a copy of LibreOffice that nobody had to install.
+#[cfg(windows)]
+pub fn own_folder() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|folder| Path::new(&folder).join("CompanionDesktop").join("office"))
+}
+
 pub fn library(folder: &Path) -> Option<PathBuf> {
-    ["libmergedlo.so", "libsofficeapp.so"].iter().map(|name| folder.join(name)).find(|path| path.is_file())
+    let names = if cfg!(windows) { ["mergedlo.dll", "sofficeapp.dll"] } else { ["libmergedlo.so", "libsofficeapp.so"] };
+    names.iter().map(|name| folder.join(name)).find(|path| path.is_file())
 }
 
 /// Left, top, width and height, in twips.

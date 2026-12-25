@@ -1108,6 +1108,7 @@ dependencies = [
  "companion_core",
  "libc",
  "serde_json",
+ "windows 0.101.0",
 ]
 
 [[package]]
@@ -1170,6 +1171,7 @@ dependencies = [
  "companion_feeds",
  "companion_mail",
  "companion_map",
+ "companion_office",
  "companion_paper",
  "companion_platform",
  "companion_player",
