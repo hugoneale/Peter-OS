@@ -221,6 +221,137 @@ fn turned(width: u32, height: u32, colours: &[u8]) -> Vec<u8> {
     (0..width).flat_map(|x| (0..height).rev().flat_map(move |y| &colours[(y * width + x) * 3..][..3])).copied().collect()
 }
 
+// ---- What Windows says, made sense of -------------------------------------
+// Kept here so that it is tested on every computer.
+
+/// One line of what the Wi-Fi heard. A network can be heard several times.
+#[cfg(any(windows, test))]
+struct Sighting {
+    name: String,
+    strength: u8,
+    /// Windows' own number for how it is locked.
+    lock: i32,
+    secured: bool,
+    known: bool,
+    here: bool,
+}
+
+/// Locks used by offices and universities: WPA, WPA2 and WPA3 "Enterprise".
+#[cfg(any(windows, test))]
+const BY_PERSON: [i32; 4] = [3, 6, 8, 11];
+/// Secret on the way, although nobody needs a password.
+#[cfg(any(windows, test))]
+const OPEN_BUT_SECRET: i32 = 10;
+
+/// One line for each name: the one in use first, then those joined before, then the strongest.
+#[cfg(any(windows, test))]
+fn merged_networks(heard: Vec<Sighting>) -> Vec<Network> {
+    let mut found: Vec<Network> = Vec::new();
+    for one in heard.into_iter().filter(|one| !one.name.is_empty()) {
+        let needs_password = one.secured && one.lock != OPEN_BUT_SECRET && !BY_PERSON.contains(&one.lock);
+        let needs_helper = BY_PERSON.contains(&one.lock);
+        // A house may have several boxes with the same name.
+        if let Some(same) = found.iter_mut().find(|network| network.name == one.name) {
+            same.strength = same.strength.max(one.strength);
+            same.known |= one.known;
+            same.here |= one.here;
+            same.needs_password |= needs_password;
+            same.needs_helper &= needs_helper;
+            continue;
+        }
+        found.push(Network { name: one.name, strength: one.strength, needs_password, known: one.known, here: one.here, needs_helper });
+    }
+    found.sort_by_key(|network| (!network.here, !network.known, std::cmp::Reverse(network.strength)));
+    found
+}
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Lock {
+    Open,
+    OpenButSecret,
+    Wpa,
+    Wpa2,
+    Wpa3,
+}
+
+/// The lock to write down for a network, from every way it was heard. WPA3 is
+/// only used when there is nothing older, as not every Wi-Fi card manages it.
+#[cfg(any(windows, test))]
+fn lock_for(heard: &[(i32, bool)]) -> Lock {
+    let has = |lock: i32| heard.contains(&(lock, true));
+    match () {
+        () if has(7) => Lock::Wpa2,
+        () if has(4) => Lock::Wpa,
+        () if has(9) => Lock::Wpa3,
+        () if has(OPEN_BUT_SECRET) => Lock::OpenButSecret,
+        () => Lock::Open,
+    }
+}
+
+/// What Windows is told about a network before joining it.
+#[cfg(any(windows, test))]
+fn wifi_profile(name: &str, ssid: &[u8], lock: Lock, password: &str) -> String {
+    let safe = |words: &str| {
+        words.chars().filter(|c| !c.is_control()).collect::<String>().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
+    };
+    let (name, hex) = (safe(name), ssid.iter().map(|byte| format!("{byte:02X}")).collect::<String>());
+    let (lock, secret) = match lock {
+        Lock::Open => ("open", "none"),
+        Lock::OpenButSecret => ("OWE", "AES"),
+        Lock::Wpa => ("WPAPSK", "TKIP"),
+        Lock::Wpa2 => ("WPA2PSK", "AES"),
+        Lock::Wpa3 => ("WPA3SAE", "AES"),
+    };
+    // Sixty-four of these is the key itself, not words that make one.
+    let kind = if password.len() == 64 && password.bytes().all(|b| b.is_ascii_hexdigit()) { "networkKey" } else { "passPhrase" };
+    let key = if matches!(lock, "open" | "OWE") {
+        String::new()
+    } else {
+        format!("<sharedKey><keyType>{kind}</keyType><protected>false</protected><keyMaterial>{}</keyMaterial></sharedKey>", safe(password))
+    };
+    format!(
+        "<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{name}</name><SSIDConfig><SSID><hex>{hex}</hex><name>{name}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>auto</connectionMode><MSM><security><authEncryption><authentication>{lock}</authentication><encryption>{secret}</encryption><useOneX>false</useOneX></authEncryption>{key}</security></MSM></WLANProfile>"
+    )
+}
+
+/// Such as "Windows 11 Home 26H2". The product name still says 10 on Windows 11,
+/// so the build number decides.
+#[cfg(any(windows, test))]
+fn windows_name(product: &str, build: &str, version: &str) -> String {
+    let product = if product.is_empty() { "Windows" } else { product };
+    let product = if build.parse::<u32>().is_ok_and(|build| build >= 22000) { product.replacen("Windows 10", "Windows 11", 1) } else { product.to_owned() };
+    format!("{product} {version}").trim().to_owned()
+}
+
+/// What a wireless device is, from the numbers it gives for itself. Older ones
+/// give a class and a smaller class, and low energy ones a category.
+#[cfg(any(windows, test))]
+fn wireless_kind(class: u16, smaller: u16, category: u16, sub: u16) -> DeviceKind {
+    match (class, category) {
+        // Sound and pictures.
+        (4, _) | (_, 0x21 | 0x25) => DeviceKind::Headphones,
+        // Things held in the hand, which say whether they have keys or point.
+        (5, _) if smaller & 0x10 != 0 => DeviceKind::Keyboard,
+        (5, _) if smaller & 0x20 != 0 => DeviceKind::Mouse,
+        (_, 0x0f) if sub == 1 => DeviceKind::Keyboard,
+        (_, 0x0f) if matches!(sub, 2 | 5) => DeviceKind::Mouse,
+        _ => DeviceKind::Other,
+    }
+}
+
+/// How bright, from 0 to 100, on a screen that counts from `least` to `most`.
+#[cfg(any(windows, test))]
+fn to_percent(least: u32, now: u32, most: u32) -> u8 {
+    let range = most.saturating_sub(least).max(1);
+    ((u64::from(now.saturating_sub(least)) * 100 + u64::from(range) / 2) / u64::from(range)).min(100) as u8
+}
+
+#[cfg(any(windows, test))]
+fn from_percent(least: u32, percent: u8, most: u32) -> u32 {
+    least + ((u64::from(most.saturating_sub(least)) * u64::from(percent.min(100)) + 50) / 100) as u32
+}
+
 /// What the microphone heard.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Heard {
@@ -261,6 +392,65 @@ fn is_safe_address(address: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn heard(name: &str, strength: u8, lock: i32, known: bool, here: bool) -> Sighting {
+        Sighting { name: name.into(), strength, lock, secured: lock != 1, known, here }
+    }
+
+    #[test]
+    fn each_network_is_listed_once_and_the_one_in_use_first() {
+        let found = merged_networks(vec![heard("Cafe", 90, 1, false, false), heard("Home", 40, 7, false, false), heard("Work", 70, 6, false, false), heard("Home", 60, 7, true, true), heard("", 99, 7, false, false), heard("Gran", 20, 9, true, false)]);
+        let names: Vec<_> = found.iter().map(|network| (network.name.as_str(), network.strength, network.needs_password, network.needs_helper)).collect();
+        assert_eq!(names, [("Home", 60, true, false), ("Gran", 20, true, false), ("Cafe", 90, false, false), ("Work", 70, false, true)]);
+        assert!(found[0].here && found[0].known);
+    }
+
+    #[test]
+    fn the_newest_lock_is_only_used_when_there_is_no_older_one() {
+        assert_eq!(lock_for(&[(9, true), (7, true)]), Lock::Wpa2);
+        assert_eq!(lock_for(&[(9, true)]), Lock::Wpa3);
+        assert_eq!(lock_for(&[(4, true)]), Lock::Wpa);
+        assert_eq!(lock_for(&[(10, true)]), Lock::OpenButSecret);
+        assert_eq!(lock_for(&[(1, false)]), Lock::Open);
+    }
+
+    #[test]
+    fn a_password_cannot_break_out_of_the_profile() {
+        let profile = wifi_profile("Tom & <Jo>", b"Tom & <Jo>", Lock::Wpa2, "a\"b'</keyMaterial>");
+        assert!(profile.contains("<name>Tom &amp; &lt;Jo&gt;</name>"));
+        assert!(profile.contains("<hex>546F6D2026203C4A6F3E</hex>"));
+        assert!(profile.contains("<keyMaterial>a&quot;b&apos;&lt;/keyMaterial&gt;</keyMaterial>"));
+        assert!(profile.contains("WPA2PSK") && profile.contains("passPhrase"));
+        assert!(wifi_profile("a", b"a", Lock::Wpa2, &"0f".repeat(32)).contains("networkKey"));
+        let open = wifi_profile("a", b"a", Lock::Open, "");
+        assert!(open.contains("<encryption>none</encryption>") && !open.contains("sharedKey"));
+    }
+
+    #[test]
+    fn windows_11_is_not_called_windows_10() {
+        assert_eq!(windows_name("Windows 10 Home", "26200", "25H2"), "Windows 11 Home 25H2");
+        assert_eq!(windows_name("Windows 10 Pro", "19045", "22H2"), "Windows 10 Pro 22H2");
+        assert_eq!(windows_name("", "", ""), "Windows");
+    }
+
+    #[test]
+    fn wireless_devices_are_named_for_what_they_are() {
+        assert_eq!(wireless_kind(4, 1, 0, 0), DeviceKind::Headphones);
+        assert_eq!(wireless_kind(5, 0x10, 0, 0), DeviceKind::Keyboard);
+        assert_eq!(wireless_kind(0, 0, 0x0f, 2), DeviceKind::Mouse);
+        assert_eq!(wireless_kind(2, 0, 0, 0), DeviceKind::Other);
+    }
+
+    #[test]
+    fn brightness_is_counted_from_the_screens_own_lowest() {
+        assert_eq!(to_percent(0, 50, 100), 50);
+        assert_eq!(to_percent(20, 20, 220), 0);
+        assert_eq!(from_percent(20, 50, 220), 120);
+        assert_eq!(to_percent(20, from_percent(20, 35, 75), 75), 35);
+        assert_eq!(to_percent(5, 5, 5), 0);
+    }
+
     #[test]
     fn a_wide_page_is_turned_a_quarter() {
         // Three across and two down: what was on the left is at the top afterwards.
