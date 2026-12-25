@@ -765,6 +765,11 @@ impl Browser {
         });
         // Menus of the browser's own would open outside the page.
         view.connect_context_menu(|_, _, _, _| true);
+        // The engine would open a window of its own.
+        view.connect_print(move |_, _| {
+            tell(&Event::WantsPrint { tab });
+            true
+        });
         let browser = Rc::downgrade(self);
         view.connect_decide_policy(move |_, decision, kind| {
             let Some(browser) = browser.upgrade() else { return false };

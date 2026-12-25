@@ -102,6 +102,9 @@ pub struct Web {
     pub favourites: Favourites,
     /// When the page was last pressed with the mouse.
     pub pressed_at: Option<std::time::Instant>,
+    /// What the page has been sent since then, by somebody quick or on a slow
+    /// computer. Nothing, once a key such as Enter was pressed as well.
+    pub since_press: Option<String>,
     pub logins: Option<Logins>,
     pub own: crate::pages::shopping::Own,
     /// The start page is on its Shopping side, and what is to be bought there.
@@ -173,6 +176,7 @@ impl Web {
             view: View::Pages,
             favourites,
             pressed_at: None,
+            since_press: None,
             logins: None,
             own: Default::default(),
             shopping: false,
@@ -605,8 +609,15 @@ impl App {
             Event::Typing { tab, place } => {
                 // Only for a box somebody has just pressed, and not one the page chose.
                 let pressed = self.web.pressed_at.is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(1500));
-                if pressed && self.settings.typing.large && self.web.current == Some(tab) && self.web.popup.is_none() {
+                let since = self.web.since_press.take();
+                if let Some(since) = since.filter(|_| pressed && self.settings.typing.large && self.web.current == Some(tab) && self.web.popup.is_none()) {
                     self.web.pressed_at = None;
+                    let mut place = place;
+                    if !since.is_empty() {
+                        // The page may have missed some of it, so it is told again.
+                        place.text = format!("{}{since}", place.before);
+                        self.web.tell(&Command::Put { tab, part: place.id, text: place.text.clone(), enter: false });
+                    }
                     let label = if place.label.is_empty() { "Type here" } else { &place.label };
                     crate::typing::open(ctx, label);
                     let private = self.web.bank.is_some();
@@ -707,6 +718,8 @@ impl App {
             }
             Event::Question { kind, text, start } => self.web.question = Some((kind, text, start)),
             Event::PdfSaved { path, ok, .. } => self.print_page(&path, ok, ctx),
+            Event::WantsPrint { tab } if self.page == companion_core::intent::Page::Internet && self.web.current == Some(tab) && self.printing.is_none() => self.print_web(tab),
+            Event::WantsPrint { .. } => {}
             Event::Copied(text) => {
                 let shape = |text: &str| text.len() >= 20 && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
                 if let Some(popup) = self.web.popup.as_mut().filter(|popup| popup.wants_key && shape(text.trim())) {
@@ -873,6 +886,7 @@ impl App {
                         page.request_focus();
                         self.web.focus(true);
                         self.web.pressed_at = Some(std::time::Instant::now());
+                        self.web.since_press = Some(String::new());
                     }
                     let (x, y) = place(pos);
                     self.web.tell(&Command::Mouse { x, y, what: if pressed { Mouse::Press } else { Mouse::Release } });
@@ -919,8 +933,12 @@ impl App {
         });
         for event in ctx.input(|i| i.events.clone()) {
             match event {
-                egui::Event::Text(text) => self.web.tell(&Command::Type(text)),
-                egui::Event::Ime(egui::ImeEvent::Commit(text)) => self.web.tell(&Command::Type(text)),
+                egui::Event::Text(text) | egui::Event::Ime(egui::ImeEvent::Commit(text)) => {
+                    if let Some(since) = &mut self.web.since_press {
+                        since.push_str(&text);
+                    }
+                    self.web.tell(&Command::Type(text));
+                }
                 egui::Event::Copy => self.web.tell(&Command::Edit("Copy".into())),
                 egui::Event::Cut => self.web.tell(&Command::Edit("Cut".into())),
                 egui::Event::Paste(_) => self.web.tell(&Command::Edit("Paste".into())),
@@ -931,6 +949,9 @@ impl App {
                 egui::Event::Key { key, pressed, modifiers, .. } => {
                     let held = modifiers.ctrl || modifiers.alt;
                     if let Some(name) = key_name(key, held) {
+                        if pressed {
+                            self.web.since_press = None;
+                        }
                         self.web.tell(&Command::Key(Key { name, down: pressed, ctrl: modifiers.ctrl, shift: modifiers.shift, alt: modifiers.alt }));
                     }
                 }
@@ -998,7 +1019,12 @@ impl App {
                 let text = if kind == Question::Leave { "Something you typed on it may not be saved." } else { &text };
                 egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| widgets::ink(ui, &look, text, 20.0, false));
                 if kind == Question::Type {
-                    widgets::wording(ui, &look, "Your answer", &mut typed, 560.0, false);
+                    let field = widgets::wording(ui, &look, "Your answer", &mut typed, 560.0, false);
+                    if new {
+                        field.request_focus();
+                    } else if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        answer = Some(true);
+                    }
                 }
                 let (yes, no) = match kind {
                     Question::Tell => ("OK", None),

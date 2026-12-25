@@ -257,7 +257,7 @@ impl App {
         let id = egui::Id::unique("print window");
         let before = printing.changes;
         let mut press = None;
-        egui::Modal::new(id)
+        let window = egui::Modal::new(id)
             .area(egui::Modal::default_area(id.with("area")).anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0)))
             .frame(Frame::new().fill(look.navigation).stroke(Stroke::new(3.0, look.accent)).corner_radius(14).inner_margin(18))
             .backdrop_color(Color32::from_black_alpha(200))
@@ -283,6 +283,9 @@ impl App {
                     });
                 });
             });
+        if press.is_none() && window.should_close() {
+            press = Some(Press::Cancel);
+        }
         let changed = printing.changes != before;
         match press {
             Some(Press::Turn(sheet)) => {
