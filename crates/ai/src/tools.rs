@@ -23,7 +23,7 @@ pub enum Action {
     LookIn { email: bool, words: String },
 }
 
-const PAGES: [(&str, Page); 15] = [
+const PAGES: [(&str, Page); 16] = [
     ("home", Page::Home),
     ("internet", Page::Internet),
     ("money", Page::Money),
