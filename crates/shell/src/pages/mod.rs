@@ -22,6 +22,7 @@ pub mod player;
 pub mod privacy;
 pub mod scam;
 pub mod settings;
+pub mod shopping;
 pub mod setup;
 pub mod touch;
 pub mod weather;

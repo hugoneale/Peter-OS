@@ -32,7 +32,7 @@ fn site(text: &str) -> Option<String> {
         .then(|| format!("https://{host}{path}"))
 }
 
-fn encode(text: &str) -> String {
+pub(crate) fn encode(text: &str) -> String {
     let mut out = String::new();
     for byte in text.bytes() {
         match byte {

@@ -452,6 +452,15 @@ impl App {
                 self.search_or_open(&topic, ctx);
                 self.say(format!("I am searching the internet for {topic}."));
             }
+            Intent::Shop(Some(shop)) => {
+                self.open_shop(shop, "", ctx);
+                self.say(format!("I am opening {}.", shop.name()));
+            }
+            Intent::Shop(None) => {
+                self.go(Page::Internet, ctx);
+                self.web.shopping = true;
+                self.say("Here are the shops. Type what you would like, then press one.");
+            }
             Intent::Bank => {
                 self.go(Page::Money, ctx);
                 self.say(if self.ledger_open { "Press your bank's name at the top. It opens the bank's own website." } else { "Please type your PIN first. Then press your bank's name at the top." });
@@ -528,7 +537,9 @@ impl App {
         self.chat.open = talking && page == Page::Home;
         self.list_page = 0;
         self.favourite_documents = false;
+        self.close_details();
         self.web.view = View::Pages;
+        self.web.shopping = false;
         self.web.logins = None;
         self.web.ready_to_type = if page == Page::Internet { 3 } else { 0 };
         if page == Page::Money { self.open_money() } else { self.close_money() }
@@ -779,7 +790,7 @@ impl App {
 
     /// Whether something on the screen needs the PIN.
     fn shows_private(&self) -> bool {
-        self.chat.looking.is_some() || matches!(self.page, Page::Money | Page::Email | Page::Settings) || self.web.view != View::Pages || self.page == Page::Scam && self.scam.private
+        self.chat.looking.is_some() || matches!(self.page, Page::Money | Page::Email | Page::Settings) || self.web.view != View::Pages || self.web.own.is_busy() || self.page == Page::Scam && self.scam.private
     }
 
     /// With a PIN, private records lock when they are left, and after a few
@@ -815,6 +826,7 @@ impl App {
             self.scam = Default::default();
         }
         self.close_reader();
+        self.close_details();
         self.vault.lock();
         self.sheets.retain(|sheet| !sheet.is_private());
         self.close_money();

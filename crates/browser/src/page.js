@@ -6,7 +6,8 @@
   const nameBox = (password) => {
     const all = [...(password.form || document).querySelectorAll('input')];
     const before = all.slice(0, all.indexOf(password)).filter((box) => seen(box) && ['text', 'email', 'tel', 'number'].includes(box.type));
-    return before.pop();
+    // A new account may have a telephone number or a second email box in between.
+    return before.findLast((box) => box.type === 'email' || /username|email/.test(box.autocomplete)) || before.pop();
   };
   // ---- Is the page asking whether somebody is a robot? ----
   const CHECKS = /^https:\/\/(www\.google\.com\/recaptcha\/|www\.recaptcha\.net\/|challenges\.cloudflare\.com\/|([\w-]+\.)*(hcaptcha|captcha-delivery|arkoselabs|funcaptcha|px-captcha|geetest)\.com\/|([\w-]+\.)*(px-cloud|perimeterx)\.net\/)/;
@@ -34,13 +35,13 @@
     if (now !== there || (again === true && now)) tell({ box: (there = now) });
     const check = robotCheck();
     if (check !== asked || (again === true && check)) tell({ robot: (asked = check) });
+    lookForForm(again === true);
   };
   let waiting = 0;
   new MutationObserver(() => {
     clearTimeout(waiting);
     waiting = setTimeout(look, 300);
   }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['type', 'style', 'class', 'hidden'] });
-  look();
 
   let last = '';
   const sending = () => {
@@ -57,7 +58,7 @@
   document.addEventListener('keydown', (e) => e.key === 'Enter' && e.target.matches?.('input') && sending(), true);
 
   const put = (box, text) => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, text);
+    Object.getOwnPropertyDescriptor((box.tagName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement).prototype, 'value').set.call(box, text);
     for (const kind of ['input', 'change']) box.dispatchEvent(new Event(kind, { bubbles: true }));
   };
   window.companionFill = (host, user, password) => {
@@ -201,6 +202,153 @@
     if (enter) box.focus();
     return enter ? 'press' : '';
   };
+
+  // ---- Forms for somebody's own details ----
+  const SKIP = /search|card|\bcv[vc]\b|security|sort code|account n|\biban\b|one time|\botp\b|passcode|\bpin\b|captcha|coupon|promo|voucher|gift|recipient|friend|company|organisation|loyalty|quantity|maiden|middle|next of kin|user ?name|nick ?name|screen name|display name|file name/;
+  const OFFICIAL = {
+    'honorific-prefix': 'title', 'given-name': 'first', 'family-name': 'last', name: 'name', email: 'email', tel: 'phone', 'tel-national': 'phone',
+    'street-address': 'address', 'address-line1': 'line1', 'address-line2': 'line2', 'address-level2': 'town', 'address-level1': 'county', 'postal-code': 'postcode',
+    country: 'country', 'country-name': 'country', bday: 'birth', 'bday-day': 'day', 'bday-month': 'month', 'bday-year': 'year',
+  };
+  const WORDED = [
+    ['email', /\be ?mail\b/], ['postcode', /post ?code|postal code|\bzip\b/], ['mobile', /\bmobile\b|\bcell\b/], ['landline', /land ?line|home (tele)?phone|home tel\b/],
+    ['phone', /phone|\btel\b/], ['country', /\bcountry\b/], ['county', /\bcounty\b/], ['town', /\b(town|city)\b/],
+    ['line1', /\baddress( line)? ?(1|one)\b|\bline ?1\b/], ['line2', /\baddress( line)? ?(2|two)\b|\bline ?2\b/], [null, /\baddress( line)? ?[3-9]\b|\bline ?[3-9]\b/],
+    ['house', /\bhouse\b|building|\bflat\b/], ['street', /\bstreet\b|\broad\b/], ['line1', /\baddress\b/], ['title', /\btitle\b|salutation|honorific/],
+    ['first', /\b(first|given) ?name\b|forename|\bf ?name\b/], ['last', /\b(last|family) ?name\b|surname|\bl ?name\b/], ['name', /\bname\b/],
+  ];
+  const spaced = (text) => (text || '').replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/[^A-Za-z0-9]+/g, ' ').toLowerCase().trim();
+  // Drawn where somebody can see it. A box hidden from the user is never filled in.
+  const plain = (box) => {
+    const at = box.getBoundingClientRect();
+    if (at.width < 16 || at.height < 8 || at.right + scrollX <= 0 || at.bottom + scrollY <= 0) return false;
+    for (let up = box; up; up = up.parentElement) {
+      const look = getComputedStyle(up);
+      if (+look.opacity < 0.2 || look.visibility === 'hidden' && up === box || /^inset\((50|100)%|^circle\(0/.test(look.clipPath)) return false;
+    }
+    return true;
+  };
+  const birthPart = (hint) => {
+    const [d, m, y] = [/\b(day|dd)\b/, /\b(month|mm)\b/, /\b(year|yyyy|yy)\b/].map((word) => word.test(hint));
+    return d + m + y !== 1 ? 'birth' : d ? 'day' : m ? 'month' : 'year';
+  };
+  const askOf = (box) => {
+    if (box.disabled || box.readOnly || box.tagName === 'INPUT' && !['text', 'email', 'tel', 'number', 'date'].includes(box.type)) return null;
+    const told = (box.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
+    if (told.some((word) => word.startsWith('cc-') || word === 'one-time-code')) return null;
+    const official = told.map((word) => OFFICIAL[word]).find(Boolean);
+    if (official && Object.hasOwn(OFFICIAL, told.at(-1))) return official;
+    // Some labels go on to explain what happens to the answer.
+    const hint = [box.name, box.id, nameOf(box).slice(0, 60), box.placeholder].map(spaced).join(' ');
+    if (SKIP.test(hint)) return null;
+    if (box.type === 'email') return 'email';
+    if (/birth|\bdob\b/.test(hint)) return box.type === 'date' ? 'birth' : birthPart(hint);
+    if (/\b(day|month|year|dd|mm|yyyy)\b/.test(hint)) {
+      // Only when the boxes together are called a date of birth, and not when a card runs out.
+      const around = box.closest('fieldset, [role=group]');
+      return around && /birth/i.test(around.innerText) ? birthPart(hint) : null;
+    }
+    if (box.type === 'date') return null;
+    const found = WORDED.find(([, words]) => words.test(hint));
+    if (!found) return box.type === 'tel' ? 'phone' : null;
+    return found[0] === 'line1' && box.tagName === 'TEXTAREA' ? 'address' : found[0];
+  };
+  const isNew = (box, asks, count) => {
+    const told = box.autocomplete || '';
+    if (told.includes('current-password')) return false;
+    return told.includes('new-password') || count > 1 || asks > 2 || /\b(new|create|choose|confirm|repeat)\b/.test([box.name, box.id, nameOf(box), box.placeholder].map(spaced).join(' '));
+  };
+  let clicked = null;
+  // The boxes of the form somebody would mean: the one they pressed, or the fullest.
+  const details = () => {
+    if (!window.isSecureContext) return null;
+    const groups = new Map();
+    const group = (box) => groups.get(box.form || document) || groups.set(box.form || document, { boxes: [], secrets: [] }).get(box.form || document);
+    for (const box of document.querySelectorAll('input, select, textarea')) {
+      if (box.type === 'password') {
+        if (seen(box) && plain(box)) group(box).secrets.push(box);
+        continue;
+      }
+      const ask = askOf(box);
+      if (ask && plain(box)) group(box).boxes.push([box, ask]);
+    }
+    let best = null;
+    for (const [form, { boxes, secrets }] of groups) {
+      const count = new Set(boxes.map(([, ask]) => ask).filter((ask) => ask !== 'country')).size;
+      const fresh = secrets.filter((box) => isNew(box, count, secrets.length));
+      const chosen = clicked?.isConnected && (clicked.form || document) === form && boxes.some(([box]) => box === clicked);
+      // One box for an email address is not worth a question until it is pressed.
+      if (!count || !(count > 2 || fresh.length) && (!chosen || secrets.length)) continue;
+      const score = count + fresh.length + (chosen ? 100 : 0);
+      if (!best || score > best.score) best = { score, boxes, fresh };
+    }
+    return best;
+  };
+  const describe = () => {
+    const form = details();
+    if (!form) return null;
+    const most = form.fresh.map((box) => box.maxLength).filter((most) => most > 0);
+    return { asks: [...new Set(form.boxes.map(([, ask]) => ask))], password: form.fresh.length > 0, longest: most.length ? Math.min(...most) : 0 };
+  };
+  let formed = 'null';
+  const lookForForm = (again) => {
+    const form = describe();
+    const now = JSON.stringify(form);
+    if (now !== formed || (again && form)) tell({ form: form || false });
+    formed = now;
+  };
+  document.addEventListener('click', (e) => {
+    if (!e.isTrusted || !['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+    clicked = e.target;
+    setTimeout(lookForForm, 60);
+  }, true);
+
+  const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+  const pick = (box, ask, text) => {
+    if (box.selectedIndex > 0 && box.value) return false;
+    const letters = (words) => words.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const wanted = {
+      month: () => [MONTHS[text - 1], MONTHS[text - 1].slice(0, 3), text, text.padStart(2, '0')],
+      day: () => [text, text.padStart(2, '0')],
+      country: () => ['unitedkingdom', 'uk', 'gb', 'gbr', 'greatbritain'],
+    }[ask]?.() || [letters(text)];
+    const options = [...box.options].filter((option) => !option.disabled);
+    // The words are tried first: a month may be numbered from nought behind them.
+    const option = wanted.map((one) => options.find((option) => letters(option.text) === one)).find(Boolean) || wanted.map((one) => options.find((option) => letters(option.value) === one)).find(Boolean);
+    if (!option) return false;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(box, option.value);
+    for (const kind of ['input', 'change']) box.dispatchEvent(new Event(kind, { bubbles: true }));
+    return true;
+  };
+  window.companionFillForm = (host, answers, password) => {
+    const form = location.host === host && window.isSecureContext && details();
+    let boxes = 0, placed = false;
+    for (const [box, ask] of form ? form.boxes : []) {
+      let text = answers[ask];
+      if (!text) continue;
+      if (box.tagName === 'SELECT') {
+        boxes += pick(box, ask, text);
+        continue;
+      }
+      // What somebody has typed already is left alone.
+      if (box.value) continue;
+      if (ask === 'birth' && box.type !== 'date') {
+        const [year, month, day] = text.split('-');
+        text = `${day}/${month}/${year}`;
+      }
+      if (['day', 'month'].includes(ask)) text = text.padStart(2, '0');
+      if (['phone', 'mobile', 'landline'].includes(ask)) text = text.replace(/[^+0-9]/g, '');
+      if (box.maxLength > 0 && text.length > box.maxLength) continue;
+      put(box, text);
+      boxes += box.value !== '';
+    }
+    for (const box of password && form ? form.fresh : []) {
+      put(box, password);
+      placed ||= box.value === password;
+    }
+    tell({ filled: { boxes, password: placed } });
+  };
+  look();
 
   // ---- Colours for people who need them ----
   const RULES = {

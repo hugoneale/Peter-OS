@@ -90,6 +90,8 @@ pub enum Sheet {
     NameFace,
     /// Speed, words and everything else about what is playing.
     PlayerMore,
+    /// What would go into the form on a website.
+    FillForm,
     /// How a new puzzle should be.
     NewGame(companion_core::games::Kind),
     /// Every clue of the crossword.
@@ -102,7 +104,7 @@ pub enum Sheet {
 impl Sheet {
     /// Closed when private records lock.
     pub fn is_private(self) -> bool {
-        matches!(self, Self::Money | Self::AddBank | Self::FindEmail | Self::EmailFolders | Self::EmailAddresses | Self::EmailMore)
+        matches!(self, Self::Money | Self::AddBank | Self::FindEmail | Self::EmailFolders | Self::EmailAddresses | Self::EmailMore | Self::FillForm)
     }
 }
 
@@ -171,6 +173,7 @@ impl App {
             Sheet::NameFace => ("Who is this?".into(), 860.0),
             Sheet::NewGame(kind) => (format!("A new one: {}", kind.name()), 980.0),
             Sheet::Clues => ("All the clues".into(), 1000.0),
+            Sheet::FillForm => ("Shall I fill this in?".into(), 860.0),
             Sheet::PlayerMore => ("How it plays".into(), 960.0),
             Sheet::NewWork(_) => ("What will you call it?".into(), 700.0),
             Sheet::Work(tools) => (tools.title().into(), 860.0),
@@ -225,6 +228,9 @@ impl App {
                 self.settings.seen_paper = true;
                 self.settings_changed(ctx);
             }
+            if sheet == Sheet::FillForm {
+                self.close_details();
+            }
             if let Sheet::Reminder(id, date) = sheet {
                 self.reminder_seen(id, date, None, false);
             }
@@ -266,6 +272,7 @@ impl App {
             Sheet::JournalDates => self.journal_dates_sheet(ui),
             Sheet::NewGame(kind) => self.new_game_sheet(ui, kind),
             Sheet::Clues => self.clues_sheet(ui),
+            Sheet::FillForm => self.fill_form_sheet(ui),
             Sheet::PlayerMore => self.player_sheet(ui),
             Sheet::Outlets => self.outlets_sheet(ui),
             Sheet::Story => self.story_sheet(ui),
