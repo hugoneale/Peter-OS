@@ -172,7 +172,7 @@ impl Look {
         let index = match page {
             Page::Home | Page::Weather | Page::News | Page::Calendar | Page::People | Page::Hobbies | Page::Player | Page::Games => 0,
             Page::Internet => 1,
-            Page::Money => 2,
+            Page::Money | Page::Map => 2,
             Page::Documents | Page::Spreadsheets | Page::Presentations => 3,
             Page::Photos => 4,
             Page::Email => 5,

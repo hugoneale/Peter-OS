@@ -236,6 +236,30 @@ pub fn names(piece: &Piece, key: Key) -> Vec<Name> {
     all
 }
 
+/// The town, city or village that a spot is in, as well as can be told from where
+/// their names are written.
+pub fn town_at<'a>(pieces: impl IntoIterator<Item = (Key, &'a Piece)>, spot: Spot) -> Option<String> {
+    let mut best: Option<(f64, String)> = None;
+    for (key, piece) in pieces {
+        let Some(layer) = piece.layer("place") else { continue };
+        for feature in &layer.features {
+            // The middle of a city is further from its edges than that of a village.
+            let reach = match layer.words(feature, "class") {
+                Some("city") => 9000.0,
+                Some("town") => 4000.0,
+                Some("village") => 1500.0,
+                _ => continue,
+            };
+            let (Some(at), Some(name)) = (feature.parts.first().and_then(|part| part.first()), called(layer, feature)) else { continue };
+            let far = spot.to(Spot::from_flat(world(key, *at))) / reach;
+            if far < 1.5 && best.as_ref().is_none_or(|(known, _)| far < *known) {
+                best = Some((far, name.to_owned()));
+            }
+        }
+    }
+    best.map(|(_, name)| name)
+}
+
 fn away(a: [f32; 2], b: [f32; 2]) -> f32 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
@@ -281,7 +305,7 @@ pub fn near<'a>(pieces: impl IntoIterator<Item = (Key, &'a Piece)>, spot: Spot, 
     // Things on the edge of a piece are in the next one too, and a bus stop has two sides.
     let mut kept: Vec<(f64, Near)> = Vec::new();
     for (far, one) in found {
-        let again = |known: &Near| known.what == one.what && known.name == one.name && known.spot.to(one.spot) < if one.subject == Subject::Travel && !one.name.is_empty() { 150.0 } else { 3.0 };
+        let again = |known: &Near| known.what == one.what && known.name == one.name && known.spot.to(one.spot) < if one.name.is_empty() { 5.0 } else if one.subject == Subject::Travel { 150.0 } else { 60.0 };
         if !kept.iter().any(|(_, known)| again(known)) {
             kept.push((far, one));
         }

@@ -3,6 +3,7 @@
 //! This is deliberately a small set of plain rules. It is the fallback that
 //! keeps the computer usable offline once a language model is connected.
 
+use crate::map::How;
 use crate::files::{Kind, Search};
 use chrono::{Datelike, Days, Local, NaiveDate, Weekday};
 
@@ -30,6 +31,8 @@ pub enum Page {
     /// Music and films.
     Player,
     Games,
+    /// Places, journeys and notes about them.
+    Map,
 }
 
 /// What may be asked of whatever is playing.
@@ -89,6 +92,8 @@ pub enum Intent {
     Play(Playing),
     /// A puzzle to go on with, or to make.
     Game(crate::games::Kind),
+    /// Somewhere to go to, or only to be shown on the map when nobody said how.
+    Journey(Option<How>, String),
     /// Joining the internet.
     Network,
     ReturnToWindows,
@@ -171,6 +176,9 @@ pub fn understand(text: &str, today: NaiveDate) -> Intent {
     }
     if words.len() <= 8 && (matches!(words[0].as_str(), "call" | "ring" | "phone") || says(&["video call", "please call", "please ring", "talk to my"]) || says(&["ask my helper", "ask for help from", "get help from"])) {
         return Intent::Call(text.to_owned());
+    }
+    if let Some((how, to)) = journey(&words) {
+        return Intent::Journey(how, to);
     }
     if let Some((guide, sought)) = in_a_guide(&words) {
         return Intent::Guide(guide, sought);
@@ -307,6 +315,42 @@ fn playing(words: &[String]) -> Option<Playing> {
     })
 }
 
+/// "Directions to the hospital", "walk to the park" or "where is Whitby on the map".
+fn journey(words: &[String]) -> Option<(Option<How>, String)> {
+    if words.len() > 14 {
+        return None;
+    }
+    let all = words.join(" ");
+    let place = |text: &str| {
+        let text = text.trim_end_matches(" please").trim();
+        text.strip_prefix("the ").or(text.strip_prefix("my ")).unwrap_or(text).to_owned()
+    };
+    let map = |word: &String| word == "map" || word == "maps";
+    if let Some(end) = words.iter().rposition(map).filter(|at| *at > 1 && ["on the", "on a", "on my"].contains(&words[at - 2..*at].join(" ").as_str())) {
+        let sought = words[..end - 2].iter().skip_while(|word| COMMON.contains(&word.as_str()) || word.as_str() == "where's");
+        let sought = sought.cloned().collect::<Vec<_>>().join(" ");
+        return (!sought.is_empty()).then(|| (None, place(&sought)));
+    }
+    let hows = [("drive", How::Drive), ("walk", How::Walk), ("cycle", How::Cycle), ("bus", How::Ride), ("train", How::Ride), ("journey", How::Drive), ("route", How::Drive)];
+    let named = hows.iter().find(|(word, _)| words.iter().any(|said| said == word)).map(|(_, how)| *how);
+    let polite = ["please ", "can you ", "could you ", "i want to ", "i would like to ", "i'd like to ", "give me ", "get me ", "show me ", "find me ", "find "].iter().fold(all.as_str(), |said, start| said.strip_prefix(start).unwrap_or(said));
+    for start in ["plan a ", "plan my ", "plan the "] {
+        if let Some((what, to)) = polite.strip_prefix(start).map(|rest| rest.split_once(" to ").unwrap_or((rest, "")))
+            && hows.iter().any(|(word, _)| what.split(' ').next() == Some(*word))
+        {
+            return Some((named, place(to)));
+        }
+    }
+    let how = named.unwrap_or_default();
+    let starts = ["directions to ", "walk to ", "drive to ", "cycle to ", "how do i get to ", "how can i get to ", "how do i walk to ", "how do i drive to ", "the bus to ", "the train to ", "a bus to ", "a train to "];
+    let to = starts.iter().find_map(|start| polite.strip_prefix(start))?;
+    // "How do I get to my email" is not a journey.
+    let here = page_named(words).is_some() || words.iter().any(|word| FILE_WORDS.contains(&word.as_str()) || WEB_WORDS[..6].contains(&word.as_str()));
+    let to = [" by bus", " by train", " by car", " on foot", " by bicycle"].iter().fold(place(to), |to, end| to.strip_suffix(end).unwrap_or(&to).to_owned());
+    let how = if all.contains(" on foot") { How::Walk } else if all.contains(" by bicycle") { How::Cycle } else { how };
+    (!here && !to.is_empty()).then_some((Some(how), to))
+}
+
 fn page_named(words: &[String]) -> Option<Page> {
     words.iter().find_map(|word| {
         Some(match word.as_str() {
@@ -320,6 +364,7 @@ fn page_named(words: &[String]) -> Option<Page> {
             "weather" | "forecast" | "rain" | "raining" | "sunny" => Page::Weather,
             "calendar" | "diary" | "appointment" | "appointments" | "reminder" | "reminders" | "birthday" | "birthdays" => Page::Calendar,
             "news" | "headlines" => Page::News,
+            "map" | "maps" => Page::Map,
             "hobbies" | "hobby" | "guide" | "guides" | "store" => Page::Hobbies,
             "people" | "family" | "friends" | "helper" | "helpers" => Page::People,
             _ => return None,
@@ -402,6 +447,23 @@ mod tests {
 
     fn find(text: &str, kind: Option<Kind>) -> Intent {
         Intent::Find(Search { text: text.into(), kind, when: None })
+    }
+
+    #[test]
+    fn journeys_and_places_on_the_map() {
+        let go = |how, to: &str| Intent::Journey(how, to.into());
+        assert_eq!(ask("Directions to York Hospital, please"), go(Some(How::Drive), "york hospital"));
+        assert_eq!(ask("How do I get to the railway station by bus?"), go(Some(How::Ride), "railway station"));
+        assert_eq!(ask("I want to walk to the park"), go(Some(How::Walk), "park"));
+        assert_eq!(ask("Plan a walk"), go(Some(How::Walk), ""));
+        assert_eq!(ask("Plan a journey to Leeds"), go(Some(How::Drive), "leeds"));
+        assert_eq!(ask("Where is Whitby on the map?"), go(None, "whitby"));
+        for open in ["Open the map", "map", "Show me a map"] {
+            assert_eq!(ask(open), Intent::Go(Page::Map), "{open}");
+        }
+        for other in ["How do I get to my email", "How do I get to my photos", "What is the best way to grow roses", "Find a website with train times", "Write a letter about the walk to school"] {
+            assert!(!matches!(ask(other), Intent::Journey(..)), "{other}");
+        }
     }
 
     #[test]

@@ -32,6 +32,7 @@ const RECENT: Part = Part { id: "recent", name: "what you were last doing", abou
 const WEATHER: Part = Part { id: "weather", name: "the weather forecast for where you live", about: "Today and the next few days", private: true };
 const CALENDAR: Part = Part { id: "calendar", name: "the next two weeks of your calendar", about: "Appointments, birthdays and medicine in the next two weeks", private: true };
 const GUIDE: Part = Part { id: "guide", name: "the page of the guide you have open", about: "The recipe, plant or other page of a guide that is open now", private: false };
+const MAP: Part = Part { id: "map", name: "the journey you are planning", about: "The journey on the Map screen: its stops, the way and the notes", private: true };
 const NEWS: Part = Part { id: "news", name: "the news headlines", about: "The headlines on the News screen", private: false };
 
 const INSTRUCTIONS: &str = "You are Companion, a calm and friendly assistant on a simple desktop for older people. \
@@ -88,6 +89,9 @@ impl App {
         }
         if !self.days.all.events.is_empty() {
             parts.push(CALENDAR);
+        }
+        if self.page == Page::Map && self.map.atlas.plan.is_ready() {
+            parts.push(MAP);
         }
         if !self.news.kept.stories.is_empty() {
             parts.push(NEWS);
@@ -178,7 +182,7 @@ impl App {
         let text = match id {
             "screens" => "Home: ask for help. SafeSerf: look on the internet. My Money: write down spending and set a budget. \
                 Documents: write letters, and open documents, spreadsheets and slides. Pictures: see photographs. Email: open email. \
-                My Files: find anything saved. Weather: the forecast and a weather journal. News: headlines. Calendar: appointments, birthdays and reminders. Music and films: play music and films from this computer. Games: sudoku, crosswords, word searches, jumbled words and matching pairs. Hobbies: guides to plants, cooking, technology and entertainment. Help: short lessons. Settings: writing size, colours, voice, AI, PIN and starting up. \
+                My Files: find anything saved. Weather: the forecast and a weather journal. News: headlines. Calendar: appointments, birthdays and reminders. Music and films: play music and films from this computer. Games: sudoku, crosswords, word searches, jumbled words and matching pairs. Map: look at a map, plan a drive, a walk or a journey by bus or train, and keep notes about places. Hobbies: guides to plants, cooking, technology and entertainment. Help: short lessons. Settings: writing size, colours, voice, AI, PIN and starting up. \
                 Turn off: turns the computer off, after asking. Normal Desktop: leaves this program, after asking."
                 .to_owned(),
             "letter" => self.letter.as_ref()?.text().to_owned(),
@@ -199,6 +203,7 @@ impl App {
             }
             "calendar" => self.days.all.coming(crate::calendar::now(), 14, 40).iter().map(|(date, event)| format!("{}: {}", date.format("%A %-d %B"), event.line())).collect::<Vec<_>>().join("\n"),
             "news" => self.news.kept.stories.iter().take(20).map(|story| format!("{}: {}", story.outlet.name(), story.headline)).collect::<Vec<_>>().join("\n"),
+            "map" => self.map.atlas.plan.said(),
             "guide" => {
                 let entry = self.guide_entry()?;
                 format!("{}\n{}", entry.name, entry.words(self.guides.people))

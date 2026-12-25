@@ -455,6 +455,52 @@ some kinds of film. If one won't play, a helper can follow Fedora's own guide:
 https://docs.fedoraproject.org/en-US/quick-docs/installing-plugins-for-playing-movies-and-music/
 On Windows this is not ready yet, and music and films open in the usual program.
 
+## Map
+
+**Map** is in the list on the left. The map itself is OpenStreetMap, the free map
+that people all over the world keep up to date.
+
+- **Look round.** Drag the map, turn the wheel, or press + and −. With the
+  keyboard, the arrows move it, plus and minus come closer and go further away,
+  and Enter chooses what is in the middle. The name of that place is read out.
+- **Plan.** Choose Drive, Walk, Cycle, Bus or train, or Draw my own, then where
+  from and where to. Stops can be added, changed, moved and taken out. A drive, a
+  walk or a bicycle ride is worked out along the roads and paths, with how far
+  and how long it is, one large step at a time, read aloud or printed.
+- **Bus or train.** Times change every day, so they are looked up on Google Maps,
+  Traveline or National Rail in SafeSerf. Google is told only where the journey
+  starts and ends. The times can be written in the note of the journey.
+- **Draw my own.** Each press on the map goes on with the line, and its length is
+  measured. It suits a walk across fields that no route planner knows.
+- **Saved.** Any place can be kept with a name and a note: home, friends, the
+  doctor, or a memory. Whole journeys are kept in the same list.
+- **Near.** Toilets, benches, buses, chemists, cafés, parking and history within
+  half a mile of the middle of the map.
+- **History.** The places and journeys the user has said they went to, by day. The
+  computer does not know where it is, so nothing is written down by itself.
+
+It is for planning before leaving. It does not follow the user, and it knows
+nothing of traffic or closed roads.
+
+"Directions to the hospital", "plan a walk to the park" and "where is Whitby on
+the map" can be said or typed anywhere.
+
+What leaves this computer: which parts of the map are looked at goes to
+OpenFreeMap. The places of a journey go to FOSSGIS, who run OpenStreetMap's route
+planner. The words of a search go to OpenStreetMap, only when Search is pressed
+and only when they are not known here. None of them is told the user's name. Notes
+stay on this computer, in `map.json`, which is in the backup and is not locked by
+the PIN. Parts of the map already looked at are kept for a month, at most 300 MB,
+so they work without the internet.
+
+`companion-desktop --check-map` asks each of the three services one question and says
+whether it answers.
+
+**Before this is sold.** The route planner and the search are run by volunteers for
+light use: about one question a second for everybody together. OpenFreeMap allows
+any use. With many users, the addresses at the top of `crates/feeds/src/maps.rs`
+must point to a paid service or one of our own.
+
 ## Games
 
 **Games** on Home makes a new puzzle in a moment:
@@ -511,7 +557,8 @@ Needs Rust 1.95 or newer (`rustc --version`). Use rustup if Fedora's is older.
 | `crates/platform` | The only code that talks to Fedora or Windows. Each function does one named thing; there is no general "run a command". |
 | `crates/voice` | The realistic voice, hearing, and their download. Linux only so far. |
 | `crates/ai` | AI services, keys, sign-in, and the complete list of actions an AI may ask for. |
-| `crates/feeds` | The weather forecast and the news headlines. |
+| `crates/feeds` | The weather forecast, the news headlines, and what the map asks for. |
+| `crates/map` | Reads and draws pieces of the map. No screen or internet. |
 | `crates/browser` | SafeSerf's page engine, a separate program. Linux only so far. |
 | `crates/shell` | The screens and the controls. |
 | `packaging` | The Fedora package. |

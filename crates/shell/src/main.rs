@@ -18,6 +18,7 @@ mod games;
 mod guides;
 mod layout;
 mod links;
+mod map;
 mod needs;
 mod office;
 mod pages;
@@ -66,6 +67,15 @@ fn main() -> ExitCode {
     if has("--check-email") {
         for (company, server, answers) in companion_mail::reachable() {
             println!("{} {company:<14} {server}", if answers { "answers  " } else { "NO ANSWER" });
+        }
+        return ExitCode::SUCCESS;
+    }
+    if has("--check-map") {
+        for (service, answer) in companion_feeds::maps::reachable() {
+            match answer {
+                Ok(found) => println!("answers   {service:<20} {found}"),
+                Err(why) => println!("NO ANSWER {service:<20} {why}"),
+            }
         }
         return ExitCode::SUCCESS;
     }

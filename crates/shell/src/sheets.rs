@@ -89,6 +89,20 @@ pub enum Sheet {
     /// Every clue of the crossword.
     Clues,
     NewWork(companion_core::office::Sort),
+    /// Looking for a place on the map.
+    MapFind,
+    /// What can be done with the spot that was pressed.
+    MapSpot,
+    /// What the user writes about a place.
+    MapMark,
+    /// One stop of the journey, by its place in it.
+    MapStop(usize),
+    /// Keeping a journey, with notes and the days it was made.
+    MapJourney,
+    /// One step of the way at a time.
+    MapSteps,
+    /// Where the times of buses and trains are.
+    MapTimes,
     /// More that can be done to the document that is open.
     Work(crate::pages::office::Tools),
 }
@@ -163,6 +177,13 @@ impl App {
             Sheet::NewGame(kind) => (format!("A new one: {}", kind.name()), 980.0),
             Sheet::Clues => ("All the clues".into(), 1000.0),
             Sheet::PlayerMore => ("How it plays".into(), 960.0),
+            Sheet::MapFind => (self.map_find_title().into(), 860.0),
+            Sheet::MapSpot => (self.map.chosen.as_ref().map_or_else(String::new, |place| companion_core::map::short(&place.name).to_owned()), 860.0),
+            Sheet::MapMark => (if self.map.form.id == 0 { "Keep this place".into() } else { "About this place".into() }, 960.0),
+            Sheet::MapStop(index) => (self.map.atlas.plan.stops.get(index).map_or_else(String::new, |stop| companion_core::map::short(&stop.name).to_owned()), 760.0),
+            Sheet::MapJourney => ("Keep this journey".into(), 960.0),
+            Sheet::MapSteps => (self.map.atlas.plan.title(), 860.0),
+            Sheet::MapTimes => ("Times of buses and trains".into(), 860.0),
             Sheet::NewWork(_) => ("What will you call it?".into(), 700.0),
             Sheet::Work(tools) => (tools.title().into(), 860.0),
             Sheet::EmailFolders => ("All your folders".into(), 900.0),
@@ -272,6 +293,13 @@ impl App {
             Sheet::NameFolder => self.name_folder_sheet(ui),
             Sheet::Faces => self.faces_sheet(ui),
             Sheet::NameFace => self.name_face_sheet(ui),
+            Sheet::MapFind => self.map_find_sheet(ui),
+            Sheet::MapSpot => self.map_spot_sheet(ui),
+            Sheet::MapMark => self.map_mark_sheet(ui),
+            Sheet::MapStop(index) => self.map_stop_sheet(ui, index),
+            Sheet::MapJourney => self.map_journey_sheet(ui),
+            Sheet::MapSteps => self.map_steps_sheet(ui),
+            Sheet::MapTimes => self.map_times_sheet(ui),
             Sheet::NewWork(sort) => self.new_work_sheet(ui, sort),
             Sheet::Work(tools) => self.work_sheet(ui, tools),
             Sheet::Reminder(id, date) => self.reminder_sheet(ui, id, date),

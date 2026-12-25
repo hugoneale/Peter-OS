@@ -101,7 +101,7 @@ fn record_files(records: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(records).into_iter().flatten().flatten().map(|entry| entry.path());
     let wanted = |path: &PathBuf| {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        ["vault.json", "favourites.json", "dictionary.json", "weather-journal.json", "calendar.json", "people.json", "guides.json"].contains(&name.as_ref()) || name.ends_with("-locked.json")
+        ["vault.json", "favourites.json", "dictionary.json", "weather-journal.json", "calendar.json", "people.json", "guides.json", "map.json"].contains(&name.as_ref()) || name.ends_with("-locked.json")
     };
     entries.filter(wanted).collect()
 }

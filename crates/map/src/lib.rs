@@ -8,7 +8,7 @@ mod names;
 mod piece;
 
 pub use draw::{Colours, draw};
-pub use names::{Class, Name, Near, Subject, names, near, road_at};
+pub use names::{Class, Name, Near, Subject, names, near, road_at, town_at};
 pub use piece::{Piece, open};
 
 /// The closest pieces there are. Closer than this, a part of one is drawn larger.

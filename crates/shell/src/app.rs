@@ -120,6 +120,7 @@ pub struct App {
     pub weather: Weather,
     pub news: News,
     pub days: Days,
+    pub map: crate::map::Map,
     pub circle: crate::people::Circle,
     /// What is known about the user's own files.
     pub recall: crate::recall::Recall,
@@ -241,6 +242,7 @@ impl App {
             weather: Weather::new(&store),
             news: News::new(&store),
             days: Days::new(&store),
+            map: crate::map::Map::new(&store, data.join("map-pieces")),
             circle: crate::people::Circle::new(&store, data.join("calls")),
             guides: crate::guides::Guides::new(&store, data.join("shows")),
             around: crate::around::Around::new(web),
@@ -412,6 +414,7 @@ impl App {
             Intent::Sound(sound) => self.change_sound(sound),
             Intent::Play(playing) => self.told_to_play(&playing, ctx),
             Intent::Game(kind) => self.open_game(kind, ctx),
+            Intent::Journey(how, to) => self.plan_journey(how, &to, ctx),
             Intent::Network => {
                 self.open_settings(crate::pages::settings::Part::Around, ctx);
                 self.look_for_networks(ctx);
@@ -469,6 +472,7 @@ impl App {
         self.close_reader();
         self.leave_player();
         self.close_game();
+        self.leave_map();
         if page == Page::Player {
             self.player.open = self.player.on.as_ref().is_some_and(|on| !on.ended && on.trouble.is_none());
         }
@@ -861,6 +865,7 @@ impl App {
         self.calendar_work(ctx);
         self.around_work(ctx);
         self.people_work(ctx);
+        self.map_work(ctx);
         self.guides_work();
         self.recall_work();
         self.chat_work(ctx);
@@ -1113,6 +1118,7 @@ impl App {
                     Page::Hobbies => self.hobbies_page(ui),
                     Page::Player => self.player_page(ui),
                     Page::Games => self.games_page(ui),
+                    Page::Map => self.map_page(ui),
                 }
             });
             #[cfg(test)]
@@ -1204,7 +1210,7 @@ impl App {
             let ctx = ui.ctx().clone();
             self.open_companion(roomy, &ctx);
         }
-        let height = ((ui.available_height() - 24.0) / 11.0 - 4.0).clamp(34.0, 52.0);
+        let height = ((ui.available_height() - 24.0) / 12.0 - 4.0).clamp(34.0, 52.0);
         for (icon, page) in PLACES {
             self.place(ui, icon, page, height);
         }
@@ -1650,11 +1656,12 @@ impl eframe::App for App {
         self.save_letter();
         self.save_work();
         self.save_draft();
+        self.leave_map();
     }
 }
 
 /// The list on the left, in the order it never changes from.
-pub const PLACES: [(Icon, Page); 9] = [
+pub const PLACES: [(Icon, Page); 10] = [
     (Icon::Home, Page::Home),
     (Icon::Globe, Page::Internet),
     (Icon::Money, Page::Money),
@@ -1662,6 +1669,7 @@ pub const PLACES: [(Icon, Page); 9] = [
     (Icon::Photo, Page::Photos),
     (Icon::Mail, Page::Email),
     (Icon::Folder, Page::Files),
+    (Icon::Map, Page::Map),
     (Icon::Help, Page::Help),
     (Icon::Settings, Page::Settings),
 ];
@@ -1693,6 +1701,7 @@ pub fn page_name(page: Page) -> &'static str {
         Page::Hobbies => "Hobbies",
         Page::Player => "Music and films",
         Page::Games => "Games",
+        Page::Map => "Map",
     }
 }
 

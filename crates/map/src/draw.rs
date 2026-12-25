@@ -172,7 +172,9 @@ impl Canvas<'_> {
                     let these = |ramps: bool| {
                         move |layer: &Layer, feature: &Feature| {
                             let ramp = layer.number(feature, "ramp") == Some(1.0) && !names.contains(&"path");
-                            ramp == ramps && (layer.words(feature, "brunnel") == Some("bridge")) == bridges && layer.words(feature, "class").is_some_and(|class| names.contains(&class))
+                            // A street for people on foot is still a street.
+                            let class = if layer.words(feature, "subclass") == Some("pedestrian") { Some("service") } else { layer.words(feature, "class") };
+                            ramp == ramps && (layer.words(feature, "brunnel") == Some("bridge")) == bridges && class.is_some_and(|class| names.contains(&class))
                         }
                     };
                     self.lines("transportation", fill, width, road.dash, these(false));
@@ -195,13 +197,19 @@ impl Canvas<'_> {
         if z < 9 {
             return;
         }
-        let which = |layer: &Layer, feature: &Feature| {
-            let siding = layer.words(feature, "service").is_some();
-            layer.words(feature, "class").is_some_and(|class| ["rail", "transit"].contains(&class)) && layer.words(feature, "brunnel") != Some("tunnel") && (layer.words(feature, "brunnel") == Some("bridge")) == bridges && (!siding || z > 14)
+        let which = |kind: &'static str| {
+            move |layer: &Layer, feature: &Feature| {
+                let siding = layer.words(feature, "service").is_some();
+                layer.words(feature, "class") == Some(kind) && layer.words(feature, "brunnel") != Some("tunnel") && (layer.words(feature, "brunnel") == Some("bridge")) == bridges && (!siding || z > 14)
+            }
         };
-        self.lines("transportation", colours.rail, if z > 13 { 2.0 } else { 1.2 }, None, which);
+        self.lines("transportation", colours.rail, if z > 13 { 2.0 } else { 1.2 }, None, which("rail"));
         if z > 12 {
-            self.lines("transportation", colours.rail, if z > 14 { 7.0 } else { 5.0 }, Some([1.6, 9.0]), which);
+            self.lines("transportation", colours.rail, if z > 14 { 7.0 } else { 4.5 }, Some([1.6, 9.0]), which("rail"));
+        }
+        // Trams run along streets, so they are only a thin line.
+        if z > 12 {
+            self.lines("transportation", colours.rail, 1.1, None, which("transit"));
         }
     }
 }
