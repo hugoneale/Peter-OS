@@ -227,6 +227,20 @@ on this computer, without any AI service:
 * "How much have I spent on food?" and "Did I get an email from the surgery?" ask before
   looking, every time, and lock again afterwards. Email and money are never part of what is learnt.
 
+**One search for everything.** Type anything else, such as "energy", "teeth" or
+"daughter", and Home lists what suits: files and what is inside them, people, the
+calendar, the weather journal, favourite websites, guides you added, puzzles, lessons,
+settings and Companion's own screens. It goes by meaning, so "power bill" finds
+"Electricity bill March" and "wallpaper" finds the background setting. Words that are only
+begun, or spelt wrong, still work. A document opens beside the list with the place marked.
+My Files does the same with what is typed there.
+
+No AI service is needed or asked. Nothing new is kept for it: it looks at what is there at
+that moment. **Email and money stay locked.** Under the list are "Look in my email" and
+"Look in my money", which ask first and lock again, "Search the internet", and "Ask"
+with the name of your AI if one is connected. Names, places, days and relations only match
+themselves, so Linda is never an answer to Susan.
+
 What is learnt from documents and faces is worked out in the background, at half speed,
 and kept encrypted in Companion's own folder. The key is beside it, so it is as private as
 the documents themselves. **Settings, Privacy and PIN** switches each part off or forgets it all.
@@ -304,7 +318,8 @@ make a large print copy.
 ## My Files
 
 The kinds are down the side, each with how many there are: everything, documents,
-pictures, music, films and downloads. Typing a word looks in all of them.
+pictures, music, films and downloads. Typing a word looks in all of them,
+by name, by meaning and by what is inside documents.
 
 ## Connected devices and backups
 

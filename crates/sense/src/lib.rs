@@ -2,5 +2,6 @@
 
 pub mod ask;
 pub mod faces;
+pub mod find;
 pub mod index;
 pub mod meaning;

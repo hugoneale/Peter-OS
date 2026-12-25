@@ -121,7 +121,8 @@ pub fn for_files(typed: &str, files: &[Item], before: &Before) -> Vec<Hint> {
 /// What can be asked for at Home, in the words that are understood.
 const REQUESTS: [&str; 8] = ["Write a letter", "What was I doing?", "How much have I spent this month?", "Make the writing bigger", "Make the writing smaller", "What time is it?", "Turn off the computer", "Go to the normal desktop"];
 
-pub fn for_home(typed: &str, files: &[Item], before: &Before) -> Vec<Hint> {
+/// `names` are of people and of what is in the calendar, each with a few words about it.
+pub fn for_home(typed: &str, files: &[Item], before: &Before, names: &[(Icon, String, String)]) -> Vec<Hint> {
     let mut list = Vec::new();
     let earlier = before.searches(Where::Home, typed, Utc::now());
     for text in earlier.iter().take(if typed.trim().is_empty() { 3 } else { 1 }) {
@@ -132,6 +133,9 @@ pub fn for_home(typed: &str, files: &[Item], before: &Before) -> Vec<Hint> {
     }
     for (icon, page) in PLACES.iter().chain(&MORE).filter(|(_, page)| fits(page_name(*page), typed) || fits(&format!("Open {}", page_name(*page)), typed)).take(2) {
         put(&mut list, Hint::new(*icon, format!("Open {}", page_name(*page)), ""));
+    }
+    for (icon, name, about) in names.iter().filter(|(_, name, _)| fits(name, typed)).take(2) {
+        put(&mut list, Hint::new(*icon, name, about));
     }
     for hint in for_files(typed, files, before).into_iter().take(2) {
         put(&mut list, hint);

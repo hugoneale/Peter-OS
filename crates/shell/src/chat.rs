@@ -5,6 +5,7 @@
 use crate::{
     app::{App, Dialog},
     devices,
+    find::Thing,
     reader::{self, Reader},
 };
 use chrono::{Datelike, NaiveDate};
@@ -17,6 +18,7 @@ use companion_core::{
 };
 use companion_sense::{
     ask::{self, Ask, Who},
+    find::{LEAST, Wanted},
     index::{Found, telling},
     meaning,
 };
@@ -43,6 +45,8 @@ pub struct Looking {
     call: Option<Call>,
     /// The search has been sent to each mailbox.
     asked: bool,
+    /// Emails that were in the list already and mean the same.
+    near: Vec<(i64, Line)>,
 }
 
 impl Looking {
@@ -68,6 +72,8 @@ pub enum Shown {
     #[default]
     Nothing,
     Photos { title: String, items: Vec<Item> },
+    /// What was found of everything the user has, which is in `found`.
+    Found,
     Paper(Box<Reader>),
     Plan(Plan),
     Lines { title: String, lines: Vec<Line>, page: Page },
@@ -92,6 +98,9 @@ pub struct Chat {
     pub unsure: Option<String>,
     /// The box for typing in is ready at once.
     pub type_now: bool,
+    /// What the last search found, to go back to, and what was looked for.
+    pub found: Vec<Thing>,
+    pub sought: String,
     /// How many pages back in what was said.
     pub back: usize,
 }
@@ -144,8 +153,13 @@ fn time_said((from, to): (NaiveDate, NaiveDate)) -> String {
     }
 }
 
+fn email_line(glance: &companion_mail::Glance) -> (i64, Line) {
+    let when = glance.date.and_then(|date| chrono::DateTime::from_timestamp(date, 0)).map(|date| date.with_timezone(&chrono::Local).format("%A %-d %B %Y").to_string()).unwrap_or_default();
+    (glance.date.unwrap_or_default(), Line { title: glance.subject.clone(), about: format!("From {}, {when}", glance.from.shown()) })
+}
+
 /// The line that answers best.
-fn best_line(text: &str, question: &str) -> String {
+pub fn best_line(text: &str, question: &str) -> String {
     let wanted = telling(question);
     let sense = meaning::meaning(question);
     let score = |line: &str| {
@@ -169,6 +183,7 @@ impl App {
     /// Whatever was typed or said on Home.
     pub fn ask_on_home(&mut self, text: &str) {
         (self.chat.meeting, self.chat.unsure) = (false, None);
+        self.chat.found.clear();
         self.chat.add(true, text);
     }
 
@@ -196,7 +211,7 @@ impl App {
         true
     }
 
-    fn still_learning(&self) -> &'static str {
+    pub fn still_learning(&self) -> &'static str {
         if self.recall.left() > 0 { " I am still looking through your files, so there may be more later." } else { "" }
     }
 
@@ -337,7 +352,7 @@ impl App {
 
     // ---- Documents ----------------------------------------------------------
 
-    fn show_paper(&mut self, path: &std::path::Path, page: usize, mark: &str, ctx: &Context) {
+    pub fn show_paper(&mut self, path: &std::path::Path, page: usize, mark: &str, ctx: &Context) {
         if reader::can_show(path) {
             let paper = Reader::beside(path, page, mark, &self.scratch, ctx);
             self.chat.show(Shown::Paper(Box::new(paper)));
@@ -418,7 +433,7 @@ impl App {
     // ---- Email and money ----------------------------------------------------
 
     pub fn may_look(&mut self, place: Private, about: String, call: Option<Call>, _: &Context) {
-        self.chat.looking = Some(Looking { place, about, call, asked: false });
+        self.chat.looking = Some(Looking { place, about, call, asked: false, near: Vec::new() });
         self.ask_first(Dialog::LookIn(place));
     }
 
@@ -467,17 +482,13 @@ impl App {
     fn look_in_money(&mut self, ctx: &Context) {
         let Some(looking) = self.chat.looking.take() else { return };
         let ledger = self.vault.load::<Ledger>("money").map(|(ledger, _)| ledger).unwrap_or_default();
-        let wanted = telling(&looking.about);
-        let sense = meaning::meaning(&looking.about);
+        let mut wanted = Wanted::new(&looking.about);
         let since = today() - chrono::Days::new(365);
         let mut entries: Vec<_> = ledger
             .entries
             .iter()
             .filter(|entry| entry.date > since && entry.direction == Direction::Out)
-            .filter(|entry| {
-                let words = format!("{} {}", entry.what, entry.kind()).to_lowercase();
-                wanted.iter().any(|word| words.contains(word.trim_end_matches('s'))) || meaning::likeness(&sense, &meaning::meaning(&words)) > 0.6
-            })
+            .filter(|entry| wanted.suits(&entry.what, entry.kind()) >= LEAST)
             .collect();
         entries.sort_by_key(|entry| std::cmp::Reverse(entry.date));
         let total: i64 = entries.iter().map(|entry| entry.pence).sum();
@@ -505,6 +516,10 @@ impl App {
         let Some(looking) = &mut self.chat.looking else { return };
         if !looking.asked {
             looking.asked = true;
+            // The mailbox only finds the same word, so what means the same is found here.
+            let mut wanted = Wanted::new(&looking.about);
+            let listed = self.email.boxes.iter().filter_map(|mailbox| mailbox.list.as_ref()).flat_map(|list| &list.glances);
+            looking.near = listed.filter(|glance| wanted.suits(&glance.subject, glance.from.shown()) >= LEAST).map(email_line).collect();
             // The word that says most, because every word has to be in the email.
             let word = telling(&looking.about).into_iter().max_by(|a, b| meaning::weight(a).total_cmp(&meaning::weight(b))).unwrap_or_else(|| looking.about.clone());
             self.email.shown = None;
@@ -516,10 +531,11 @@ impl App {
         if self.email.boxes.iter().any(waiting) {
             return ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
-        let mut found: Vec<(i64, Line)> = Vec::new();
-        for glance in self.email.boxes.iter().filter_map(|mailbox| mailbox.list.as_ref()).flat_map(|list| &list.glances) {
-            let when = glance.date.and_then(|date| chrono::DateTime::from_timestamp(date, 0)).map(|date| date.with_timezone(&chrono::Local).format("%A %-d %B %Y").to_string()).unwrap_or_default();
-            found.push((glance.date.unwrap_or_default(), Line { title: glance.subject.clone(), about: format!("From {}, {when}", glance.from.shown()) }));
+        let mut found: Vec<(i64, Line)> = self.email.boxes.iter().filter_map(|mailbox| mailbox.list.as_ref()).flat_map(|list| &list.glances).map(email_line).collect();
+        for near in std::mem::take(&mut looking.near) {
+            if !found.iter().any(|(date, line)| *date == near.0 && line.title == near.1.title) {
+                found.push(near);
+            }
         }
         found.sort_by_key(|(date, _)| std::cmp::Reverse(*date));
         self.found_in_email(found.into_iter().map(|(_, line)| line).take(12).collect(), ctx);

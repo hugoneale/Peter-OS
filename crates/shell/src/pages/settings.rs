@@ -29,7 +29,7 @@ pub enum Part {
 }
 
 impl Part {
-    const ALL: [(Self, Icon, &str, &str); 10] = [
+    pub const ALL: [(Self, Icon, &str, &str); 10] = [
         (Self::Reading, Icon::Eye, "Size and reading", "Bigger writing, clearer letters, your name"),
         (Self::Looks, Icon::Palette, "Colours and pictures", "Theme, background and menu colours"),
         (Self::Needs, Icon::Help, "Seeing, moving and reading", "Shaky hands, a bigger pointer, hearing what I point at"),
