@@ -16,7 +16,7 @@ use egui_kittest::{
 use std::{fs, path::Path, time::Duration};
 
 const PLACES: [&str; 11] = [
-    "Home", "SafeSerf", "My Money", "Documents", "Pictures", "Email", "My Files", "Help", "Settings",
+    "Home", "Internet", "My Money", "Documents", "Pictures", "Email", "My Files", "Help", "Settings",
     companion_platform::LEAVE_BUTTON, "Turn off",
 ];
 
@@ -303,12 +303,12 @@ fn the_ai_must_ask_before_it_reads_a_letter() {
 fn favourites_can_be_taken_out_and_stay_out() {
     let computer = Computer::new(ready());
     let mut harness = computer.open();
-    press(&mut harness, "SafeSerf");
+    press(&mut harness, "Internet");
     harness.get_by_label_contains("NHS, favourite");
     press(&mut harness, "Remove NHS");
     drop(harness);
     let mut harness = computer.open();
-    press(&mut harness, "SafeSerf");
+    press(&mut harness, "Internet");
     assert!(harness.query_by_label_contains("NHS, favourite").is_none());
     harness.get_by_label_contains("GOV.UK, favourite");
 }
@@ -326,7 +326,7 @@ fn a_robot_check_that_keeps_coming_back_gets_help_only_if_the_user_says_so() {
     const ALLOW: &str = "Let it remember me here";
     let computer = Computer::new(ready());
     let mut harness = computer.open();
-    press(&mut harness, "SafeSerf");
+    press(&mut harness, "Internet");
     // One check is ordinary, and nothing is said about it.
     robot_check(harness.state_mut(), RobotCheck::Inside, 1);
     harness.run_steps(3);
@@ -351,7 +351,7 @@ fn a_robot_check_that_keeps_coming_back_gets_help_only_if_the_user_says_so() {
     settle(&mut harness);
     drop(harness);
     let mut harness = computer.open();
-    press(&mut harness, "SafeSerf");
+    press(&mut harness, "Internet");
     press(&mut harness, "Stop on shop.test");
     assert!(harness.state().settings.robot_checks.is_empty());
 }
@@ -360,7 +360,7 @@ fn a_robot_check_that_keeps_coming_back_gets_help_only_if_the_user_says_so() {
 fn private_web_pages_need_a_yes_and_no_page_is_offered_when_turned_off() {
     let computer = Computer::new(ready());
     let mut harness = computer.open();
-    press(&mut harness, "SafeSerf");
+    press(&mut harness, "Internet");
     let mut show = |address: &str, private: bool| {
         let app = harness.state_mut();
         app.web.pages = vec![crate::web::Page { tab: 1, address: address.into(), title: "Secret title".into(), private, ..Default::default() }];
@@ -681,7 +681,7 @@ fn pictures_of_every_screen() {
 fn a_new_tab_keeps_what_is_typed_in_its_search_box() {
     let computer = Computer::new(ready());
     let mut harness = computer.open();
-    press(&mut harness, "SafeSerf");
+    press(&mut harness, "Internet");
     let app = harness.state_mut();
     app.web.pages = vec![crate::web::Page { tab: 1, address: "https://example.com/".into(), ..Default::default() }, crate::web::Page { tab: 3, ..Default::default() }];
     app.web.current = Some(1);
@@ -3295,7 +3295,7 @@ fn a_letter_that_cannot_be_saved_is_not_lost() {
     h.event(egui::Event::Text("The gate is broken.".into()));
     settle(&mut h);
     let ours = |h: &Harness<'_, App>| h.state().letter.as_ref().is_some_and(|letter| letter.text().contains("The gate is broken."));
-    for place in ["SafeSerf", "My Files", "Documents"] {
+    for place in ["Internet", "My Files", "Documents"] {
         press(&mut h, place);
         settle(&mut h);
         assert!(ours(&h), "{place}");

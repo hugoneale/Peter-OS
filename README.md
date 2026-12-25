@@ -43,7 +43,7 @@ reads the page aloud, and **Escape** closes a pop-up.
 The AI companies are shown by name, first letter and a colour. Their logos are
 not used, because that needs each company's permission.
 
-## SafeSerf
+## Internet (SafeSerf)
 
 Our own web browser, drawn by Companion itself. Pages, scroll bars, lists and
 questions are all part of the Companion window, whatever browser or settings the
@@ -58,8 +58,8 @@ window of its own, so a bad page cannot take the desktop down with it.
   asks again and again, a line above the page offers to let the check remember the
   user with a cookie, on that website only, or to open the page in Chrome (or, without
   Chrome, in the browser that the computer has). Cookies
-  of advertisers stay blocked there. The SafeSerf start page can take it back.
-  Some checks may still refuse SafeSerf, because websites decide for themselves.
+  of advertisers stay blocked there. The first page of Internet can take it back.
+  Some checks may still refuse it, because websites decide for themselves.
 - Always asks for the protected version of a site. A link to one without it opens
   only after a warning. A site with a faulty certificate cannot be opened.
 - Stops at addresses that imitate well-known names, and warns about pages that
@@ -120,7 +120,7 @@ address, checks that both reading and sending work, and only then keeps it.
   and unfinished emails are kept encrypted as well.
 - With a PIN, leaving Email locks it, so it stops looking until you come back.
 - Pictures from the internet are never fetched, so senders can't tell it was opened.
-  Links say where they really go, and open in SafeSerf after a question.
+  Links say where they really go, and open in Internet after a question.
 - Signs of a scam are listed at the top. **No signs does not mean an email is safe.**
 - `companion-desktop --check-email` says which email companies this computer can
   reach. It signs in to nothing.
@@ -141,7 +141,7 @@ To let people sign in on Google's and Microsoft's own pages, see
 
 ## Is this a scam?
 
-In Help, in every email, on warnings in SafeSerf, or by asking for it. It looks for
+In Help, in every email, on warnings in Internet, or by asking for it. It looks for
 common tricks on this computer, without AI, and says what to do next. It never says
 that something is safe. Nothing typed there is kept.
 
@@ -175,7 +175,7 @@ Print gives a proper table. In very large print it becomes a list.
 
 **News** shows headlines and short summaries from BBC News, The Guardian,
 Sky News and The Independent, whichever you choose. The full story opens on
-their own website in SafeSerf. Their terms allow this for personal use only.
+their own website in Internet. Their terms allow this for personal use only.
 
 ## Calendar and reminders
 
@@ -402,7 +402,7 @@ Settings, **Seeing, moving and reading**, has help that works on every screen:
 - **Size of the pointer**, up to three times as large.
 - **Colours of websites**: stronger, or light on dark.
 
-In SafeSerf, **Words** shows only the words of a page, in your own letters and
+In Internet, **Words** shows only the words of a page, in your own letters and
 size, with its links as buttons. Screen readers such as Orca are told what is on a
 web page: its headings, links, buttons and boxes. What is in a password box is never
 read out or passed on.

@@ -157,7 +157,7 @@ impl App {
         self.close_sheets(ctx);
         if !needs_whole_screen(&entry) || !platform::can_call() {
             self.visit(&entry.web, ctx);
-            return self.say(if needs_whole_screen(&entry) { "This has opened in SafeSerf. Some films and programmes only play in Firefox, which a helper can install.".to_owned() } else { format!("This is the website of {}.", entry.name) });
+            return self.say(if needs_whole_screen(&entry) { "This has opened in Internet. Some films and programmes only play in Firefox, which a helper can install.".to_owned() } else { format!("This is the website of {}.", entry.name) });
         }
         self.stop_speaking();
         self.end_show();

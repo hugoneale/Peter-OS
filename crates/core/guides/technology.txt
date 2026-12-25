@@ -36,7 +36,7 @@ A website leaves a small note on your computer, so that it knows you when you co
 ## What to press
 "Reject" or "Only necessary" is a sensible answer, and the page still works.
 ## Good to know
-SafeSerf can answer these questions for you. Look in Settings, under Privacy and safety.
+Companion can answer these questions for you. Look in Settings, under Privacy and safety.
 = Updates | Everyday words | Why computers keep changing
 ## What they are
 Corrections from the maker. Most of them close holes that criminals could use.
@@ -50,7 +50,7 @@ Put three words together that have nothing to do with each other, or with you. I
 ## The most important one
 Your email password. Whoever has it can change all the others, so use it nowhere else.
 ## Keeping them
-A notebook at home, kept out of sight, is better than using one password everywhere. SafeSerf can also remember them for you, behind your PIN.
+A notebook at home, kept out of sight, is better than using one password everywhere. Companion can also remember them for you, behind your PIN.
 ## Take care
 No bank, police officer or company will ever need to know your password.
 = The second step at sign-in | Staying safe | A code as well as a password
