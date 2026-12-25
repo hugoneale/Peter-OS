@@ -1162,6 +1162,7 @@ dependencies = [
  "bytemuck",
  "chrono",
  "companion_ai",
+ "companion_browser",
  "companion_core",
  "companion_feeds",
  "companion_mail",

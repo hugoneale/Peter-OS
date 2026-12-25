@@ -35,4 +35,7 @@ bytemuck = "1"
 egui_kittest = { version = "0.38", features = ["wgpu", "eframe"] }
 tempfile = "3"
 
+[target.'cfg(windows)'.dependencies]
+companion_browser.workspace = true
+
 [target.'cfg(windows)'.build-dependencies]

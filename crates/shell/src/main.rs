@@ -28,6 +28,7 @@ mod pages;
 mod people;
 mod player;
 mod paper;
+mod parts;
 mod reader;
 mod recall;
 mod sheets;
@@ -54,6 +55,9 @@ use std::{
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if parts::was_part(&args) {
+        return ExitCode::SUCCESS;
+    }
     let has = |name: &str| args.iter().any(|arg| arg == name);
     if has("--uninstall") {
         return uninstall();

@@ -97,6 +97,7 @@ struct Browser {
     capture: RefCell<Option<Capture>>,
     engine: RefCell<Option<ICoreWebView2Environment>>,
     starting: Cell<bool>,
+    tries: Cell<u32>,
     /// Waiting for the engine itself.
     before: RefCell<Vec<Box<dyn FnOnce(&Rc<Browser>, &ICoreWebView2Environment)>>>,
     later: RefCell<Vec<Box<dyn FnOnce(&Rc<Browser>)>>>,
@@ -279,6 +280,7 @@ impl Browser {
             capture: RefCell::default(),
             engine: RefCell::default(),
             starting: Cell::new(false),
+            tries: Cell::new(0),
             before: RefCell::default(),
             later: RefCell::default(),
             shown: Cell::new(0),
@@ -331,19 +333,35 @@ impl Browser {
         let browser = Rc::downgrade(self);
         let started = engine::start(&self.data, &self.data.join("pages"), &arguments, move |engine| {
             let Some(browser) = browser.upgrade() else { return };
-            let Some(engine) = engine else { return browser.no_engine() };
+            let Some(engine) = engine else { return browser.try_engine_again() };
             *browser.engine.borrow_mut() = Some(engine.clone());
             for work in browser.before.take() {
                 work(&browser, &engine);
             }
         });
         if !started {
-            self.no_engine();
+            self.try_engine_again();
         }
     }
 
-    fn no_engine(&self) {
+    /// The last one may still be putting its files away, so it is given a while.
+    fn try_engine_again(self: &Rc<Self>) {
         self.starting.set(false);
+        let tries = self.tries.get();
+        if tries >= 20 {
+            return self.no_engine();
+        }
+        self.tries.set(tries + 1);
+        self.later.borrow_mut().push(Box::new(|browser| browser.with_engine(|_, _| {})));
+        let window = self.window.0 as usize;
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            // SAFETY: a message to our own window may come from any thread.
+            let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), LATER, WPARAM(0), LPARAM(0)) };
+        });
+    }
+
+    fn no_engine(&self) {
         self.before.take();
         for page in self.pages.take().into_values() {
             let why = "Pages can't be shown, because a part of Windows called WebView2 is missing. A helper can get it free from Microsoft.".into();

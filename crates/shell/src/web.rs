@@ -1,7 +1,7 @@
 //! SafeSerf from the main screen's side: starting the browser, its tabs, and
 //! where on the screen the page goes.
 
-use crate::{app::App, widgets::{self, Style}};
+use crate::{app::App, parts::{Part as Program, part}, widgets::{self, Style}};
 use companion_core::browse::{PageColours, Part, PartKind, Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_TAB, Favourites, Key, Login, Logins, PageBox, Question, RobotCheck, Tab, host};
 use eframe::egui::{self, Context, Rect};
 use std::{
@@ -154,6 +154,8 @@ pub struct Web {
     pub drawn: (u64, u64),
     /// This frame has shown a page.
     wanted: bool,
+    /// The browser has to be started afresh, although nothing is wrong.
+    again: bool,
 }
 
 impl Web {
@@ -203,18 +205,13 @@ impl Web {
             words: false,
             drawn: (0, 0),
             wanted: false,
+            again: false,
         }
-    }
-
-    fn program() -> Option<PathBuf> {
-        let here = std::env::current_exe().ok()?;
-        let beside = here.with_file_name("companion-safeserf");
-        [beside, "/usr/libexec/companion-desktop/companion-safeserf".into()].into_iter().find(|path| path.is_file())
     }
 
     /// Most tests turn it off, so that they do not open real windows.
     pub fn is_possible(&self) -> bool {
-        cfg!(target_os = "linux") && self.possible && (self.running.is_some() || Self::program().is_some())
+        self.possible && (self.running.is_some() || part(Program::Pages).is_some())
     }
 
     fn start(&mut self, ctx: &Context) -> bool {
@@ -224,10 +221,9 @@ impl Web {
         if !self.is_possible() {
             return false;
         }
-        let Some(program) = Self::program() else { return false };
+        let Some(mut command) = part(Program::Pages) else { return false };
         let memory = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|folder| folder.is_dir());
         let Ok(canvas) = tempfile::NamedTempFile::with_prefix_in("companion-page-", memory.unwrap_or_else(std::env::temp_dir)) else { return false };
-        let mut command = std::process::Command::new(program);
         command.arg(&self.folder).arg(&self.downloads).arg(canvas.path());
         // Pages are drawn in the browser's own memory. Otherwise every picture has to
         // be fetched back from the screen's own program, and often from the graphics card.
@@ -259,7 +255,10 @@ impl Web {
 
     /// Writing on websites is never tiny for somebody who likes it large.
     pub fn set_looks(&mut self, colours: PageColours, text: f32) {
+        let before = self.looks.1;
         self.looks = (colours, if text > 1.01 { (12.0 * text) as u32 } else { 0 });
+        // The engine on Windows can only be told this as it starts.
+        self.again |= cfg!(windows) && self.looks.1 != before && self.running.is_some();
         self.tell(&Command::Looks { colours, smallest: self.looks.1 });
     }
 
@@ -484,8 +483,8 @@ pub fn key_name(key: egui::Key, held: bool) -> Option<String> {
     Some(name.to_owned())
 }
 
-impl Drop for Web {
-    fn drop(&mut self) {
+impl Web {
+    fn end(&mut self) {
         if let Some(running) = self.running.take() {
             // Closing the pipe asks it to finish. It gets a moment to save cookies.
             let Running { mut child, commands, .. } = running;
@@ -499,6 +498,12 @@ impl Drop for Web {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+}
+
+impl Drop for Web {
+    fn drop(&mut self) {
+        self.end();
     }
 }
 
@@ -519,6 +524,12 @@ impl App {
     }
 
     pub fn web_work(&mut self, ctx: &Context) {
+        if std::mem::take(&mut self.web.again) {
+            self.web.end();
+            for page in self.web_gone() {
+                self.web.open(&page.address, true, false, ctx);
+            }
+        }
         loop {
             let Some(running) = &mut self.web.running else { return };
             match running.events.try_recv() {
@@ -533,8 +544,8 @@ impl App {
         }
     }
 
-    /// The browser has failed. The desktop carries on, and the pages come back.
-    fn web_stopped(&mut self, ctx: &Context) {
+    /// The browser is no longer there. Gives back the pages that were open.
+    fn web_gone(&mut self) -> Vec<Page> {
         self.web.running = None;
         self.web.focused = false;
         self.web.picture = None;
@@ -548,13 +559,18 @@ impl App {
         self.web.bank = None;
         self.close_details();
         self.page_read(None);
+        self.web.current = None;
+        std::mem::take(&mut self.web.pages).into_iter().filter(|page| !page.address.is_empty()).collect()
+    }
+
+    /// The browser has failed. The desktop carries on, and the pages come back.
+    fn web_stopped(&mut self, ctx: &Context) {
+        let old = self.web_gone();
         self.web.faults.retain(|at| at.elapsed() < Duration::from_secs(300));
         self.web.faults.push(Instant::now());
-        let old = std::mem::take(&mut self.web.pages);
-        self.web.current = None;
         // The same page may be the reason, so after three times it stays closed.
         if self.web.faults.len() < 3 {
-            for page in old.iter().filter(|page| !page.address.is_empty()) {
+            for page in &old {
                 self.web.open(&page.address, true, false, ctx);
             }
             self.say("Your web pages stopped, so I have started them again. They are coming back.");
