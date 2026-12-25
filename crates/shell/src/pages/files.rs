@@ -46,13 +46,17 @@ impl Group {
     fn has(self, item: &Item, downloads: Option<&Path>) -> bool {
         match self {
             Self::Everything => true,
-            Self::Documents => matches!(item.kind, Kind::Document | Kind::Spreadsheet | Kind::Presentation),
+            Self::Documents => is_document(item.kind),
             Self::Pictures => item.kind == Kind::Photo,
             Self::Music => item.kind == Kind::Music,
             Self::Films => item.kind == Kind::Film,
             Self::Downloads => downloads.is_some_and(|folder| item.path.starts_with(folder)),
         }
     }
+}
+
+fn is_document(kind: Kind) -> bool {
+    matches!(kind, Kind::Document | Kind::Spreadsheet | Kind::Presentation)
 }
 
 #[derive(Default)]
@@ -269,10 +273,13 @@ impl App {
     fn document_kinds(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        const KINDS: [(&str, Page); 3] = [("Letters", Page::Documents), ("Spreadsheets", Page::Spreadsheets), ("Slides", Page::Presentations)];
-        let kinds = KINDS.map(|(name, page)| (name, self.page == page));
+        const KINDS: [(&str, Page, bool); 4] = [("Letters", Page::Documents, false), ("Spreadsheets", Page::Spreadsheets, false), ("Slides", Page::Presentations, false), ("Favourites", Page::Documents, true)];
+        let kinds = KINDS.map(|(name, page, starred)| (name, self.page == page && self.favourite_documents == starred));
         if let Some(index) = widgets::segments(ui, &look, Role::Tab, &kinds).filter(|index| !kinds[*index].1) {
-            self.go(KINDS[index].1, &ctx);
+            let (_, page, starred) = KINDS[index];
+            if self.go(page, &ctx) {
+                self.favourite_documents = starred;
+            }
         }
     }
 
@@ -320,9 +327,10 @@ impl App {
     fn file_rows(&mut self, ui: &mut Ui, kind: Kind) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        let found: Vec<Item> = self.files.iter().filter(|item| kind == item.kind && self.list.shows(item)).cloned().collect();
+        let starred = self.favourite_documents;
+        let found: Vec<Item> = self.files.iter().filter(|item| if starred { is_document(item.kind) && self.favourites.has(&item.path) } else { kind == item.kind && self.list.shows(item) }).cloned().collect();
         if found.is_empty() {
-            let text = if self.is_looking_for_files() { "Looking through your files…" } else { "There is nothing here yet." };
+            let text = if self.is_looking_for_files() { "Looking through your files…" } else if starred { "You have no favourites yet. Press the star beside a letter, spreadsheet or slides, and it will be here too." } else { "There is nothing here yet." };
             widgets::subheading(ui, &look, text);
             return;
         }
@@ -340,14 +348,40 @@ impl App {
         let act = if sending.is_some() { "Copy" } else { "Open" };
         let abouts: Vec<_> = items.iter().map(|item| format!("In {}, {}", item.folder, day(item.changed))).collect();
         let tiles: Vec<_> = items.iter().zip(&abouts).map(|(item, about)| Tile { icon: Some(super::devices::kind_icon(Some(item.kind))), title: &item.name, about, kind: Act::Action(act) }).collect();
-        if let Some(index) = layout::filled(ui, &look, 270.0, 5, &tiles, 64.0, 110.0) {
+        // Nothing but copying is offered while files are being copied.
+        let stars: Vec<bool> = if sending.is_some() { Vec::new() } else { items.iter().map(|item| self.favourites.has(&item.path)).collect() };
+        if let Some((index, star)) = layout::starred(ui, &look, 270.0, 5, &tiles, &stars, 64.0, 110.0) {
             let item = &items[index];
+            if star {
+                return self.set_favourites(&[item.path.clone()], !stars[index], &format!("“{}”", item.name));
+            }
             match sending {
                 Some((name, place)) => self.copy_files(vec![item.path.clone()], place, format!("Copying “{}”", item.name), format!("on “{name}”"), &ctx),
                 None => self.open_item(item, &ctx),
             }
         }
         layout::page_turner(ui, &look, &mut self.list_page, count.div_ceil(shown));
+    }
+
+    /// Gives these a star, or takes it away. The files stay where they are.
+    pub fn set_favourites(&mut self, paths: &[PathBuf], on: bool, what: &str) {
+        let before = self.favourites.clone();
+        for path in paths {
+            if on { self.favourites.add(path) } else { self.favourites.remove(path) }
+        }
+        if self.store.save("favourite-files", &self.favourites).is_err() {
+            self.favourites = before;
+            return self.say("I could not save that. The disk may be full.");
+        }
+        let are = if paths.len() == 1 { "is" } else { "are" };
+        self.say(if on { format!("{what} {are} in your favourites now.") } else { format!("{what} {are} out of your favourites. Nothing has been deleted.") });
+    }
+
+    /// A star goes with a picture that was moved.
+    pub fn favourite_moved(&mut self, from: &Path, to: &Path) {
+        if self.favourites.moved(from, to) {
+            let _ = self.store.save("favourite-files", &self.favourites);
+        }
     }
 
     pub fn open_item(&mut self, item: &Item, ctx: &eframe::egui::Context) {

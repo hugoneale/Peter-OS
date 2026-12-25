@@ -113,6 +113,10 @@ address, checks that both reading and sending work, and only then keeps it.
 - **Add to calendar** opens the calendar with what the email is about filled in. The day
   and time are left for you to choose. **More choices** has the rest, such as sending it
   on or moving it.
+- **Add to favourites** gives an email a star, and **Favourites** above the list shows
+  them all together, from every folder. One that is moved keeps its star, even if it was
+  moved on a phone. One that is deleted loses it. The stars are kept encrypted on this
+  computer, and are not the same as stars in Gmail or on a phone.
 - New email appears by itself, usually within a second or two of arriving.
 - Your emails stay with the email company. The newest ones are also kept here so that
   they open at once, always encrypted, up to 200 MB for each address. They are not in
@@ -308,7 +312,7 @@ Brightness works on a laptop's own screen, and not on most separate monitors.
 
 ## Pictures
 
-**All**, **Folders** and **Years** are three ways to look at the same pictures, a
+**All**, **Favourites**, **Folders**, **Years** and **People** are ways to look at the same pictures, a
 page at a time with numbers along the bottom. The year is the camera's own date where
 the picture has one, then a date in its name, then when the file last changed.
 
@@ -316,6 +320,16 @@ Drag a picture onto a folder beside them to move it. Or press "Choose some", tic
 them, and press "Move to". "Undo that" puts them back. "New folder" makes one inside
 Pictures, and removing a folder keeps its photographs. With large writing or a small
 window the folders are not beside the pictures, and "Move to" does the same.
+
+Open a picture and press **Add to favourites**, or press "Choose some", tick several and
+press it once for all of them. A star shows on each one. Taking the star away never
+deletes the picture. A picture moved inside Companion keeps its star, and one moved in
+another program loses it.
+
+## Favourite documents
+
+In **Documents**, press the star beside a letter, a spreadsheet or slides. **Favourites**
+shows all three kinds together.
 
 ## Changing a picture
 

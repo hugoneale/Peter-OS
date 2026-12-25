@@ -207,25 +207,62 @@ pub fn tiles(ui: &mut Ui, look: &Look, least: f32, most: usize, tiles: &[Tile]) 
 /// The same, growing to use the height that is left, with some kept for what
 /// comes after. None is taller than `tallest` because of that.
 pub fn filled(ui: &mut Ui, look: &Look, least: f32, most: usize, tiles: &[Tile], below: f32, tallest: f32) -> Option<usize> {
+    let low = height_to_fill(ui, look, least, most, tiles.len(), below, tallest);
+    tiles_of(ui, look, least, most, tiles, low)
+}
+
+fn height_to_fill(ui: &Ui, look: &Look, least: f32, most: usize, count: usize, below: f32, tallest: f32) -> f32 {
     let gap = ui.spacing().item_spacing;
-    let columns = columns(ui.available_width(), least * look.scale, gap.x, tiles.len(), most);
-    let rows = tiles.len().div_ceil(columns).max(1) as f32;
-    let each = (room_left(ui, below) / rows - gap.y).min(tallest * look.scale);
-    tiles_of(ui, look, least, most, tiles, each)
+    let columns = columns(ui.available_width(), least * look.scale, gap.x, count, most);
+    let rows = count.div_ceil(columns).max(1) as f32;
+    (room_left(ui, below) / rows - gap.y).min(tallest * look.scale)
 }
 
 fn tiles_of(ui: &mut Ui, look: &Look, least: f32, most: usize, tiles: &[Tile], low: f32) -> Option<usize> {
+    stars_of(ui, look, least, most, tiles, &[], low).map(|(index, _)| index)
+}
+
+/// How wide the star beside a block is.
+const STAR: f32 = 54.0;
+
+/// The same as `filled`, with a star beside each block that makes it a favourite
+/// or not. Returns the one pressed, and whether it was its star.
+pub fn starred(ui: &mut Ui, look: &Look, least: f32, most: usize, tiles: &[Tile], stars: &[bool], below: f32, tallest: f32) -> Option<(usize, bool)> {
+    let low = height_to_fill(ui, look, least, most, tiles.len(), below, tallest);
+    stars_of(ui, look, least, most, tiles, stars, low)
+}
+
+fn star(ui: &mut Ui, look: &Look, title: &str, on: bool, height: f32) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(STAR, height), Sense::click());
+    let name = if on { format!("Take {title} out of favourites") } else { format!("Add {title} to favourites") };
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &name));
+    ui.painter().rect(rect, 13.0, widgets::shade(look.surface, &response), look.press_edge(), StrokeKind::Inside);
+    let icon = if on { Icon::Starred } else { Icon::Star };
+    icon.paint(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(30.0)), look.accent_words);
+    widgets::focus_ring(ui, look, &response, 13.0);
+    response.on_hover_text(if on { "Take out of favourites" } else { "Add to favourites" }).clicked()
+}
+
+fn stars_of(ui: &mut Ui, look: &Look, least: f32, most: usize, tiles: &[Tile], stars: &[bool], low: f32) -> Option<(usize, bool)> {
     let mut pressed = None;
     let gap = ui.spacing().item_spacing.x;
     let columns = columns(ui.available_width(), least * look.scale, gap, tiles.len(), most);
-    let width = ((ui.available_width() - gap * (columns - 1) as f32) / columns as f32).floor();
+    let beside = if stars.is_empty() { 0.0 } else { STAR + 4.0 };
+    let width = ((ui.available_width() - gap * (columns - 1) as f32) / columns as f32).floor() - beside;
     for (row, these) in tiles.chunks(columns).enumerate() {
         let measured: Vec<_> = these.iter().map(|tile| tile.measure(ui, look, width)).collect();
         let height = measured.iter().map(|one| one.height).fold(low, f32::max);
         ui.horizontal_top(|ui| {
             for (index, (tile, measured)) in these.iter().zip(measured).enumerate() {
+                let index = row * columns + index;
                 if tile.show(ui, look, measured, vec2(width, height)).clicked() {
-                    pressed = Some(row * columns + index);
+                    pressed = Some((index, false));
+                }
+                if let Some(on) = stars.get(index) {
+                    ui.add_space(4.0 - gap);
+                    if star(ui, look, tile.title, *on, height) {
+                        pressed = Some((index, true));
+                    }
                 }
             }
         });

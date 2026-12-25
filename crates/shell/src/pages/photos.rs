@@ -62,6 +62,7 @@ pub struct Photos {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum View {
     All,
+    Favourites,
     Folders,
     Years,
     People,
@@ -257,6 +258,7 @@ impl App {
                 theirs = self.photos_of_people();
                 theirs.get(name).into_iter().flatten().collect()
             }
+            None if self.photos.view == View::Favourites => every.iter().filter(|item| self.favourites.has(&item.path)).collect(),
             None => every.iter().collect(),
         };
         if let Some(at) = self.photos.showing.as_ref().and_then(|path| photos.iter().position(|p| p.path == *path)) {
@@ -264,7 +266,7 @@ impl App {
         }
         self.photo_heading(ui);
         self.copy_panel(ui);
-        let listing = place.is_none() && self.photos.view != View::All;
+        let listing = place.is_none() && !matches!(self.photos.view, View::All | View::Favourites);
         if every.is_empty() && !listing {
             let text = if self.is_looking_for_files() { "Looking for your photographs…" } else { "I could not find any photographs on this computer. Plug in a camera, a phone or a stick, and I can copy them from it." };
             return widgets::words(ui, &look, text);
@@ -283,7 +285,7 @@ impl App {
         let ctx = ui.ctx().clone();
         let small = |ui: &mut Ui, words: &str, main: bool| widgets::small(ui, &look, words, if main { look.accent } else { look.navigation }, if main { look.on_accent } else { look.on_dark }).clicked();
         widgets::header(ui, &look, "Pictures", "", |ui| {
-            const VIEWS: [(&str, View); 4] = [("All", View::All), ("Folders", View::Folders), ("Years", View::Years), ("People", View::People)];
+            const VIEWS: [(&str, View); 5] = [("All", View::All), ("Favourites", View::Favourites), ("Folders", View::Folders), ("Years", View::Years), ("People", View::People)];
             let views = VIEWS.map(|(name, view)| (name, self.photos.view == view));
             if let Some(index) = widgets::segments(ui, &look, Role::RadioButton, &views) {
                 self.photos.look_at(VIEWS[index].1, None);
@@ -303,6 +305,14 @@ impl App {
                         && small(ui, &format!("Not {name}"), false)
                     {
                         self.not_this_person(&name);
+                    }
+                    if chosen > 0 {
+                        let these = self.photos.choosing.clone().unwrap_or_default();
+                        let on = these.iter().all(|path| self.favourites.has(path));
+                        if widgets::favourite(ui, &look, on, look.navigation, look.on_dark).clicked() {
+                            self.photos.choosing = None;
+                            self.set_favourites(&these, !on, &crate::devices::files(chosen, "photograph", "photographs"));
+                        }
                     }
                     if small(ui, "Stop choosing", false) {
                         self.photos.choosing = None;
@@ -425,6 +435,9 @@ impl App {
 
     fn photo_grid(&mut self, ui: &mut Ui, photos: &[&Item]) {
         let look = self.look;
+        if photos.is_empty() && self.photos.view == View::Favourites {
+            return widgets::words(ui, &look, "You have no favourites yet. Open a picture and press Add to favourites, and it will be here too.");
+        }
         if photos.is_empty() {
             return widgets::words(ui, &look, "There are no photographs here yet. Press Choose some among all your pictures, or drag them onto this folder.");
         }
@@ -446,7 +459,12 @@ impl App {
             Some(chosen) => format!("Press each photograph you want. {} chosen.", chosen.len()),
             None => format!("{when}. Press one to see it larger."),
         });
-        let now = layout::pictures(ui, &look, photos.len(), 0.0);
+        let mut now = layout::pictures(ui, &look, photos.len(), 0.0);
+        if photos.len() > now.0 * now.1 {
+            // The numbers of the pages go beneath, so each row gives up a little.
+            let numbers = 44.0 + ui.spacing().item_spacing.y - 20.0;
+            now = layout::pictures(ui, &look, photos.len(), numbers / now.1 as f32);
+        }
         if now != (columns, rows, size) {
             ui.data_mut(|data| data.insert_temp(place, now));
             ui.ctx().request_repaint();
@@ -455,8 +473,14 @@ impl App {
             ui.horizontal(|ui| {
                 for item in row {
                     let ticked = choosing.as_ref().map(|chosen| chosen.contains(&item.path));
-                    let name = format!("Photograph {}, {}", item.name, day(item.taken));
+                    let starred = self.favourites.has(&item.path);
+                    let name = format!("Photograph {}, {}{}", item.name, day(item.taken), if starred { ", favourite" } else { "" });
                     let response = self.thumbnail(ui, item, &name, size, ticked).interact(Sense::click_and_drag());
+                    if starred {
+                        let area = Rect::from_min_size(response.rect.right_top() + vec2(-48.0, 8.0), Vec2::splat(40.0));
+                        ui.painter().rect(area, 8.0, look.surface, look.press_edge(), StrokeKind::Inside);
+                        Icon::Starred.paint(ui.painter(), area.shrink(7.0), look.accent_words);
+                    }
                     if response.dragged() || response.drag_started() {
                         // One that is ticked takes the others with it.
                         let taken = choosing.clone().filter(|_| ticked == Some(true)).unwrap_or_else(|| vec![item.path.clone()]);
@@ -723,6 +747,7 @@ impl App {
             Naming::Rename => {
                 // Shown under its new name straight away, before the next look round.
                 if let Some(old) = old {
+                    self.favourite_moved(&old, &folder);
                     for item in &mut self.files {
                         if let Ok(rest) = item.path.strip_prefix(&old) {
                             item.path = folder.join(rest);
@@ -768,6 +793,7 @@ impl App {
                 item.folder = to.parent().and_then(Path::file_name).unwrap_or_default().to_string_lossy().into_owned();
             }
             self.recall.moved(from, to);
+            self.favourite_moved(from, to);
             if self.settings.own_picture.as_ref() == Some(from) {
                 self.settings.own_picture = Some(to.clone());
             }
@@ -814,6 +840,7 @@ impl App {
                 Some(Place::Folder(_)) => "Back to the folder",
                 Some(Place::Year(_)) => "Back to the year",
                 Some(Place::Person(_)) => "Back to this person",
+                None if self.photos.view == View::Favourites => "Back to your favourites",
                 None => "Back to all photographs",
             }, Style::Plain).clicked() {
                 self.photos.showing = None;
@@ -829,6 +856,11 @@ impl App {
                     go_to = Some(at + 1);
                 }
             });
+            let starred = self.favourites.has(&item.path);
+            let (sign, words) = if starred { (Icon::Starred, "Take out of favourites") } else { (Icon::Star, "Add to favourites") };
+            if widgets::button(ui, &look, Some(sign), words, Style::Plain).clicked() {
+                self.set_favourites(&[item.path.clone()], !starred, &format!("“{}”", item.name));
+            }
             if widgets::button(ui, &look, Some(Icon::Palette), "Change this picture", Style::Plain).clicked() {
                 change = true;
             }

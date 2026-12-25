@@ -520,7 +520,7 @@ impl Ledger {
 
     /// What was spent in the year up to the end of this month on things that
     /// `wanted` picks out, the newest first.
-    pub fn spent_lately(&self, today: NaiveDate, wanted: impl Fn(&Entry) -> bool) -> Vec<&Entry> {
+    pub fn spent_lately(&self, today: NaiveDate, mut wanted: impl FnMut(&Entry) -> bool) -> Vec<&Entry> {
         let (since, (_, last)) = (today - Days::new(365), whole_month(today));
         let mut entries: Vec<_> = self.entries.iter().filter(|entry| entry.direction == Direction::Out && entry.date > since && entry.date <= last && wanted(entry)).collect();
         entries.sort_by_key(|entry| std::cmp::Reverse((entry.date, entry.id)));

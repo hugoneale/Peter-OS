@@ -140,6 +140,10 @@ pub struct App {
     pub list: FileList,
     /// Which page of a long list is showing.
     pub list_page: usize,
+    /// Pictures and documents with a star.
+    pub favourites: companion_core::favourites::Files,
+    /// The favourites are being shown on Documents, instead of one kind.
+    pub favourite_documents: bool,
     pub photos: Photos,
     /// A picture that is being changed.
     pub touch: Option<crate::pages::touch::Touch>,
@@ -267,6 +271,8 @@ impl App {
             money: MoneyForm::default(),
             list: FileList::default(),
             list_page: 0,
+            favourites: store.load("favourite-files").0,
+            favourite_documents: false,
             photos: Photos::new(ctx),
             touch: None,
             reader: None,
@@ -521,6 +527,7 @@ impl App {
         self.chat.beside = page != Page::Home && (talking || self.chat.beside);
         self.chat.open = talking && page == Page::Home;
         self.list_page = 0;
+        self.favourite_documents = false;
         self.web.view = View::Pages;
         self.web.logins = None;
         self.web.ready_to_type = if page == Page::Internet { 3 } else { 0 };

@@ -65,6 +65,9 @@ pub enum Icon {
     Shield,
     Add,
     Back,
+    /// Something that can be a favourite, and one that is.
+    Star,
+    Starred,
 }
 
 impl Icon {
@@ -153,6 +156,24 @@ impl Icon {
                 line(&[(0.5, 0.06), (0.5, 0.56)]);
                 line(&[(0.3, 0.38), (0.5, 0.58), (0.7, 0.38)]);
                 line(&[(0.1, 0.6), (0.1, 0.9), (0.9, 0.9), (0.9, 0.6)]);
+            }
+            Self::Star | Self::Starred => {
+                let point = |index: usize| {
+                    let (turn, far) = (index as f32 * std::f32::consts::PI / 5.0, if index % 2 == 0 { 0.46 } else { 0.2 });
+                    (0.5 + far * turn.sin(), 0.53 - far * turn.cos())
+                };
+                if matches!(self, Self::Starred) {
+                    // From the middle outwards, because only simple shapes can be filled whole.
+                    let mut inside = egui::Mesh::default();
+                    inside.colored_vertex(at(0.5, 0.53), colour);
+                    for index in 0..10 {
+                        let (x, y) = point(index);
+                        inside.colored_vertex(at(x, y), colour);
+                        inside.add_triangle(0, index as u32 + 1, (index as u32 + 1) % 10 + 1);
+                    }
+                    painter.add(Shape::mesh(inside));
+                }
+                line(&(0..=10).map(|index| point(index % 10)).collect::<Vec<_>>());
             }
             Self::Tick => line(&[(0.12, 0.54), (0.4, 0.82), (0.9, 0.2)]),
             Self::Home => {
@@ -656,6 +677,12 @@ pub fn key(ui: &mut Ui, look: &Look, label: &str, size: Vec2, main: bool) -> Res
 /// A lower button, for the rows above a web page.
 pub fn small(ui: &mut Ui, look: &Look, label: &str, fill: Color32, ink: Color32) -> Response {
     small_with(ui, look, None, label, fill, ink)
+}
+
+/// Puts something among the favourites, or takes it out. It says which in words.
+pub fn favourite(ui: &mut Ui, look: &Look, on: bool, fill: Color32, ink: Color32) -> Response {
+    let (icon, label) = if on { (Icon::Starred, "Take out of favourites") } else { (Icon::Star, "Add to favourites") };
+    small_with(ui, look, Some(icon), label, fill, ink)
 }
 
 /// How wide a lower button is.
