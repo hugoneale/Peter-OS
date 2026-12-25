@@ -1698,7 +1698,19 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         app.ask = "Write a let".into();
         crate::typing::open(ctx, "Search your files and the internet, or tell me what to do");
     })));
-    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::TryPaper, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Relate, Sheet::With, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Join, Sheet::Addon(companion_core::guides::Guide::Plants), Sheet::Jobs, Sheet::Recipe] {
+    for (name, whose) in [("mine", "You"), ("Anna", "Anna Smith"), ("friend", "Mrs Patel")] {
+        all.push((format!("People-tree-{name}"), Box::new(move |app, ctx| {
+            app.go(Page::People, ctx);
+            let id = app.circle.people.0.iter().find(|person| person.name == whose).map_or(companion_core::family::ME, |person| person.id);
+            app.circle.tree = Some(id);
+        })));
+    }
+    all.push(("Sheet-Person-who-has-died".into(), Box::new(|app, ctx| {
+        app.go(Page::People, ctx);
+        let john = app.circle.people.0.iter().find(|person| person.gone).cloned().unwrap_or_default();
+        app.change_person(john);
+    })));
+    for sheet in [Sheet::AddKin(companion_core::family::ME), Sheet::Families, Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::TryPaper, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Relate, Sheet::With, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Join, Sheet::Addon(companion_core::guides::Guide::Plants), Sheet::Jobs, Sheet::Recipe] {
         all.push((format!("Sheet-{sheet:?}").replace(['(', ')'], ""), Box::new(move |app, ctx| {
             app.go(Page::Settings, ctx);
             app.open_sheet(sheet);
@@ -2745,6 +2757,23 @@ fn some_money(app: &mut App) {
     app.ledger.keep_pot("Holiday in Wales", Some(40_000));
 }
 
+/// Four generations of the user's own family, and a friend's.
+fn a_family(people: &mut companion_core::people::People) {
+    use companion_core::people::{Person, Tie};
+    let id = |people: &companion_core::people::People, name: &str| people.0.iter().find(|person| person.name == name).unwrap().id;
+    for (name, who, tie, born, died) in [
+        ("Arthur Reed", "Father", None, 1909, Some(1981)), ("Edith Reed", "Mother", None, 1913, Some(1999)), ("John Hill", "Husband", None, 1938, Some(2019)),
+        ("Robert Hill", "Son", None, 1971, None), ("Claire Hill", "Daughter-in-law", Some(("Robert Hill", "wife")), 1973, None), ("Lucy Smith", "Granddaughter", Some(("Anna Smith", "daughter")), 2005, None),
+        ("Emily Hill", "Granddaughter", Some(("Robert Hill", "daughter")), 2003, None), ("Jack Hill", "Grandson", Some(("Robert Hill", "son")), 2006, None), ("Raj Patel", "", Some(("Mrs Patel", "husband")), 1940, Some(2015)),
+        ("Priya Patel", "", Some(("Mrs Patel", "daughter")), 1969, None), ("Zoe", "Niece", None, 1980, None),
+    ] {
+        let ties = tie.map(|(to, how)| Tie { to: id(people, to), how: how.into() }).into_iter().collect();
+        people.keep(Person { name: name.into(), who: who.into(), ties, born_in: Some(born), gone: died.is_some(), died, ..Person::default() });
+    }
+    let anna = id(people, "Anna Smith");
+    people.0.iter_mut().find(|person| person.name == "Michael").unwrap().ties = vec![Tie { to: anna, how: "husband".into() }];
+}
+
 fn some_people(app: &mut App) {
     use companion_core::people::{Born, Person, Tie};
     use companion_platform::{Network, Online};
@@ -2754,6 +2783,7 @@ fn some_people(app: &mut App) {
         for (name, who, mobile, born) in [("Tom Smith", "Grandson", "07700 900 341", Some(Born { day: 28, month: 12, year: Some(2008) })), ("Dr Okafor", "Doctor", "", None), ("Mrs Patel", "Friend from church", "07700 900 522", None), ("Susan Hill", "Sister", "07700 900 610", Some(Born { day: 14, month: 6, year: None })), ("Michael", "Son-in-law", "07700 900 777", None), ("Joan Whitby", "Friend", "", None), ("Bill Archer", "Gardener", "07700 900 808", None), ("Library", "", "", None), ("Pauline", "Hairdresser", "07700 900 900", None)] {
             app.circle.people.keep(Person { name: name.into(), who: who.into(), mobile: mobile.into(), phone: if mobile.is_empty() { "01632 960 700".into() } else { String::new() }, born, ties: if name == "Tom Smith" { vec![Tie { to: 1, how: "son".into() }] } else { Vec::new() }, ..Person::default() });
         }
+        a_family(&mut app.circle.people);
         app.days.all.follow(&app.circle.people);
     }
     let network = |name: &str, strength, needs_password, known, here, needs_helper| Network { name: name.into(), strength, needs_password, known, here, needs_helper };
@@ -2859,6 +2889,91 @@ fn a_contact_is_found_written_to_and_has_a_birthday_in_the_calendar() {
     assert_eq!((people.0.len(), calendar.events.len(), &calendar.events[1].with), (2, 2, &vec![1]));
     h.state_mut().forget_person(1, &ctx);
     assert!(h.state().days.all.on(soon).is_empty() && h.state().days.all.events[0].with.is_empty());
+}
+
+#[test]
+fn a_family_tree_is_looked_at_added_to_and_printed() {
+    use crate::sheets::Sheet;
+    use companion_core::{family::{Family, ME}, people::People};
+    let computer = Computer::new(Settings { name: "Margaret Hill".into(), ..ready() });
+    let mut h = computer.open_at([1600.0, 1100.0], false);
+    let ctx = h.ctx.clone();
+    some_people(h.state_mut());
+    press(&mut h, "Contacts");
+    // Nobody who has died is in the list, to be rung by mistake.
+    assert!(h.query_by_label_contains("John Hill").is_none());
+    h.get_by_label("Family tree").click();
+    settle(&mut h);
+    assert!(h.query_by_label("The Family of Margaret Hill").is_some());
+    let anna = "Anna Smith. Your daughter, born 1968. Married to Michael. Two children, Lucy and Tom.";
+    for said in [anna, "John Hill. Your husband, 1938 to 2019. Married to you. Two children, Anna and Robert.", "Margaret Hill. You. Married to John Hill. Two children, Anna and Robert."] {
+        assert!(h.query_by_label(said).is_some(), "{said}");
+    }
+    // The arrow keys go along the lines of the tree.
+    h.get_by_label(anna).focus();
+    settle(&mut h);
+    h.key_press(egui::Key::ArrowUp);
+    settle(&mut h);
+    let above = h.get_by_label_contains("Margaret Hill. You").rect();
+    let on = h.ctx.memory(|memory| memory.focused()).and_then(|id| h.ctx.read_response(id)).unwrap().rect;
+    assert!((on.center().y - above.center().y).abs() < 2.0, "{on:?} {above:?}");
+    press(&mut h, anna);
+    assert_eq!(h.state().sheets, [Sheet::Reach(1)]);
+    // Her tree starts with her parents, and then goes back.
+    press(&mut h, "Show on the family tree");
+    assert_eq!(h.state().circle.tree, Some(1));
+    assert!(h.query_by_label("The Family of Anna Smith").is_some());
+    press(&mut h, "My own family");
+    press(&mut h, "Another family");
+    press(&mut h, "Mrs Patel. With Raj and Priya");
+    assert!(h.query_by_label("The Family of Mrs Patel").is_some());
+    // Her mother, who has died, and only the year is known.
+    press(&mut h, "Add Mrs Patel's parents. Not known yet");
+    press(&mut h, "Mother");
+    h.state_mut().circle.form.name = "Asha Shah".into();
+    h.get_by_label("Has died").click();
+    settle(&mut h);
+    assert!(h.query_by_label("Mobile phone").is_none());
+    (h.state_mut().circle.born, h.state_mut().circle.died) = ("1910".into(), "1900".into());
+    settle(&mut h);
+    press(&mut h, "Save");
+    assert!(h.query_by_label_contains("before the year they were born").is_some());
+    h.state_mut().circle.died = "1990".into();
+    press(&mut h, "Save");
+    assert!(h.state().sheets.is_empty(), "{:?}", h.state().circle.wrong);
+    assert!(h.query_by_label("Asha Shah. Mrs Patel's mother, 1910 to 1990. One child, Mrs Patel.").is_some());
+    let kept: People = h.state().store.load("people").0;
+    let asha = kept.0.iter().find(|person| person.name == "Asha Shah").unwrap();
+    assert!(kept.living().all(|person| person.id != asha.id) && Family::of(&kept).near(asha.ties[0].to).parents == [asha.id]);
+    // Whoever can't be placed is asked about.
+    press(&mut h, "Where does Zoe belong?");
+    assert_eq!(h.state().sheets, [Sheet::Person, Sheet::Relate]);
+    h.state_mut().close_sheets(&ctx);
+    h.state_mut().circle.tree = Some(ME);
+    settle(&mut h);
+    press(&mut h, "Print");
+    assert!(h.state().printing.is_some());
+    let page = image::open(h.state().scratch.join("family-tree.jpg")).unwrap();
+    assert_eq!((page.width(), page.height()), (2970, 2100));
+    if let Ok(out) = std::env::var("SCREENS") {
+        page.save(Path::new(&out).join("wall.png")).unwrap();
+    }
+}
+
+#[test]
+fn a_very_wide_family_tree_starts_in_the_middle() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    for child in 1..=9 {
+        h.state_mut().circle.people.keep(companion_core::people::Person { name: format!("Child {child}"), who: "Son".into(), born_in: Some(1950 + child), ..Default::default() });
+    }
+    press(&mut h, "Contacts");
+    h.get_by_label("Family tree").click();
+    settle(&mut h);
+    let you = h.get_by_label_contains("You. ").rect();
+    assert!((you.center().x - 746.0).abs() < 30.0, "{you:?}");
+    assert!(h.get_by_label("Child 1. Your son, born 1951.").rect().right() < you.left());
+    keep(&mut h, "Tree-wide");
 }
 
 #[test]
@@ -3044,6 +3159,14 @@ fn home_answers_from_the_users_own_files() {
     press(&mut h, "Choose Tom");
     assert_eq!(h.state_mut().photos_of_people()["Tom"].len(), 3);
     press(&mut h, "Close");
+    // His face is on the family tree as well.
+    press(&mut h, "Contacts");
+    h.get_by_label("Family tree").click();
+    settle(&mut h);
+    let tom = h.state().circle.people.0.iter().find(|person| person.name == "Tom").unwrap().id;
+    h.state_mut().circle.tree = Some(tom);
+    until(&mut h, "his portrait", |app| app.circle.trees.portrait(tom).is_some());
+    keep(&mut h, "Tree-portrait");
     press(&mut h, "Home");
     ask_home(&mut h, "I want to see a photo of my grandson");
     assert_eq!(last_said(&h), "Here are 3 photographs of Tom.");

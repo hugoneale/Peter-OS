@@ -169,7 +169,7 @@ impl App {
             if all.chars().count() > 20 { brief(&event.title) } else { all }
         });
         let next = coming.unwrap_or_else(|| "What is coming up".into());
-        let names: Vec<&str> = self.circle.people.0.iter().filter_map(|person| Some(person.first_name())).take(3).collect();
+        let names: Vec<&str> = self.circle.people.living().map(|person| person.first_name()).take(3).collect();
         let people = if names.is_empty() { "Family and friends".to_owned() } else { names.join(", ") };
         let hobby = self.hobby_said();
         let playing = brief(&self.player_about());

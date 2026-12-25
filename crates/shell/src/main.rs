@@ -31,6 +31,7 @@ mod sheets;
 mod suggest;
 mod theme;
 mod touch;
+mod tree;
 mod typing;
 mod weather;
 mod web;

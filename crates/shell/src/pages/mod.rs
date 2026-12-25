@@ -24,4 +24,5 @@ pub mod scam;
 pub mod settings;
 pub mod setup;
 pub mod touch;
+mod tree;
 pub mod weather;

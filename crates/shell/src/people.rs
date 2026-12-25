@@ -20,6 +20,11 @@ pub struct Circle {
     pub form: Person,
     /// The birthday as it was typed.
     pub born: String,
+    /// The year they died, as it was typed.
+    pub died: String,
+    /// Whose family tree is on the page, when it is not the list of names.
+    pub tree: Option<u64>,
+    pub trees: crate::tree::Trees,
     /// The box for a video room was asked for.
     pub with_room: bool,
     /// The relation that is being added: what they are, and to whom.
@@ -42,7 +47,7 @@ pub struct Circle {
 impl Circle {
     pub fn new(store: &Store, folder: PathBuf) -> Self {
         let people: People = store.load("people").0;
-        Self { people: people.settled(), form: Person::default(), born: String::new(), with_room: false, how: String::new(), sought: String::new(), choosing: String::new(), open: None, wrong: None, trouble: String::new(), with_facts: true, letter: None, call: None, folder }
+        Self { people: people.settled(), form: Person::default(), born: String::new(), died: String::new(), tree: None, trees: crate::tree::Trees::default(), with_room: false, how: String::new(), sought: String::new(), choosing: String::new(), open: None, wrong: None, trouble: String::new(), with_facts: true, letter: None, call: None, folder }
     }
 
     /// Who the call that is open is with.
@@ -51,10 +56,17 @@ impl Circle {
     }
 }
 
+/// A year typed by itself.
+fn year(typed: &str) -> Option<i32> {
+    typed.trim().parse().ok().filter(|year| (1700..=chrono::Datelike::year(&today())).contains(year))
+}
+
 impl App {
     /// Opens the form for somebody new, or to change what is kept.
     pub fn change_person(&mut self, person: Person) {
-        self.circle.born = person.born.map(Born::said).unwrap_or_default();
+        let year = |year: Option<i32>| year.map(|year| year.to_string()).unwrap_or_default();
+        self.circle.born = person.born.map_or_else(|| year(person.born_in), Born::said);
+        self.circle.died = year(person.died);
         self.circle.form = person;
         self.circle.with_room = false;
         self.circle.wrong = None;
@@ -88,8 +100,20 @@ impl App {
             return;
         }
         person.born = Born::read(&self.circle.born, today());
-        if person.born.is_none() && !self.circle.born.trim().is_empty() {
-            self.circle.wrong = Some("I don't know that birthday. Type it like 5 March 1950, or 5 March if you don't know the year.");
+        person.born_in = if person.born.is_none() { year(&self.circle.born) } else { None };
+        if person.born.is_none() && person.born_in.is_none() && !self.circle.born.trim().is_empty() {
+            self.circle.wrong = Some("I don't know that birthday. Type it like 5 March 1950, or 5 March if you don't know the year, or only 1950.");
+            return;
+        }
+        person.died = if person.gone { year(&self.circle.died) } else { None };
+        if person.gone && person.died.is_none() && !self.circle.died.trim().is_empty() {
+            self.circle.wrong = Some("I don't know that year. Type it like 2019, or leave it empty.");
+            return;
+        }
+        if let (Some(born), Some(died)) = (person.born.and_then(|born| born.year).or(person.born_in), person.died)
+            && died < born
+        {
+            self.circle.wrong = Some("The year they died is before the year they were born.");
             return;
         }
         match people::tidy_room(&person.room) {
@@ -100,12 +124,22 @@ impl App {
             }
         }
         let name = person.name.trim().to_owned();
-        let has_birthday = person.born.is_some();
-        self.circle.open = Some(self.circle.people.keep(person));
+        let (living, has_birthday) = (person.is_living(), person.born.is_some());
+        let id = self.circle.people.keep(person);
+        if living {
+            self.circle.open = Some(id);
+        } else if self.circle.tree.is_none() {
+            // They are not in the list of names, so the tree is where to find them.
+            self.circle.tree = Some(companion_core::family::ME);
+        }
         self.circle.sought.clear();
         if self.save_people() {
             self.close_sheets(ctx);
-            self.say(format!("I will remember {name}.{}", if has_birthday { " The birthday is in your calendar." } else { "" }));
+            self.say(format!("I will remember {name}.{}", match (living, has_birthday) {
+                (false, _) => " They are on the family tree, and not in your list of names.",
+                (true, true) => " The birthday is in your calendar.",
+                (true, false) => "",
+            }));
         }
     }
 

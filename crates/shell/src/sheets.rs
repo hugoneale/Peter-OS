@@ -64,6 +64,10 @@ pub enum Sheet {
     With,
     /// One person, and how to reach them.
     Reach(u64),
+    /// Who somebody new on the family tree is to this person.
+    AddKin(u64),
+    /// Which family tree to look at.
+    Families,
     /// Asking them for help with the computer.
     AskHelp(u64),
     /// For whoever is helping: how the computer is.
@@ -158,6 +162,8 @@ impl App {
             Sheet::Relate => ("How are they related?".into(), 860.0),
             Sheet::With => ("Who is it with?".into(), 860.0),
             Sheet::Reach(id) => (self.circle.people.get(id).map_or_else(String::new, |person| person.name.clone()), 860.0),
+            Sheet::AddKin(id) => (if id == companion_core::family::ME { "Who are you adding?".into() } else { format!("Who are they to {}?", self.circle.people.get(id).map_or("them", |person| person.first_name())) }, 860.0),
+            Sheet::Families => ("Whose family?".into(), 860.0),
             Sheet::AskHelp(_) => ("What do you need help with?".into(), 900.0),
             Sheet::ForHelper => ("How this computer is".into(), 900.0),
             Sheet::Join => (format!("Join “{}”", self.around.joining.as_ref().map_or("", |network| network.name.as_str())), 760.0),
@@ -276,6 +282,8 @@ impl App {
             Sheet::Relate => self.relate_sheet(ui),
             Sheet::With => self.with_sheet(ui),
             Sheet::Reach(id) => self.reach_sheet(ui, id),
+            Sheet::AddKin(id) => self.add_kin_sheet(ui, id),
+            Sheet::Families => self.families_sheet(ui),
             Sheet::AskHelp(id) => self.ask_help_sheet(ui, id),
             Sheet::ForHelper => self.for_helper_sheet(ui),
             Sheet::Join => self.join_sheet(ui),

@@ -491,6 +491,7 @@ impl App {
             self.letter = None;
         }
         self.photos.close();
+        self.circle.tree = None;
         if self.chat.is_open() {
             self.end_chat();
         }

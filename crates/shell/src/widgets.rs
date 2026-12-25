@@ -663,6 +663,10 @@ pub fn small_width(ui: &Ui, look: &Look, icon: bool, label: &str) -> f32 {
     ui.painter().layout_no_wrap(label.to_owned(), look.bold(18.0), look.ink).size().x + 28.0 + if icon { 22.0 * look.scale + 8.0 } else { 0.0 }
 }
 
+pub fn small_height(ui: &Ui, look: &Look) -> f32 {
+    (ui.painter().layout_no_wrap("A".to_owned(), look.bold(18.0), look.ink).size().y + 18.0).max(44.0)
+}
+
 /// A lower button with a picture before its words.
 pub fn small_with(ui: &mut Ui, look: &Look, icon: Option<Icon>, label: &str, fill: Color32, ink: Color32) -> Response {
     let ink = if ui.is_enabled() { ink } else { ink.gamma_multiply(0.45) };
