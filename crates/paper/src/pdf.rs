@@ -1,6 +1,6 @@
-//! Reading PDF files. A PDF can come from anywhere, so on Linux it is read by
-//! Poppler in a program of its own: a damaged or hostile file can only stop
-//! that program, and never the desktop.
+//! Reading PDF files. A PDF can come from anywhere, so it is read in a program
+//! of its own, by Poppler on Linux and PDFium on Windows: a damaged or hostile
+//! file can only stop that program, and never the desktop.
 
 use crate::Paragraph;
 use image::RgbImage;
@@ -25,6 +25,7 @@ impl Trouble {
             Self::Broken => "I can't read this document. It may be damaged. Try getting it again from where it came from.",
             Self::NoWords => "This document is a picture of words, so I can't make the words larger by themselves. Try one of the other sizes.",
             Self::Disk => "I could not get this ready. The disk may be full.",
+            Self::Missing if cfg!(windows) => "The part of Companion that reads PDFs could not start. A helper can check that the disk is not full, and that security software is not stopping Companion.",
             Self::Missing => "The part of the computer that reads PDFs is missing. A helper can install “poppler-utils”.",
         }
     }
@@ -70,7 +71,6 @@ impl Pdf {
     }
 }
 
-#[cfg(not(windows))]
 mod engine {
     use super::*;
     use std::{
@@ -80,10 +80,8 @@ mod engine {
     };
 
     /// Runs one of the tools, but never for longer than a minute.
-    fn run(tool: &str, input: &[u8], build: impl FnOnce(&mut Command)) -> Result<(bool, Vec<u8>, String), Trouble> {
-        let mut command = Command::new(tool);
-        build(&mut command);
-        command.env("LC_ALL", "C.UTF-8").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    fn run(mut command: Command, input: &[u8]) -> Result<(bool, Vec<u8>, String), Trouble> {
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|_| Trouble::Missing)?;
         if let Some(mut pipe) = child.stdin.take() {
             let _ = pipe.write_all(input);
@@ -121,9 +119,12 @@ mod engine {
     }
 
     pub fn pages(path: &Path) -> Result<usize, Trouble> {
-        let (ok, out, complaint) = run("pdfinfo", b"", |tool| { tool.arg(full(path)); })?;
+        let (ok, out, complaint) = run(tools::pages(&full(path)), b"")?;
         if complaint.contains("Incorrect password") {
             return Err(Trouble::Locked);
+        }
+        if complaint.contains("PDFium is missing") {
+            return Err(Trouble::Missing);
         }
         let out = String::from_utf8_lossy(&out);
         let pages = out.lines().find_map(|line| line.strip_prefix("Pages:")).and_then(|count| count.trim().parse().ok());
@@ -132,34 +133,106 @@ mod engine {
 
     /// The password goes through a pipe, where other programs can't see it.
     pub fn unlock(path: &Path, password: &str, to: &Path) -> Result<(), Trouble> {
-        let (_, _, complaint) = run("qpdf", password.as_bytes(), |tool| { tool.arg("--password-file=-").arg("--decrypt").arg(full(path)).arg(to); })?;
+        let (_, _, complaint) = run(tools::unlock(&full(path), to), password.as_bytes())?;
         if complaint.contains("invalid password") { Err(Trouble::Locked) } else { Ok(()) }
     }
 
     pub fn draw(path: &Path, page: usize, width: u32) -> Option<RgbImage> {
-        let number = (page + 1).to_string();
-        let (ok, out, _) = run("pdftoppm", b"", |tool| {
-            tool.args(["-f", &number, "-l", &number, "-scale-to-x", &width.to_string(), "-scale-to-y", "-1"]).arg(full(path));
-        })
-        .ok()?;
+        let (ok, out, _) = run(tools::draw(&full(path), &(page + 1).to_string(), &width.to_string()), b"").ok()?;
         ok.then(|| image::load_from_memory(&out).ok()).flatten().map(|page| page.into_rgb8())
     }
 
+    /// The words of a page and where they are, in the form `layout` reads.
+    fn text(path: &Path, page: usize) -> Option<String> {
+        let (_, out, _) = run(tools::text(&full(path), &(page + 1).to_string()), b"").ok()?;
+        Some(String::from_utf8_lossy(&out).into_owned())
+    }
+
     pub fn words(path: &Path, page: usize) -> Vec<Paragraph> {
-        let number = (page + 1).to_string();
-        let found = run("pdftotext", b"", |tool| { tool.args(["-f", &number, "-l", &number, "-bbox-layout"]).arg(full(path)).arg("-"); });
-        found.map(|(_, out, _)| super::layout::paragraphs(&String::from_utf8_lossy(&out))).unwrap_or_default()
+        text(path, page).map(|found| super::layout::paragraphs(&found)).unwrap_or_default()
     }
 
     pub fn places(path: &Path, page: usize, words: &str) -> Vec<[f32; 4]> {
-        let number = (page + 1).to_string();
-        let found = run("pdftotext", b"", |tool| { tool.args(["-f", &number, "-l", &number, "-bbox-layout"]).arg(full(path)).arg("-"); });
-        found.map(|(_, out, _)| super::layout::places(&String::from_utf8_lossy(&out), words)).unwrap_or_default()
+        text(path, page).map(|found| super::layout::places(&found, words)).unwrap_or_default()
+    }
+}
+
+/// Poppler's tools, which the system provides.
+#[cfg(not(windows))]
+mod tools {
+    use std::{path::Path, process::Command};
+
+    fn tool(name: &str) -> Command {
+        let mut command = Command::new(name);
+        command.env("LC_ALL", "C.UTF-8");
+        command
+    }
+
+    pub fn pages(path: &Path) -> Command {
+        let mut command = tool("pdfinfo");
+        command.arg(path);
+        command
+    }
+
+    pub fn unlock(path: &Path, to: &Path) -> Command {
+        let mut command = tool("qpdf");
+        command.arg("--password-file=-").arg("--decrypt").arg(path).arg(to);
+        command
+    }
+
+    pub fn draw(path: &Path, number: &str, width: &str) -> Command {
+        let mut command = tool("pdftoppm");
+        command.args(["-f", number, "-l", number, "-scale-to-x", width, "-scale-to-y", "-1"]).arg(path);
+        command
+    }
+
+    pub fn text(path: &Path, number: &str) -> Command {
+        let mut command = tool("pdftotext");
+        command.args(["-f", number, "-l", number, "-bbox-layout"]).arg(path).arg("-");
+        command
+    }
+}
+
+/// Companion itself, started again as its PDF part. See `part.rs`.
+#[cfg(windows)]
+mod tools {
+    use std::{os::windows::process::CommandExt, path::Path, process::Command};
+
+    /// So that no black window flashes up.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    fn tool(what: &str, path: &Path) -> Command {
+        // A test is not Companion, so it may name a program that has the part.
+        let other = std::env::var_os("COMPANION_PDF_PART").filter(|_| cfg!(debug_assertions));
+        let mut command = Command::new(other.map_or_else(|| std::env::current_exe().unwrap_or_default(), Into::into));
+        command.args(["--part", "pdf", what]).arg(path).creation_flags(CREATE_NO_WINDOW);
+        command
+    }
+
+    pub fn pages(path: &Path) -> Command {
+        tool("pages", path)
+    }
+
+    pub fn unlock(path: &Path, to: &Path) -> Command {
+        let mut command = tool("unlock", path);
+        command.arg(to);
+        command
+    }
+
+    pub fn draw(path: &Path, number: &str, width: &str) -> Command {
+        let mut command = tool("draw", path);
+        command.args([number, width]);
+        command
+    }
+
+    pub fn text(path: &Path, number: &str) -> Command {
+        let mut command = tool("words", path);
+        command.arg(number);
+        command
     }
 }
 
 /// Turns the places of words on a page back into paragraphs.
-#[cfg(any(not(windows), test))]
 mod layout {
     use super::Paragraph;
 
@@ -297,54 +370,5 @@ mod layout {
             assert_eq!(places(&page, "£42.10").len(), 1);
             assert!(places(&page, "£42").is_empty());
         }
-    }
-}
-
-/// Windows has a PDF reader of its own. It draws pages but does not give words.
-#[cfg(windows)]
-mod engine {
-    use super::*;
-    use windows::{
-        Data::Pdf::{PdfDocument, PdfPageRenderOptions},
-        Storage::{StorageFile, Streams::{DataReader, InMemoryRandomAccessStream}},
-        core::HSTRING,
-    };
-
-    fn open(path: &Path) -> Result<PdfDocument, Trouble> {
-        let file = || StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.join();
-        let document = PdfDocument::LoadFromFileAsync(&file().map_err(|_| Trouble::Broken)?).and_then(|wait| wait.join());
-        document.map_err(|why| if why.code().0 as u32 == 0x8007_052B { Trouble::Locked } else { Trouble::Broken })
-    }
-
-    pub fn pages(path: &Path) -> Result<usize, Trouble> {
-        open(path)?.PageCount().map(|count| count as usize).map_err(|_| Trouble::Broken)
-    }
-
-    pub fn unlock(_: &Path, _: &str, _: &Path) -> Result<(), Trouble> {
-        Err(Trouble::Locked)
-    }
-
-    pub fn draw(path: &Path, page: usize, width: u32) -> Option<RgbImage> {
-        let page = open(path).ok()?.GetPage(page as u32).ok()?;
-        let png = || -> windows::core::Result<Vec<u8>> {
-            let (stream, options) = (InMemoryRandomAccessStream::new()?, PdfPageRenderOptions::new()?);
-            options.SetDestinationWidth(width)?;
-            page.RenderWithOptionsToStreamAsync(&stream, &options)?.join()?;
-            let size = stream.Size()? as u32;
-            let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
-            reader.LoadAsync(size)?.join()?;
-            let mut bytes = vec![0; size as usize];
-            reader.ReadBytes(&mut bytes)?;
-            Ok(bytes)
-        };
-        image::load_from_memory(&png().ok()?).ok().map(|page| page.into_rgb8())
-    }
-
-    pub fn words(_: &Path, _: usize) -> Vec<Paragraph> {
-        Vec::new()
-    }
-
-    pub fn places(_: &Path, _: usize, _: &str) -> Vec<[f32; 4]> {
-        Vec::new()
     }
 }

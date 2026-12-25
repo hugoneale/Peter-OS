@@ -377,7 +377,7 @@ impl App {
                 None => widgets::words(ui, &look, "Opening it…"),
                 Some(trouble) => {
                     widgets::subheading(ui, &look, trouble.words());
-                    if trouble == Trouble::Locked && !cfg!(windows) {
+                    if trouble == Trouble::Locked {
                         widgets::secret(ui, &look, "Its password", &mut reader.password, 420.0);
                         unlock = !reader.password.is_empty() && widgets::button(ui, &look, None, "Open it", Style::Main).clicked();
                     }
