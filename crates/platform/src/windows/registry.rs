@@ -15,12 +15,21 @@ use windows::{
 };
 
 pub fn text(key: &str, name: &str) -> Option<String> {
+    read_text(HKEY_CURRENT_USER, key, name)
+}
+
+/// Something about the whole computer, which is only ever read.
+pub fn machine_text(key: &str, name: &str) -> Option<String> {
+    read_text(HKEY_LOCAL_MACHINE, key, name)
+}
+
+fn read_text(root: HKEY, key: &str, name: &str) -> Option<String> {
     let mut buffer = [0u16; 1024];
     let mut size = size_of_val(&buffer) as u32;
     // SAFETY: Windows writes at most `size` bytes and always terminates the text.
     let result = unsafe {
         RegGetValueW(
-            HKEY_CURRENT_USER,
+            root,
             &HSTRING::from(key),
             &HSTRING::from(name),
             RRF_RT_REG_SZ,
