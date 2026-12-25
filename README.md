@@ -242,6 +242,15 @@ People kept under My people in an older version are already there.
 * **On Home**, "What is Anna's phone number?", "When is Tom's birthday?", "Email Susan" and
   "Call Anna" are answered on this computer, without AI.
 
+**Family tree** at the top of Contacts draws the same people as an old-fashioned chart,
+worked out from who each person is ("Daughter", "Tom's wife"). Press anybody to see
+their number, "Add family" to add somebody, and "Another family" for a friend's tree.
+Somebody who has died is shown with their years on the tree, and nowhere else: not in
+the list, the birthdays or the email suggestions. A face that has a name in Pictures is
+their portrait. In very large writing the tree is one person at a time. "Print" makes a
+framed page for the wall. `crates/core/src/family.rs` decides who stands where,
+`crates/shell/src/tree.rs` where that is on the screen and on paper.
+
 Contacts stay on this computer and are in the backups. Like the calendar they are not
 locked by the PIN, so that a number is there when it is needed. The AI is not shown them,
 though the calendar it may ask to see has the names on birthdays. Companion can't dial or

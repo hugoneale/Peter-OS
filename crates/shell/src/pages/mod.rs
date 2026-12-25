@@ -26,4 +26,5 @@ pub mod settings;
 pub mod shopping;
 pub mod setup;
 pub mod touch;
+mod tree;
 pub mod weather;
