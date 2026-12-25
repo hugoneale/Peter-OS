@@ -163,12 +163,15 @@ impl Icon {
                     (0.5 + far * turn.sin(), 0.53 - far * turn.cos())
                 };
                 if matches!(self, Self::Starred) {
-                    // In parts, because only simple shapes can be filled.
-                    let part = |points: Vec<usize>| painter.add(Shape::convex_polygon(points.into_iter().map(|index| at(point(index).0, point(index).1)).collect(), colour, Stroke::NONE));
-                    part(vec![1, 3, 5, 7, 9]);
-                    for tip in [0, 2, 4, 6, 8] {
-                        part(vec![(tip + 9) % 10, tip, tip + 1]);
+                    // From the middle outwards, because only simple shapes can be filled whole.
+                    let mut inside = egui::Mesh::default();
+                    inside.colored_vertex(at(0.5, 0.53), colour);
+                    for index in 0..10 {
+                        let (x, y) = point(index);
+                        inside.colored_vertex(at(x, y), colour);
+                        inside.add_triangle(0, index as u32 + 1, (index as u32 + 1) % 10 + 1);
                     }
+                    painter.add(Shape::mesh(inside));
                 }
                 line(&(0..=10).map(|index| point(index % 10)).collect::<Vec<_>>());
             }
