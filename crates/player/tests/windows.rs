@@ -10,7 +10,7 @@ use playing::Playing;
 use std::path::PathBuf;
 
 fn file(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("files").join(name)
+    std::path::absolute(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("files").join(name)).unwrap()
 }
 
 fn opened(event: &Event) -> bool {

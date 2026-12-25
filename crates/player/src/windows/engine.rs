@@ -250,10 +250,10 @@ impl Player {
             about.SetUnknown(&MF_MEDIA_ENGINE_DXGI_MANAGER, &self.card.share)?;
             about.SetUINT32(&MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32)?;
             let factory: IMFMediaEngineClassFactory = CoCreateInstance(&CLSID_MFMediaEngineClassFactory, None, CLSCTX_INPROC_SERVER)?;
-            let flags = if self.silent { MF_MEDIA_ENGINE_FORCEMUTE.0 as u32 } else { 0 };
-            let engine: IMFMediaEngineEx = factory.CreateInstance(flags, &about)?.cast()?;
+            let engine: IMFMediaEngineEx = factory.CreateInstance(0, &about)?.cast()?;
             self.engine = Some(engine.clone());
             let _ = engine.InsertAudioEffect(&Effect::new(self.wish.clone()), true);
+            engine.SetMuted(self.silent)?;
             engine.SetVolume(self.loud)?;
             engine.SetDefaultPlaybackRate(self.speed)?;
             // Words inside the film are read by a part that older computers lack.
