@@ -183,15 +183,15 @@ impl App {
         let films = self.files.iter().filter(|item| item.kind == Kind::Film).count();
         let music = self.files.iter().filter(|item| item.kind == Kind::Music).count();
         let unfinished: Vec<PathBuf> = self.player.kept.unfinished().into_iter().map(|(path, _)| path.clone()).collect();
-        let discs: Vec<_> = self.devices.list.iter().filter(|device| device.kind == DeviceKind::MusicDisc).cloned().collect();
-        let tiles: Vec<Tile> = discs.iter().map(|disc| Tile { icon: Some(Icon::Disc), title: &disc.name, about: "Music disc in the computer", kind: layout::Kind::Open }).collect();
+        let discs: Vec<_> = self.devices.list.iter().filter(|device| matches!(device.kind, DeviceKind::MusicDisc | DeviceKind::Disc)).cloned().collect();
+        let tiles: Vec<Tile> = discs.iter().map(|disc| Tile { icon: Some(Icon::Disc), title: &disc.name, about: if disc.kind == DeviceKind::MusicDisc { "Music disc in the computer" } else { "Disc in the computer" }, kind: layout::Kind::Open }).collect();
         if let Some(index) = layout::tiles(ui, &look, 280.0, 3, &tiles) {
             let ctx = ui.ctx().clone();
             self.open_device(&discs[index], &ctx);
         }
         self.copy_panel(ui);
         if films + music + unfinished.len() == 0 {
-            widgets::words(ui, &look, if self.is_looking_for_files() { "Looking for your music and films…" } else if !discs.is_empty() { "Press the disc to see its songs. Music and films on this computer show here as well, once there are some." } else { "Nothing is here yet. Music and films show here by themselves when they are in your Music, Videos or Downloads folder. They can also be played straight from a stick or a disc, in My Files." });
+            widgets::words(ui, &look, if self.is_looking_for_files() { "Looking for your music and films…" } else if !discs.is_empty() { "Press the disc to see what is on it. Music and films on this computer show here as well, once there are some." } else { "Nothing is here yet. Music and films show here by themselves when they are in your Music, Videos or Downloads folder. They can also be played straight from a stick or a disc, in My Files." });
             return;
         }
         if films == 0 && self.player.tab == Tab::Films || self.player.tab == Tab::Unfinished && unfinished.is_empty() {

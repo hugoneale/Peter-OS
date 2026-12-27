@@ -1,11 +1,11 @@
 use crate::{
     app::App,
-    devices::{Screen, about, files, is_film_disc},
+    devices::{Screen, about, files},
     layout::{self, Kind as Act, Tile},
     widgets::{self, Icon, Style},
 };
 use companion_core::{files::Kind, player::clock};
-use companion_platform::{Device, DeviceKind, DiscMusic, JoinStep};
+use companion_platform::{self as platform, Device, DeviceKind, DiscMusic, FilmDisc, JoinStep};
 use eframe::egui::{Context, ProgressBar, Ui};
 
 pub fn icon(kind: DeviceKind) -> Icon {
@@ -232,8 +232,8 @@ impl App {
         let Some(entries) = entries else {
             return widgets::words(ui, &look, "Reading it…");
         };
-        if device.kind == DeviceKind::Disc && folder == root && is_film_disc(&root) {
-            return widgets::words(ui, &look, "This is a film disc. Companion can't play these yet. A film that is an ordinary file, on a disc or a stick, does play.");
+        if device.kind == DeviceKind::Disc && folder == root && let Some(kind) = FilmDisc::at(&root) {
+            return self.film_disc(ui, kind);
         }
         let camera = matches!(device.kind, DeviceKind::Camera | DeviceKind::Phone | DeviceKind::Card);
         let photos = entries.iter().any(|entry| entry.kind == Some(Kind::Photo));
@@ -279,6 +279,21 @@ impl App {
         }
         if let Some(path) = go_to {
             self.show_folder(path, &ctx);
+        }
+    }
+
+    fn film_disc(&mut self, ui: &mut Ui, kind: FilmDisc) {
+        let look = self.look;
+        if !platform::has_vlc() {
+            widgets::words(ui, &look, "This is a film disc. To play it, this computer needs VLC, a free program. A helper can get it from videolan.org, and should open it once to answer its first question. After that, a button to play the film shows here.");
+            return;
+        }
+        if widgets::button(ui, &look, Some(Icon::Film), "Play the film", Style::Main).clicked() {
+            self.play_film_disc();
+        }
+        widgets::words(ui, &look, "The film fills the screen. If it begins with a list, press Play in the list with the mouse. To stop it and come back, press the Home button on the screen.");
+        if kind == FilmDisc::BluRay {
+            widgets::words(ui, &look, "This is a Blu-ray disc. Shop-bought ones are locked very tightly, and most will not play on a computer.");
         }
     }
 
@@ -418,7 +433,7 @@ fn trouble_steps(device: &Device) -> &'static [&'static str] {
         DeviceKind::Disc | DeviceKind::MusicDisc => &[
             "Take the disc out and wipe it from the middle outwards with a soft cloth.",
             "Put it in with the printed side up.",
-            "Companion can't play film discs, such as DVDs, yet. Music discs and discs with ordinary files are fine.",
+            "Film discs, such as DVDs, need a free program called VLC. Open the disc in My Files to see if it is here.",
         ],
         DeviceKind::Headphones | DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Other if device.wireless => {
             &["Check that it is charged and switched on.", "Bring it closer to the computer.", "Switch it off, count to ten, and switch it on again."]

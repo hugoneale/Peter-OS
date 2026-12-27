@@ -9,7 +9,7 @@ use companion_core::{
     files::{Item, Kind, scan},
     intent::{Page, today},
 };
-use companion_platform::{self as platform, Device, DeviceKind, DiscMusic, JoinStep, Result};
+use companion_platform::{self as platform, Device, DeviceKind, DiscMusic, FilmDisc, JoinStep, Result};
 use eframe::egui::Context;
 use std::{
     path::{Path, PathBuf},
@@ -39,10 +39,6 @@ pub struct Browse {
     pub music: Option<DiscMusic>,
 }
 
-/// Discs with a film to be put in a television player keep it in one of these.
-pub fn is_film_disc(root: &Path) -> bool {
-    ["VIDEO_TS", "BDMV"].iter().any(|folder| root.join(folder).is_dir())
-}
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -89,6 +85,8 @@ pub struct Devices {
     pub busy: Option<String>,
     /// It was asked for by name, so it plays as soon as its songs are known.
     play_disc: bool,
+    /// The film disc that VLC is playing.
+    film: Option<platform::Film>,
     answers: Receiver<Answer>,
     answer: Sender<Answer>,
     pub looking: Option<Instant>,
@@ -137,6 +135,7 @@ impl Devices {
             sending: None,
             busy: None,
             play_disc: false,
+            film: None,
             answers,
             answer,
             looking: None,
@@ -288,6 +287,7 @@ impl App {
         let browsed = self.devices.browse.take().filter(|browse| browse.device.id == device.id).map(|browse| browse.root);
         self.devices.screen = if self.devices.screen == Screen::Browse { Screen::Files } else { self.devices.screen };
         self.photos.close();
+        self.stop_film_disc();
         // A song that is still being read would keep the disc in.
         let root = browsed.or(device.place.clone());
         if self.player.on.as_ref().is_some_and(|on| root.is_some_and(|root| on.path.starts_with(root))) {
@@ -303,12 +303,40 @@ impl App {
         });
     }
 
-    /// Plays the music disc that is in the computer, if there is one.
+    /// Plays the disc that is in the computer, if there is one.
     pub fn play_disc(&mut self, ctx: &Context) -> bool {
-        let Some(device) = self.devices.list.iter().find(|device| device.kind == DeviceKind::MusicDisc).cloned() else { return false };
+        let Some(device) = self.devices.list.iter().find(|device| matches!(device.kind, DeviceKind::MusicDisc | DeviceKind::Disc)).cloned() else { return false };
         self.devices.play_disc = device.trouble.is_none();
         self.open_device(&device, ctx);
         true
+    }
+
+    /// Otherwise it would go on behind Companion, where only its sound is noticed.
+    pub fn stop_film_disc(&mut self) {
+        if let Some(mut film) = self.devices.film.take()
+            && film.is_on()
+        {
+            film.stop();
+            self.say("I have stopped the film. The disc is still in the computer.");
+        }
+    }
+
+    /// Hands the film disc that is open to VLC, which fills the screen with it.
+    pub fn play_film_disc(&mut self) {
+        let Some(root) = self.devices.browse.as_ref().map(|browse| browse.root.clone()) else { return };
+        let Some(kind) = FilmDisc::at(&root) else { return };
+        self.stop_film_disc();
+        // Two sounds at once would be a muddle.
+        if self.player.on.is_some() {
+            self.stop_playing();
+        }
+        match platform::play_film_disc(kind, &root) {
+            Ok(film) => {
+                self.devices.film = Some(film);
+                self.say("Your film is starting. It can take a minute. To stop it and come back, press the Home button on the screen.");
+            }
+            Err(why) => self.say(why),
+        }
     }
 
     /// Plays the songs on the disc that is open, from this one on.
@@ -360,7 +388,11 @@ impl App {
                 }
                 self.say(format!("Here is “{}”.", device.name));
                 self.devices.browse = Some(Browse { device, root: place.clone(), folder: place.clone(), entries: None, music: None });
-                self.show_folder(place, ctx);
+                self.show_folder(place.clone(), ctx);
+                // A music disc waits until its songs are known.
+                if self.devices.browse.as_ref().is_some_and(|browse| browse.device.kind == DeviceKind::Disc) && std::mem::take(&mut self.devices.play_disc) && FilmDisc::at(&place).is_some() {
+                    self.play_film_disc();
+                }
             }
             Answer::Opened(_, Err(why)) => {
                 self.devices.busy = None;

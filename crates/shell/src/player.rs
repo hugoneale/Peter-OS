@@ -440,9 +440,10 @@ impl App {
     /// Finds music or a film by words from its name, and plays it.
     fn play_something(&mut self, sought: &str, ctx: &Context) {
         let words: Vec<String> = sought.split_whitespace().map(str::to_lowercase).collect();
-        if words.iter().any(|word| ["disc", "disk", "cd"].contains(&word.as_str())) && words.iter().all(|word| ["disc", "disk", "cd", "whole", "in", "computer"].contains(&word.as_str())) {
+        const DISCS: [&str; 4] = ["disc", "disk", "cd", "dvd"];
+        if words.iter().any(|word| DISCS.contains(&word.as_str())) && words.iter().all(|word| DISCS.contains(&word.as_str()) || ["whole", "in", "computer"].contains(&word.as_str())) {
             if !self.play_disc(ctx) {
-                self.say("There is no music disc in the computer. Put one in with the printed side up, and wait a moment.");
+                self.say("There is no disc in the computer. Put one in with the printed side up, and wait a moment.");
             }
             return;
         }

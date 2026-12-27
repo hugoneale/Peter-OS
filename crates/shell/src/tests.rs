@@ -513,7 +513,7 @@ fn the_songs_on_a_music_disc_are_shown_and_played_in_order() {
     settle(&mut h);
     h.state_mut().told_to_play(&companion_core::intent::Playing::Some("disc".into()), &ctx);
     settle(&mut h);
-    h.get_by_label_contains("There is no music disc in the computer");
+    h.get_by_label_contains("There is no disc in the computer");
 }
 
 #[test]
@@ -527,7 +527,13 @@ fn a_film_disc_says_what_it_is() {
     h.state_mut().devices_changed(vec![disc.clone()]);
     h.state_mut().open_device(&disc, &ctx);
     wait_for(&mut h, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.entries.is_some()));
-    h.get_by_label_contains("This is a film disc");
+    if companion_platform::has_vlc() {
+        h.get_by_label("Play the film");
+    } else {
+        h.get_by_label_contains("needs VLC, a free program");
+        h.state_mut().told_to_play(&companion_core::intent::Playing::Some("dvd".into()), &ctx);
+        wait_for(&mut h, |app| app.caption().contains("is not on this computer"));
+    }
 }
 
 #[test]
