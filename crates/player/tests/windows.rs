@@ -69,16 +69,21 @@ fn a_film_held_sideways_is_turned() {
     assert!(dot(20)[0] > 200 && dot(160)[2] > 200, "{:?} {:?}", dot(20), dot(160));
 }
 
+/// A server has nothing to play a song through, and Companion must say so. Any other fault still fails here.
+fn has_no_loudspeakers(event: &Event) -> bool {
+    let Event::Failed(why) = event else { return false };
+    assert!(why.contains("loudspeakers"), "{why}");
+    eprintln!("This computer has no loudspeakers, so only that was tested.");
+    true
+}
+
 #[test]
 fn a_song_says_what_it_is_and_a_letter_is_not_a_song() {
     let folder = tempfile::tempdir().unwrap();
     let mut player = Playing::start();
     player.tell(&Command::Open { path: file("song.mp3"), at: 0.0, words: None });
     let about = player.until("its name", |event| matches!(event, Event::About { .. } | Event::Failed(_)));
-    // A server has nothing to play it through, and Companion must say so. Any other fault still fails here.
-    if let Event::Failed(why) = &about {
-        assert!(why.contains("loudspeakers"), "{why}");
-        eprintln!("This computer has no loudspeakers, so only that was tested.");
+    if has_no_loudspeakers(&about) {
         return;
     }
     assert!(matches!(&about, Event::About { title, by, album, cover: true } if title == "Blue Skies" && by == "The Band" && album == "Evenings"), "{about:?}");
@@ -100,7 +105,11 @@ fn a_song_on_a_disc_plays_and_goes_where_it_is_told() {
     let mut player = Playing::start_with(&[("COMPANION_DISC_IMAGE", &image)]);
     // No such file has to be there, as some discs do not show their songs.
     player.tell(&Command::Open { path: "Q:\\Track01.cda".into(), at: 0.0, words: None });
-    let Event::Opened { length, film: false, .. } = player.until("opening", opened) else { panic!() };
+    let first = player.until("opening", |event| opened(event) || matches!(event, Event::Failed(_)));
+    if has_no_loudspeakers(&first) {
+        return;
+    }
+    let Event::Opened { length, film: false, .. } = first else { panic!("{first:?}") };
     assert!((length - 12.0).abs() < 0.1, "{length}");
     player.until("playing", |event| matches!(event, Event::At { seconds, playing: true } if *seconds > 1.0));
     player.tell(&Command::Go(10.5));
