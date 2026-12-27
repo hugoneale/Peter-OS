@@ -3,6 +3,7 @@ use crate::{
     app::App,
     devices::Screen,
     layout::{self, Kind as Act, Tile},
+    sheets::Sheet,
     widgets::{self, Icon, Style},
 };
 use chrono::{Local, TimeDelta};
@@ -18,6 +19,7 @@ use eframe::egui::{Frame, Margin, Role, Ui};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -67,7 +69,15 @@ pub struct FileList {
     /// Files that are about what was typed, and when the last letter was typed.
     about: HashSet<PathBuf>,
     typed_at: Option<Instant>,
+    /// Which files suit, for each of the kinds, and what that was worked out for.
+    /// There may be tens of thousands, so it is not done for every picture of the screen.
+    listed: Option<(Suits, Listed)>,
 }
+
+/// The round of looking for files, what was typed, and how many are about it.
+type Suits = (u64, String, Search, usize);
+/// By their places in the list of all files.
+type Listed = Rc<[Vec<usize>; 6]>;
 
 impl FileList {
     pub fn search(&mut self, search: Search) {
@@ -92,6 +102,28 @@ impl FileList {
 }
 
 impl App {
+    /// The files that suit what is looked for, for each of `Group::ALL`.
+    fn listed(&mut self) -> Listed {
+        let suits = (self.files_round, self.list.text.clone(), self.list.base.clone(), self.list.about.len());
+        if let Some((of, listed)) = &self.list.listed
+            && *of == suits
+        {
+            return listed.clone();
+        }
+        let downloads = self.folders.downloads.as_deref();
+        let mut listed: [Vec<usize>; 6] = Default::default();
+        for (at, item) in self.files.iter().enumerate().filter(|(_, item)| self.list.shows(item)) {
+            for ((group, _, _), list) in Group::ALL.iter().zip(&mut listed) {
+                if group.has(item, downloads) {
+                    list.push(at);
+                }
+            }
+        }
+        let listed = Rc::new(listed);
+        self.list.listed = Some((suits, listed.clone()));
+        listed
+    }
+
     pub fn files_page(&mut self, ui: &mut Ui) {
         if self.devices.screen != Screen::Files {
             return self.devices_page(ui);
@@ -99,7 +131,13 @@ impl App {
         let look = self.look;
         if self.devices.sending.is_some() {
             widgets::heading(ui, &look, "My Files");
-        } else if widgets::header(ui, &look, "My Files", "Everything you have saved, in one place.", |ui| widgets::button(ui, &look, Some(Icon::Stick), "Connected devices", Style::Plain).clicked()) {
+        } else if widgets::header(ui, &look, "My Files", "Everything you have saved, in one place.", |ui| {
+            let devices = widgets::button(ui, &look, Some(Icon::Stick), "Connected devices", Style::Plain).clicked();
+            if widgets::button(ui, &look, Some(Icon::Folder), "Where I look", Style::Plain).clicked() {
+                self.open_sheet(Sheet::LookIn);
+            }
+            devices
+        }) {
             self.devices.screen = Screen::List;
         }
         self.copy_panel(ui);
@@ -161,11 +199,11 @@ impl App {
     fn file_groups(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        let downloads = self.folders.downloads.as_deref();
-        let found: Vec<&Item> = self.files.iter().filter(|item| self.list.shows(item)).collect();
-        let counts = Group::ALL.map(|(group, _, _)| found.iter().filter(|item| group.has(item, downloads)).count());
+        let listed = self.listed();
+        let counts = [0, 1, 2, 3, 4, 5].map(|at| listed[at].len());
         let here = self.list.group;
-        let items: Vec<&Item> = found.into_iter().filter(|item| here.has(item, downloads)).collect();
+        let items = &listed[Group::ALL.iter().position(|(group, _, _)| *group == here).unwrap_or_default()];
+        let files = &self.files;
         let looking = self.is_looking_for_files();
         let sending = self.devices.sending.as_ref().and_then(|device| Some((device.name.clone(), device.place.clone()?)));
         let act = if sending.is_some() { "Copy" } else { "Open" };
@@ -189,7 +227,7 @@ impl App {
         let mut open = None;
         let mut list = |ui: &mut Ui, bottom: f32| {
             if items.is_empty() {
-                return widgets::ink(ui, &look, if looking { "Looking through your files…" } else { "There is nothing here." }, 20.0, true);
+                return widgets::ink(ui, &look, if looking { "Looking through your files…" } else { "There is nothing here. If you expected something, press Where I look." }, 20.0, true);
             }
             // As many as there is room for, and the rest on the next page.
             let each = widgets::file_height(ui, &look) + 4.0;
@@ -197,10 +235,10 @@ impl App {
             let shown = if items.len() <= room(4.0) { items.len() } else { room(56.0 * look.scale.sqrt()) };
             let pages = items.len().div_ceil(shown);
             *page = (*page).min(pages - 1);
-            for item in items.iter().skip(*page * shown).take(shown) {
+            for item in items.iter().skip(*page * shown).take(shown).filter_map(|at| files.get(*at)) {
                 let about = format!("{}, {}", item.folder, day(item.changed));
                 if widgets::file(ui, &look, super::devices::kind_icon(Some(item.kind)), &item.name, &about, act).clicked() {
-                    open = Some((*item).clone());
+                    open = Some(item.clone());
                 }
             }
             if pages > 1 {
@@ -320,7 +358,7 @@ impl App {
                 self.open_office(app);
             }
         } else if app != OfficeApp::Word {
-            widgets::words(ui, &look, &format!("{} is not on this computer. A helper can install it.", app.name()));
+            widgets::words(ui, &look, &format!("{} is not on this computer. A helper can install it{}.", app.name(), if cfg!(windows) { ", or LibreOffice from libreoffice.org, which is free and opens inside Companion" } else { "" }));
         }
     }
 
@@ -328,7 +366,13 @@ impl App {
         let look = self.look;
         let ctx = ui.ctx().clone();
         let starred = self.favourite_documents;
-        let found: Vec<Item> = self.files.iter().filter(|item| if starred { is_document(item.kind) && self.favourites.has(&item.path) } else { kind == item.kind && self.list.shows(item) }).cloned().collect();
+        let listed = self.listed();
+        let files = &self.files;
+        let found: Vec<&Item> = if starred {
+            files.iter().filter(|item| is_document(item.kind) && self.favourites.has(&item.path)).collect()
+        } else {
+            listed[0].iter().filter_map(|at| files.get(*at)).filter(|item| item.kind == kind).collect()
+        };
         if found.is_empty() {
             let text = if self.is_looking_for_files() { "Looking through your files…" } else if starred { "You have no favourites yet. Press the star beside a letter, spreadsheet or slides, and it will be here too." } else { "There is nothing here yet." };
             widgets::subheading(ui, &look, text);
@@ -344,7 +388,7 @@ impl App {
         let rows = layout::rows_that_fit(ui, 24.0 * if sending.is_some() { 3.0 } else { 2.0 } * look.scale + 34.0, 2, 64.0);
         let shown = columns * rows;
         let start = self.list_page.min((count - 1) / shown) * shown;
-        let items = &found[start..(start + shown).min(count)];
+        let items: Vec<Item> = found[start..(start + shown).min(count)].iter().map(|item| (*item).clone()).collect();
         let act = if sending.is_some() { "Copy" } else { "Open" };
         let abouts: Vec<_> = items.iter().map(|item| format!("In {}, {}", item.folder, day(item.changed))).collect();
         let tiles: Vec<_> = items.iter().zip(&abouts).map(|(item, about)| Tile { icon: Some(super::devices::kind_icon(Some(item.kind))), title: &item.name, about, kind: Act::Action(act) }).collect();

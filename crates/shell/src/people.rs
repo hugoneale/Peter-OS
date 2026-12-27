@@ -3,6 +3,7 @@
 use crate::{app::App, sheets::Sheet};
 use chrono::Local;
 use companion_core::{
+    family::{Family, KNOWN_AS, whose},
     intent::{Page, today},
     people::{self, Born, People, Person, Tie, Want},
     storage::Store,
@@ -20,6 +21,16 @@ pub struct Circle {
     pub form: Person,
     /// The birthday as it was typed.
     pub born: String,
+    /// The year they died, as it was typed.
+    pub died: String,
+    /// Whose family tree is on the page, when it is not the list of names.
+    pub tree: Option<u64>,
+    pub trees: crate::tree::Trees,
+    /// The list of who they can be is open, and the box for anything not on it.
+    pub who_open: bool,
+    pub who_typed: bool,
+    /// The person was put in the form by the question of whose they are.
+    pub placed: Option<u64>,
     /// The box for a video room was asked for.
     pub with_room: bool,
     /// The relation that is being added: what they are, and to whom.
@@ -42,7 +53,7 @@ pub struct Circle {
 impl Circle {
     pub fn new(store: &Store, folder: PathBuf) -> Self {
         let people: People = store.load("people").0;
-        Self { people: people.settled(), form: Person::default(), born: String::new(), with_room: false, how: String::new(), sought: String::new(), choosing: String::new(), open: None, wrong: None, trouble: String::new(), with_facts: true, letter: None, call: None, folder }
+        Self { people: people.settled(), form: Person::default(), born: String::new(), died: String::new(), tree: None, trees: crate::tree::Trees::default(), who_open: false, who_typed: false, placed: None, with_room: false, how: String::new(), sought: String::new(), choosing: String::new(), open: None, wrong: None, trouble: String::new(), with_facts: true, letter: None, call: None, folder }
     }
 
     /// Who the call that is open is with.
@@ -51,10 +62,25 @@ impl Circle {
     }
 }
 
+pub fn is_in_list(who: &str) -> bool {
+    KNOWN_AS.iter().flat_map(|(_, all)| *all).any(|one| one.eq_ignore_ascii_case(who.trim()))
+}
+
+/// A year typed by itself.
+fn year(typed: &str) -> Option<i32> {
+    typed.trim().parse().ok().filter(|year| (1700..=chrono::Datelike::year(&today())).contains(year))
+}
+
 impl App {
     /// Opens the form for somebody new, or to change what is kept.
     pub fn change_person(&mut self, person: Person) {
-        self.circle.born = person.born.map(Born::said).unwrap_or_default();
+        let year = |year: Option<i32>| year.map(|year| year.to_string()).unwrap_or_default();
+        self.circle.born = person.born.map_or_else(|| year(person.born_in), Born::said);
+        self.circle.died = year(person.died);
+        // Whatever was typed before there was a list is still there to be changed.
+        self.circle.who_typed = !person.who.trim().is_empty() && !is_in_list(&person.who);
+        self.circle.who_open = false;
+        self.circle.placed = None;
         self.circle.form = person;
         self.circle.with_room = false;
         self.circle.wrong = None;
@@ -88,8 +114,20 @@ impl App {
             return;
         }
         person.born = Born::read(&self.circle.born, today());
-        if person.born.is_none() && !self.circle.born.trim().is_empty() {
-            self.circle.wrong = Some("I don't know that birthday. Type it like 5 March 1950, or 5 March if you don't know the year.");
+        person.born_in = if person.born.is_none() { year(&self.circle.born) } else { None };
+        if person.born.is_none() && person.born_in.is_none() && !self.circle.born.trim().is_empty() {
+            self.circle.wrong = Some("I don't know that birthday. Type it like 5 March 1950, or 5 March if you don't know the year, or only 1950.");
+            return;
+        }
+        person.died = if person.gone { year(&self.circle.died) } else { None };
+        if person.gone && person.died.is_none() && !self.circle.died.trim().is_empty() {
+            self.circle.wrong = Some("I don't know that year. Type it like 2019, or leave it empty.");
+            return;
+        }
+        if let (Some(born), Some(died)) = (person.born.and_then(|born| born.year).or(person.born_in), person.died)
+            && died < born
+        {
+            self.circle.wrong = Some("The year they died is before the year they were born.");
             return;
         }
         match people::tidy_room(&person.room) {
@@ -100,12 +138,22 @@ impl App {
             }
         }
         let name = person.name.trim().to_owned();
-        let has_birthday = person.born.is_some();
-        self.circle.open = Some(self.circle.people.keep(person));
+        let (living, has_birthday) = (person.is_living(), person.born.is_some());
+        let id = self.circle.people.keep(person);
+        if living {
+            self.circle.open = Some(id);
+        } else if self.circle.tree.is_none() {
+            // They are not in the list of names, so the tree is where to find them.
+            self.circle.tree = Some(companion_core::family::ME);
+        }
         self.circle.sought.clear();
         if self.save_people() {
             self.close_sheets(ctx);
-            self.say(format!("I will remember {name}.{}", if has_birthday { " The birthday is in your calendar." } else { "" }));
+            self.say(format!("I will remember {name}.{}", match (living, has_birthday) {
+                (false, _) => " They are on the family tree, and not in your list of names.",
+                (true, true) => " The birthday is in your calendar.",
+                (true, false) => "",
+            }));
         }
     }
 
@@ -115,6 +163,42 @@ impl App {
             self.close_sheets(ctx);
             self.say("They are not in your contacts any more.");
         }
+    }
+
+    /// Who the person in the form is, chosen from the list. If they belong to
+    /// somebody and it can only be one person, that is filled in as well.
+    pub fn choose_who(&mut self, who: &str) {
+        let before = whose(&self.circle.form.who).and_then(|whose| self.belongs_to(whose).map(|to| (whose, to)));
+        self.circle.form.who = who.to_owned();
+        self.circle.wrong = None;
+        let after = whose(who);
+        if let Some((whose, to)) = before
+            && (after.is_some() || self.circle.placed == Some(to))
+        {
+            self.circle.form.ties.retain(|tie| tie.to != to || !whose.is_answered_by(&tie.how));
+        }
+        let Some(after) = after else { return };
+        let family = Family::of(&self.circle.people);
+        let likely: Vec<u64> = after.likely(&family, &self.circle.people).into_iter().filter(|id| *id != self.circle.form.id).collect();
+        // A grandson who should have been a granddaughter still has the same mother.
+        let same = before.map(|(_, to)| to).filter(|to| likely.contains(to));
+        if let Some(to) = same.or(if let [one] = likely[..] { Some(one) } else { None }) {
+            self.place_with(to);
+        }
+    }
+
+    /// Whoever the person in the form is already said to belong to.
+    pub fn belongs_to(&self, whose: companion_core::family::Whose) -> Option<u64> {
+        self.circle.form.ties.iter().find(|tie| whose.is_answered_by(&tie.how)).map(|tie| tie.to)
+    }
+
+    /// Answers whose they are.
+    pub fn place_with(&mut self, to: u64) {
+        let Some(whose) = whose(&self.circle.form.who) else { return };
+        let how = whose.how(&Family::of(&self.circle.people), to).to_owned();
+        self.circle.form.ties.retain(|tie| tie.to != to && !whose.is_answered_by(&tie.how));
+        self.circle.form.ties.push(Tie { to, how });
+        self.circle.placed = Some(to);
     }
 
     /// Relates the person in the form to somebody else in the list.

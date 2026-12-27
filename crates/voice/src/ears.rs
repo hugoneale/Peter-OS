@@ -1,6 +1,8 @@
 //! Listens. The microphone stays open for the whole conversation. A small model
 //! notices when somebody has finished speaking, and another writes down the words.
 
+#[cfg(windows)]
+use crate::sherpa as sherpa_onnx;
 use crate::{
     Heard,
     download::{DETECTOR, RECOGNISER},
@@ -87,6 +89,36 @@ fn load(folder: &Path) -> Option<(VoiceActivityDetector, OfflineRecognizer)> {
     Some((VoiceActivityDetector::create(&detector, 40.0)?, recogniser))
 }
 
+/// The words of the next thing that was said, once it is finished.
+fn next_words(detector: &VoiceActivityDetector, recogniser: &OfflineRecognizer) -> Option<String> {
+    while let Some(speech) = detector.front() {
+        let recording = recogniser.create_stream();
+        recording.accept_waveform(RATE, speech.samples());
+        detector.pop();
+        recogniser.decode(&recording);
+        let words = recording.get_result().map(|result| result.text.trim().to_owned()).unwrap_or_default();
+        // A cough or a door can come out as a single letter or a full stop.
+        if words.chars().filter(|c| c.is_alphanumeric()).count() > 1 {
+            return Some(words);
+        }
+    }
+    None
+}
+
+/// What the listening would make of a recording, for trying it out without a microphone.
+pub fn write_down(folder: &Path, samples: &[f32], rate: u32) -> Option<Vec<String>> {
+    let (detector, recogniser) = load(folder)?;
+    let mut sound = LinearResampler::create(rate as i32, RATE)?.resample(samples, true);
+    // The quiet afterwards is what says that the speaker has finished.
+    sound.extend(std::iter::repeat_n(0.0, (PAUSE * 2.0 * RATE as f32) as usize));
+    let mut heard = Vec::new();
+    for window in sound.as_chunks::<512>().0 {
+        detector.accept_waveform(window);
+        heard.extend(std::iter::from_fn(|| next_words(&detector, &recogniser)));
+    }
+    Some(heard)
+}
+
 fn listen(folder: &Path, mouth: &Mouth, stop: &AtomicBool, level: &AtomicU32, tell: &dyn Fn(Heard)) -> Result<(), &'static str> {
     const NO_MICROPHONE: &str = "I can't find a microphone. Please check it is plugged in. You can type instead.";
     let (detector, recogniser) = load(folder).ok_or("The listening files are damaged. Please download the voice again in Settings.")?;
@@ -134,14 +166,8 @@ fn listen(folder: &Path, mouth: &Mouth, stop: &AtomicBool, level: &AtomicU32, te
         if detector.detected() {
             quiet_since = Instant::now();
         }
-        while let Some(speech) = detector.front() {
-            let recording = recogniser.create_stream();
-            recording.accept_waveform(RATE, speech.samples());
-            detector.pop();
-            recogniser.decode(&recording);
-            let words = recording.get_result().map(|result| result.text.trim().to_owned()).unwrap_or_default();
-            // A cough or a door can come out as a single letter or a full stop.
-            if words.chars().filter(|c| c.is_alphanumeric()).count() > 1 && !stop.load(Ordering::Relaxed) {
+        while let Some(words) = next_words(&detector, &recogniser) {
+            if !stop.load(Ordering::Relaxed) {
                 tell(Heard::Words(words));
             }
         }

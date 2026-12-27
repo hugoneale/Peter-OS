@@ -463,7 +463,11 @@ impl App {
                 self.download = None;
                 self.settings.speak = true;
                 self.settings_changed(ctx);
-                self.say("My new voice is ready. This is how I sound.");
+                if self.speech.is_ready() {
+                    self.say("My new voice is ready. This is how I sound.");
+                } else {
+                    self.say("I have fetched the new voice, but this computer would not start it. I will carry on with this one.");
+                }
             }
             Some(Err(why)) => {
                 self.download = None;
@@ -660,7 +664,7 @@ impl App {
     }
 
     pub fn start_talking(&mut self, ctx: &Context) {
-        if Speech::POSSIBLE && !self.speech.is_ready() {
+        if self.speech.is_possible() && !self.speech.is_ready() {
             self.open_settings(crate::pages::settings::Part::Voice, ctx);
             self.say("To talk with you I need my voice and hearing. Press Get the realistic voice. It only happens once.");
             return;
@@ -670,14 +674,14 @@ impl App {
         (self.chat.open, self.chat.beside) = (self.page == Page::Home, self.page != Page::Home);
         self.show("One moment. I am getting the microphone ready.");
         self.talk = Some(Talk { ready: false, quiet_tries: 0 });
-        if Speech::POSSIBLE {
+        if self.speech.is_possible() {
             let ctx = ctx.clone();
             self.speech.warm();
             self.speech.listen(move || ctx.request_repaint());
         }
     }
 
-    pub fn end_talking(&mut self, farewell: &str) {
+    pub fn end_talking(&mut self, farewell: impl Into<std::borrow::Cow<'static, str>>) {
         self.say(farewell);
         self.talk = None;
         self.speech.stop_listening();
@@ -692,7 +696,7 @@ impl App {
         while let Some(heard) = self.speech.heard() {
             self.heard(heard, ctx);
         }
-        if Speech::POSSIBLE {
+        if self.speech.is_possible() {
             return;
         }
         // Here the computer's own recogniser hears one sentence at a time.
@@ -740,7 +744,7 @@ impl App {
                 if self.page == Page::Home { self.search_everything(&whole, ctx) } else { self.request(&whole, ctx) }
             }
             Heard::Silence => self.end_talking("I have stopped listening, because it has gone quiet. Press Talk whenever you need me."),
-            Heard::Trouble(why) => self.end_talking(&why),
+            Heard::Trouble(why) => self.end_talking(why),
         }
     }
 

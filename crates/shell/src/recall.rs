@@ -20,7 +20,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{
-        Arc, RwLock, RwLockReadGuard,
+        Arc, Mutex, RwLock, RwLockReadGuard,
         atomic::{AtomicUsize, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
@@ -53,7 +53,10 @@ pub struct Recall {
 /// The key is beside it, in a file only this user can read. The documents and
 /// photographs themselves are no better protected, and asking the computer's
 /// password store would put a question on the screen at every start.
-fn drawer(data: &Path) -> Option<Drawer> {
+pub fn drawer(data: &Path) -> Option<Drawer> {
+    // Two that ask at once, at the very first start, must get the same key.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|broken| broken.into_inner());
     let file = data.join("recall.key");
     let known = std::fs::read(&file).ok().and_then(|bytes| <[u8; 32]>::try_from(bytes).ok());
     let key = match known {
@@ -109,6 +112,17 @@ pub fn look_for_faces(path: &Path) -> Vec<Face> {
     std::panic::catch_unwind(look).ok().flatten().unwrap_or_default()
 }
 
+/// Goes up when more kinds of document can be read than before.
+const READER: &[u8] = b"2";
+
+/// Documents that an earlier version found no words in are read once more.
+fn forget_unread(index: &mut Index) {
+    index.entries.retain(|path, entry| {
+        let ending = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+        !entry.passages.is_empty() || !matches!(ending.as_str(), "pdf" | "doc" | "rtf")
+    });
+}
+
 struct Worker {
     index: Arc<RwLock<Index>>,
     drawer: Option<Drawer>,
@@ -126,7 +140,9 @@ impl Worker {
         self.unsaved = None;
         let bytes = postcard::to_stdvec(&*self.index());
         if let (Some(drawer), Ok(bytes)) = (&self.drawer, bytes) {
-            let _ = drawer.put("index", &bytes);
+            if drawer.put("index", &bytes).is_ok() {
+                let _ = drawer.put("reader", READER);
+            }
         }
     }
 
@@ -165,6 +181,7 @@ impl Worker {
                 self.unsaved = None;
                 if let Some(drawer) = &self.drawer {
                     drawer.remove("index");
+                    drawer.remove("reader");
                     drawer.remove("names");
                 }
             }
@@ -195,8 +212,11 @@ impl Recall {
             worker.drawer = drawer(&data);
             let kept = |name: &str| worker.drawer.as_ref()?.get(name);
             let names = kept("names").and_then(|bytes| postcard::from_bytes(&bytes).ok()).unwrap_or_default();
-            if let Some(kept) = kept("index").and_then(|bytes| postcard::from_bytes(&bytes).ok()) {
-                *worker.index() = kept;
+            if let Some(mut index) = kept("index").and_then(|bytes| postcard::from_bytes::<Index>(&bytes).ok()) {
+                if kept("reader").as_deref() != Some(READER) {
+                    forget_unread(&mut index);
+                }
+                *worker.index() = index;
             }
             if tell.send(Some(names)).is_err() {
                 return;
@@ -296,7 +316,7 @@ impl App {
             }
         }
         let now = (self.files_round, self.settings.know_files, self.settings.know_faces);
-        if self.files_round == 0 || self.recall.passed == Some(now) {
+        if !self.lookout.whole || self.recall.passed == Some(now) {
             return;
         }
         self.recall.passed = Some(now);
@@ -351,5 +371,22 @@ impl App {
         let mut known: Vec<Known> = named.iter().map(|one| Known { name: &one.name, who: self.circle.people.0.iter().find(|person| person.name.eq_ignore_ascii_case(&one.name)).map_or("", |person| person.who.as_str()), has_face: true }).collect();
         known.extend(self.circle.people.0.iter().filter(|person| !named.iter().any(|one| one.name.eq_ignore_ascii_case(&person.name))).map(|person| Known { name: &person.name, who: &person.who, has_face: false }));
         known
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_documents_that_gave_no_words_are_read_again() {
+        let mut index = Index::default();
+        let read = |words: &str| Entry::read(1, &[vec![words.to_owned()]], companion_core::intent::today());
+        index.entries.insert("empty.PDF".into(), Entry::default());
+        index.entries.insert("bill.pdf".into(), read("The amount due for electricity is £84.20"));
+        index.entries.insert("garden.jpg".into(), Entry::default());
+        forget_unread(&mut index);
+        let left: Vec<_> = index.entries.keys().map(|path| path.to_string_lossy().into_owned()).collect();
+        assert_eq!(left, ["bill.pdf", "garden.jpg"]);
     }
 }

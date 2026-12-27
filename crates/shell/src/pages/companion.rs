@@ -222,7 +222,7 @@ impl App {
     fn things_to_ask(&self) -> Vec<(Icon, String)> {
         let known = self.known_people();
         let seen = known.iter().find(|one| one.has_face).map(|one| format!("Show me photos of {}", one.name));
-        let first = self.circle.people.0.first().and_then(|person| person.name.split_whitespace().next());
+        let first = self.circle.people.living().next().and_then(|person| person.name.split_whitespace().next());
         vec![
             (Icon::Photo, seen.unwrap_or_else(|| "Show my pictures".into())),
             (Icon::Document, "How much was my last energy bill?".into()),

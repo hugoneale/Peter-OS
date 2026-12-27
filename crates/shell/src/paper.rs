@@ -257,7 +257,7 @@ impl App {
         let id = egui::Id::unique("print window");
         let before = printing.changes;
         let mut press = None;
-        egui::Modal::new(id)
+        let window = egui::Modal::new(id)
             .area(egui::Modal::default_area(id.with("area")).anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0)))
             .frame(Frame::new().fill(look.navigation).stroke(Stroke::new(3.0, look.accent)).corner_radius(14).inner_margin(18))
             .backdrop_color(Color32::from_black_alpha(200))
@@ -283,6 +283,9 @@ impl App {
                     });
                 });
             });
+        if press.is_none() && window.should_close() {
+            press = Some(Press::Cancel);
+        }
         let changed = printing.changes != before;
         match press {
             Some(Press::Turn(sheet)) => {
@@ -387,7 +390,7 @@ impl Printing {
     }
 
     fn is_sideways(&self) -> bool {
-        matches!(self.source, Source::Plan(_)) && !self.changes.upright
+        self.sheets.as_ref().map_or(matches!(self.source, Source::Plan(_)) && !self.changes.upright, |sheets| sheets.is_sideways())
     }
 
     fn paper(&self) -> egui::Vec2 {
@@ -436,7 +439,8 @@ impl Printing {
             egui::Image::new(picture).paint_at(ui, Rect::from_center_size(rect.center(), size));
         }
         if self.making.is_some() || self.picture.is_none() {
-            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Getting it ready…", look.bold(20.0), look.ink_soft);
+            let state = if self.making.is_none() && self.trouble.is_some() { "Not ready to print" } else { "Getting it ready…" };
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, state, look.bold(20.0), look.ink_soft);
         }
         response.widget_info(|| WidgetInfo::labeled(Role::Image, true, format!("Sheet {} of {count}, as it will be printed", self.sheet + 1)));
         widgets::words(ui, look, &format!("Sheet {} of {count}", self.sheet + 1));

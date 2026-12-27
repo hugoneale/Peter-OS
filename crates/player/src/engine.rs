@@ -1,8 +1,9 @@
+use crate::{LARGEST_COVER, clean, language, say};
 use companion_core::player::{Command, Event, Line, lines, plain};
 use gst::prelude::*;
 use std::{
     fs::File,
-    io::{BufRead, Write},
+    io::BufRead,
     os::unix::fs::FileExt,
     path::{Path, PathBuf},
     sync::{
@@ -15,17 +16,6 @@ use std::{
 /// GStreamer's own names for what `playbin` should do.
 const PICTURE_SOUND_WORDS: &str = "video+audio+text+soft-volume+deinterlace";
 const PICTURE_SOUND: &str = "video+audio+soft-volume+deinterlace";
-/// Larger covers are not worth the wait.
-const LARGEST_COVER: usize = 8_000_000;
-
-fn say(event: &Event) {
-    let mut out = std::io::stdout().lock();
-    let line = serde_json::to_string(event).unwrap_or_default();
-    // The screen has gone if nobody is reading this.
-    if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
-        std::process::exit(0);
-    }
-}
 
 /// The picture that is shown, and the next one.
 struct Canvas {
@@ -350,7 +340,6 @@ impl Player {
                 let tags = tag.tags();
                 let Event::About { title, by, album, cover } = &mut self.about else { return };
                 let before = (title.clone(), by.clone(), album.clone(), *cover);
-                let clean = |text: &str| text.chars().filter(|letter| !letter.is_control()).take(120).collect::<String>().trim().to_owned();
                 // A film's own streams have names such as "Stereo" that are not its title.
                 if tags.scope() == gst::TagScope::Global || self.bin.property::<i32>("n-video") <= 0 {
                     if let Some(found) = tags.get::<gst::tags::Title>().filter(|_| title.is_empty()) {
@@ -390,28 +379,6 @@ fn spoken(sample: &gst::Sample) -> Option<Event> {
     (!text.is_empty()).then(|| Event::Say { text, until: until.mseconds() as f64 / 1000.0 })
 }
 
-fn language(code: &str) -> String {
-    match code.get(..2).unwrap_or(code) {
-        "en" => "English",
-        "cy" | "we" => "Welsh",
-        "gd" | "gl" => "Gaelic",
-        "ga" => "Irish",
-        "fr" => "French",
-        "de" | "ge" => "German",
-        "es" | "sp" => "Spanish",
-        "it" => "Italian",
-        "pl" | "po" => "Polish",
-        "pt" => "Portuguese",
-        "pa" => "Punjabi",
-        "ur" => "Urdu",
-        "hi" => "Hindi",
-        "bn" | "be" => "Bengali",
-        "gu" => "Gujarati",
-        _ => return format!("Language “{code}”"),
-    }
-    .into()
-}
-
 /// One picture from a little way in, for the list of films.
 fn still(film: &Path, to: &Path) -> Option<()> {
     let bin = part("playbin", &[("flags", "video")]).ok()?;
@@ -448,8 +415,8 @@ fn still(film: &Path, to: &Path) -> Option<()> {
     done
 }
 
-pub fn run() {
-    let mut arguments = std::env::args_os().skip(1).map(PathBuf::from);
+pub fn run(arguments: Vec<PathBuf>) {
+    let mut arguments = arguments.into_iter();
     let Some(first) = arguments.next() else { return };
     if gst::init().is_err() {
         return say(&Event::Failed("The part that plays music and films is not on this computer.".into()));

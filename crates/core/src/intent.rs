@@ -281,8 +281,20 @@ pub fn understand(text: &str, today: NaiveDate) -> Intent {
         (Some(Kind::Document), _) => Intent::Go(Page::Documents),
         (Some(Kind::Film | Kind::Music), _) => Intent::Go(Page::Player),
         (None, Some(page)) => Intent::Go(page),
-        (None, None) => Intent::Unknown,
+        (None, None) => something_on(text, &words, today).map_or(Intent::Unknown, |event| Intent::Remember(Box::new(event))),
     }
+}
+
+/// "Dentist on Tuesday at 2:30", said without asking to be reminded. It needs both
+/// a day and a time, and the user sees it before it is kept.
+fn something_on(text: &str, words: &[String], today: NaiveDate) -> Option<crate::calendar::Event> {
+    const ASKING: [&str; 25] = ["what", "whats", "when", "where", "who", "why", "which", "how", "is", "are", "was", "will", "can", "could", "do", "does", "did", "should", "show", "find", "search", "look", "open", "times", "tickets"];
+    if words.len() > 12 || text.contains('?') || words.iter().any(|word| ["times", "tickets"].contains(&word.as_str())) || first_is(words, &ASKING) {
+        return None;
+    }
+    let event = crate::calendar::read(text, today)?;
+    let day = event.date != today || words.iter().any(|word| ["today", "tonight"].contains(&word.as_str()));
+    (day && event.time.is_some()).then_some(event)
 }
 
 /// "A recipe for banana bread", "how do I grow roses" or "watch television".
@@ -572,5 +584,17 @@ mod tests {
             assert_eq!(play(other), None, "{other}");
         }
         assert_eq!(ask("open my music"), Intent::Go(Page::Player));
+    }
+
+    #[test]
+    fn a_day_and_a_time_go_in_the_calendar() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
+        match understand("dentist on Tuesday at 2:30", today) {
+            Intent::Remember(event) => assert_eq!((event.title.to_lowercase().as_str(), event.date.to_string().as_str(), event.time.is_some()), ("dentist", "2026-12-29", true)),
+            other => panic!("{other:?}"),
+        }
+        for text in ["what is on tomorrow at 3", "train times to Leeds tomorrow at 9", "dentist on Tuesday", "bus to town at 9"] {
+            assert!(!matches!(understand(text, today), Intent::Remember(_)), "{text}");
+        }
     }
 }

@@ -1,7 +1,8 @@
 //! SafeSerf from the main screen's side: starting the browser, its tabs, and
 //! where on the screen the page goes.
 
-use crate::{app::App, widgets::{self, Style}};
+use companion_core::log;
+use crate::{app::App, parts::{Part as Program, part}, widgets::{self, Style}};
 use companion_core::browse::{PageColours, Part, PartKind, Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_TAB, Favourites, Key, Login, Logins, PageBox, Question, RobotCheck, Tab, host};
 use eframe::egui::{self, Context, Rect};
 use std::{
@@ -102,6 +103,9 @@ pub struct Web {
     pub favourites: Favourites,
     /// When the page was last pressed with the mouse.
     pub pressed_at: Option<std::time::Instant>,
+    /// What the page has been sent since then, by somebody quick or on a slow
+    /// computer. Nothing, once a key such as Enter was pressed as well.
+    pub since_press: Option<String>,
     pub logins: Option<Logins>,
     pub own: crate::pages::shopping::Own,
     /// The start page is on its Shopping side, and what is to be bought there.
@@ -154,6 +158,8 @@ pub struct Web {
     pub drawn: (u64, u64),
     /// This frame has shown a page.
     wanted: bool,
+    /// The browser has to be started afresh, although nothing is wrong.
+    again: bool,
 }
 
 impl Web {
@@ -173,6 +179,7 @@ impl Web {
             view: View::Pages,
             favourites,
             pressed_at: None,
+            since_press: None,
             logins: None,
             own: Default::default(),
             shopping: false,
@@ -203,18 +210,13 @@ impl Web {
             words: false,
             drawn: (0, 0),
             wanted: false,
+            again: false,
         }
-    }
-
-    fn program() -> Option<PathBuf> {
-        let here = std::env::current_exe().ok()?;
-        let beside = here.with_file_name("companion-safeserf");
-        [beside, "/usr/libexec/companion-desktop/companion-safeserf".into()].into_iter().find(|path| path.is_file())
     }
 
     /// Most tests turn it off, so that they do not open real windows.
     pub fn is_possible(&self) -> bool {
-        cfg!(target_os = "linux") && self.possible && (self.running.is_some() || Self::program().is_some())
+        self.possible && (self.running.is_some() || part(Program::Pages).is_some())
     }
 
     fn start(&mut self, ctx: &Context) -> bool {
@@ -224,10 +226,9 @@ impl Web {
         if !self.is_possible() {
             return false;
         }
-        let Some(program) = Self::program() else { return false };
+        let Some(mut command) = part(Program::Pages) else { return false };
         let memory = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|folder| folder.is_dir());
         let Ok(canvas) = tempfile::NamedTempFile::with_prefix_in("companion-page-", memory.unwrap_or_else(std::env::temp_dir)) else { return false };
-        let mut command = std::process::Command::new(program);
         command.arg(&self.folder).arg(&self.downloads).arg(canvas.path());
         // Pages are drawn in the browser's own memory. Otherwise every picture has to
         // be fetched back from the screen's own program, and often from the graphics card.
@@ -235,7 +236,7 @@ impl Web {
         // The page is drawn at the size this screen asks for, whatever the
         // computer's own settings are.
         command.env("GDK_BACKEND", "x11").env("GDK_SCALE", "1").env("GDK_DPI_SCALE", "1").env("GTK_IM_MODULE", "gtk-im-context-simple").env("NO_AT_BRIDGE", "1");
-        let Ok(mut child) = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return false };
+        let Ok(mut child) = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().inspect_err(log::because("starting the internet")) else { return false };
         let (Some(commands), Some(out)) = (child.stdin.take(), child.stdout.take()) else { return false };
         let (send, events) = channel();
         let ctx = ctx.clone();
@@ -259,7 +260,10 @@ impl Web {
 
     /// Writing on websites is never tiny for somebody who likes it large.
     pub fn set_looks(&mut self, colours: PageColours, text: f32) {
+        let before = self.looks.1;
         self.looks = (colours, if text > 1.01 { (12.0 * text) as u32 } else { 0 });
+        // The engine on Windows can only be told this as it starts.
+        self.again |= cfg!(windows) && self.looks.1 != before && self.running.is_some();
         self.tell(&Command::Looks { colours, smallest: self.looks.1 });
     }
 
@@ -484,8 +488,8 @@ pub fn key_name(key: egui::Key, held: bool) -> Option<String> {
     Some(name.to_owned())
 }
 
-impl Drop for Web {
-    fn drop(&mut self) {
+impl Web {
+    fn end(&mut self) {
         if let Some(running) = self.running.take() {
             // Closing the pipe asks it to finish. It gets a moment to save cookies.
             let Running { mut child, commands, .. } = running;
@@ -499,6 +503,12 @@ impl Drop for Web {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+}
+
+impl Drop for Web {
+    fn drop(&mut self) {
+        self.end();
     }
 }
 
@@ -519,6 +529,12 @@ impl App {
     }
 
     pub fn web_work(&mut self, ctx: &Context) {
+        if std::mem::take(&mut self.web.again) {
+            self.web.end();
+            for page in self.web_gone() {
+                self.web.open(&page.address, true, false, ctx);
+            }
+        }
         loop {
             let Some(running) = &mut self.web.running else { return };
             match running.events.try_recv() {
@@ -526,15 +542,15 @@ impl App {
                 Err(std::sync::mpsc::TryRecvError::Empty) => return,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     let _ = running.child.kill();
-                    let _ = running.child.wait();
+                    log::fault("the internet part closed by itself", &running.child.wait());
                     self.web_stopped(ctx);
                 }
             }
         }
     }
 
-    /// The browser has failed. The desktop carries on, and the pages come back.
-    fn web_stopped(&mut self, ctx: &Context) {
+    /// The browser is no longer there. Gives back the pages that were open.
+    fn web_gone(&mut self) -> Vec<Page> {
         self.web.running = None;
         self.web.focused = false;
         self.web.picture = None;
@@ -548,13 +564,18 @@ impl App {
         self.web.bank = None;
         self.close_details();
         self.page_read(None);
+        self.web.current = None;
+        std::mem::take(&mut self.web.pages).into_iter().filter(|page| !page.address.is_empty()).collect()
+    }
+
+    /// The browser has failed. The desktop carries on, and the pages come back.
+    fn web_stopped(&mut self, ctx: &Context) {
+        let old = self.web_gone();
         self.web.faults.retain(|at| at.elapsed() < Duration::from_secs(300));
         self.web.faults.push(Instant::now());
-        let old = std::mem::take(&mut self.web.pages);
-        self.web.current = None;
         // The same page may be the reason, so after three times it stays closed.
         if self.web.faults.len() < 3 {
-            for page in old.iter().filter(|page| !page.address.is_empty()) {
+            for page in &old {
                 self.web.open(&page.address, true, false, ctx);
             }
             self.say("Your web pages stopped, so I have started them again. They are coming back.");
@@ -605,8 +626,15 @@ impl App {
             Event::Typing { tab, place } => {
                 // Only for a box somebody has just pressed, and not one the page chose.
                 let pressed = self.web.pressed_at.is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(1500));
-                if pressed && self.settings.typing.large && self.web.current == Some(tab) && self.web.popup.is_none() {
+                let since = self.web.since_press.take();
+                if let Some(since) = since.filter(|_| pressed && self.settings.typing.large && self.web.current == Some(tab) && self.web.popup.is_none()) {
                     self.web.pressed_at = None;
+                    let mut place = place;
+                    if !since.is_empty() {
+                        // The page may have missed some of it, so it is told again.
+                        place.text = format!("{}{since}", place.before);
+                        self.web.tell(&Command::Put { tab, part: place.id, text: place.text.clone(), enter: false });
+                    }
                     let label = if place.label.is_empty() { "Type here" } else { &place.label };
                     crate::typing::open(ctx, label);
                     let private = self.web.bank.is_some();
@@ -646,6 +674,7 @@ impl App {
                 }
             }
             Event::Stopped { tab, address, why, can_accept } => {
+                log::note(if can_accept { "FAILED a page is not private enough to open" } else { "FAILED a page did not open" });
                 self.say(why.clone());
                 if self.web.popup.as_ref().is_some_and(|popup| popup.tab == tab) {
                     // Back to the window before, if there was one.
@@ -707,6 +736,8 @@ impl App {
             }
             Event::Question { kind, text, start } => self.web.question = Some((kind, text, start)),
             Event::PdfSaved { path, ok, .. } => self.print_page(&path, ok, ctx),
+            Event::WantsPrint { tab } if self.page == companion_core::intent::Page::Internet && self.web.current == Some(tab) && self.printing.is_none() => self.print_web(tab),
+            Event::WantsPrint { .. } => {}
             Event::Copied(text) => {
                 let shape = |text: &str| text.len() >= 20 && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
                 if let Some(popup) = self.web.popup.as_mut().filter(|popup| popup.wants_key && shape(text.trim())) {
@@ -873,6 +904,7 @@ impl App {
                         page.request_focus();
                         self.web.focus(true);
                         self.web.pressed_at = Some(std::time::Instant::now());
+                        self.web.since_press = Some(String::new());
                     }
                     let (x, y) = place(pos);
                     self.web.tell(&Command::Mouse { x, y, what: if pressed { Mouse::Press } else { Mouse::Release } });
@@ -919,8 +951,12 @@ impl App {
         });
         for event in ctx.input(|i| i.events.clone()) {
             match event {
-                egui::Event::Text(text) => self.web.tell(&Command::Type(text)),
-                egui::Event::Ime(egui::ImeEvent::Commit(text)) => self.web.tell(&Command::Type(text)),
+                egui::Event::Text(text) | egui::Event::Ime(egui::ImeEvent::Commit(text)) => {
+                    if let Some(since) = &mut self.web.since_press {
+                        since.push_str(&text);
+                    }
+                    self.web.tell(&Command::Type(text));
+                }
                 egui::Event::Copy => self.web.tell(&Command::Edit("Copy".into())),
                 egui::Event::Cut => self.web.tell(&Command::Edit("Cut".into())),
                 egui::Event::Paste(_) => self.web.tell(&Command::Edit("Paste".into())),
@@ -931,6 +967,9 @@ impl App {
                 egui::Event::Key { key, pressed, modifiers, .. } => {
                     let held = modifiers.ctrl || modifiers.alt;
                     if let Some(name) = key_name(key, held) {
+                        if pressed {
+                            self.web.since_press = None;
+                        }
                         self.web.tell(&Command::Key(Key { name, down: pressed, ctrl: modifiers.ctrl, shift: modifiers.shift, alt: modifiers.alt }));
                     }
                 }
@@ -998,7 +1037,12 @@ impl App {
                 let text = if kind == Question::Leave { "Something you typed on it may not be saved." } else { &text };
                 egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| widgets::ink(ui, &look, text, 20.0, false));
                 if kind == Question::Type {
-                    widgets::wording(ui, &look, "Your answer", &mut typed, 560.0, false);
+                    let field = widgets::wording(ui, &look, "Your answer", &mut typed, 560.0, false);
+                    if new {
+                        field.request_focus();
+                    } else if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        answer = Some(true);
+                    }
                 }
                 let (yes, no) = match kind {
                     Question::Tell => ("OK", None),

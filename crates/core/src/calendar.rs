@@ -211,7 +211,7 @@ impl Calendar {
     /// Returns whether anything changed.
     pub fn follow(&mut self, people: &People) -> bool {
         let before = self.events.clone();
-        for person in &people.0 {
+        for person in people.living() {
             let Some((born, first)) = person.born.and_then(|born| Some((born, born.first()?))) else { continue };
             let named = |event: &Event| {
                 let title = crate::intent::words(&event.title);
@@ -229,7 +229,7 @@ impl Calendar {
             (event.date, event.repeat, event.birthday_of) = (first, Repeat::Yearly, Some(person.id));
             self.keep(event);
         }
-        let gone: Vec<u64> = self.events.iter().filter(|event| event.birthday_of.is_some_and(|id| people.get(id).is_none_or(|person| person.born.is_none()))).map(|event| event.id).collect();
+        let gone: Vec<u64> = self.events.iter().filter(|event| event.birthday_of.is_some_and(|id| people.get(id).is_none_or(|person| person.born.is_none() || !person.is_living()))).map(|event| event.id).collect();
         gone.into_iter().for_each(|id| self.remove(id));
         for event in &mut self.events {
             event.with.retain(|id| people.get(*id).is_some());

@@ -1,7 +1,13 @@
 //! Letters, spreadsheets and slides from the main screen's side: starting the
 //! engine, what is open, and keeping it safe on the disk.
 
-use crate::{app::App, sheets::Sheet, widgets::Icon};
+use companion_core::log;
+use crate::{
+    app::App,
+    parts::{Part, part},
+    sheets::Sheet,
+    widgets::Icon,
+};
 use companion_core::{
     intent::{Page, today},
     letters,
@@ -169,21 +175,16 @@ impl Desk {
         Self { folder, possible, running: None, faults: 0, work: None, name: String::new(), asking: false, shown: None, picture: None, show: None }
     }
 
-    fn program() -> Option<PathBuf> {
-        let here = std::env::current_exe().ok()?;
-        [here.with_file_name("companion-office"), "/usr/libexec/companion-desktop/companion-office".into()].into_iter().find(|path| path.is_file())
-    }
-
     /// Whether documents can be changed here, and not only in another program.
     pub fn is_possible(&self) -> bool {
-        cfg!(target_os = "linux") && self.possible && (self.running.is_some() || office::installed().is_some() && Self::program().is_some())
+        self.possible && (self.running.is_some() || office::installed().is_some() && part(Part::Office).is_some())
     }
 
     fn start(&mut self, ctx: &Context) -> bool {
         if self.running.is_some() {
             return true;
         }
-        let Some(program) = self.is_possible().then(Self::program).flatten() else { return false };
+        let Some(mut command) = self.is_possible().then(|| part(Part::Office)).flatten() else { return false };
         let memory = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|folder| folder.is_dir());
         let Ok(canvas) = tempfile::NamedTempFile::with_prefix_in("companion-work-", memory.unwrap_or_else(std::env::temp_dir)) else { return false };
         // What is in here may be from a document, so nobody else may look.
@@ -193,9 +194,8 @@ impl Desk {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(&self.folder, std::fs::Permissions::from_mode(0o700));
         }
-        let mut command = std::process::Command::new(program);
         command.arg(&self.folder).arg(canvas.path());
-        let Ok(mut child) = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return false };
+        let Ok(mut child) = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().inspect_err(log::because("starting LibreOffice's engine")) else { return false };
         let (Some(commands), Some(out)) = (child.stdin.take(), child.stdout.take()) else { return false };
         let (send, events) = channel();
         let ctx = ctx.clone();
@@ -343,7 +343,8 @@ impl App {
             self.desk.asking = true;
             self.open_sheet(Sheet::NewWork(sort));
         } else {
-            self.say("LibreOffice is not on this computer yet. A helper can install it from Software, and it is free.");
+            let from = if cfg!(windows) { "libreoffice.org" } else { "Software" };
+            self.say(format!("LibreOffice is not on this computer yet. A helper can install it from {from}, and it is free."));
         }
     }
 
@@ -467,7 +468,7 @@ impl App {
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => {
                     let _ = running.child.kill();
-                    let _ = running.child.wait();
+                    log::fault("LibreOffice's engine closed by itself", &running.child.wait());
                     self.work_stopped(ctx);
                 }
             }

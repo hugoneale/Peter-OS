@@ -5,28 +5,36 @@ when the computer starts, and the normal desktop is always one button away.
 
 Fedora comes first. Windows 11 is built from the same code.
 
-## Get it for Windows 11 (early version)
+## Get it for Windows 11
 
-1. Download **[Companion-Windows.zip](https://github.com/hugoneale/Peter-OS/raw/downloads/Companion-Windows.zip)**.
-2. Open the zip and drag **CompanionDesktop.exe** out, for example onto the Desktop.
-3. Double-click it. Windows may say it "protected your PC", because the program is
-   not signed yet: press **More info**, then **Run anyway**.
+1. If an older Companion is open, press **Normal Windows** in it first.
+2. Download **[Companion-Windows.zip](https://github.com/hugoneale/Peter-OS/releases/latest/download/Companion-Windows.zip)**.
+3. Open the zip and drag **CompanionDesktop.exe** out, for example onto the Desktop.
+4. Double-click it. Windows may say it "protected your PC", because the program is
+   not signed by a shop certificate yet: press **More info**, then **Run anyway**.
 
-The first screen asks your name and takes you through the rest. Nothing else needs
-installing.
+It installs itself for you, with no administrator password, and from then on it
+fetches new versions by itself and goes back to the one before if a new one fails.
 
-This is an early version, put here so it can be tried while the testing goes on:
+Release 0.5 (version 0.18.0) went out quickly, so that updates can reach it. Know that:
 
 - The Internet, music, films, PDFs and the PC's settings passed their checks on a real
-  Windows 11 PC. The full regression test is not finished.
+  Windows 11 PC. The update system passed its checks on GitHub's Windows machines.
+- Music CDs, film discs through VLC, opening cameras and phones, the new file finder
+  and the problem report are new and have not been tried on a real Windows PC with
+  real discs and cameras.
+- Pictures that OneDrive keeps online show their name, not a small picture.
 - Letters, spreadsheets and slides only open if LibreOffice is installed. Companion's
-  own editors are being built and will replace it.
-- The weather forecast is switched off in this build.
-- It cannot update itself yet. When the first full release comes out, replace it by hand.
+  own editors come in Release 1.
+
+## Get it for Linux
+
+Download **[Companion-Linux.zip](https://github.com/hugoneale/Peter-OS/releases/latest/download/Companion-Linux.zip)**,
+unpack it and run `./install.sh` inside it. On Fedora the RPM below is better.
 
 ## Install on Fedora
 
-    sudo dnf install ./companion-desktop-0.17.0-1.x86_64.rpm
+    sudo dnf install ./companion-desktop-0.17.3-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
@@ -252,6 +260,11 @@ live, who they are to you, how they are related to others in the list, their bir
 and a link to a video room. Type part of a name, a number or a town to find somebody.
 People kept under My people in an older version are already there.
 
+* **Who they are to you** is a list to choose from: family, friends, neighbours, the doctor
+  and so on, with "Something else" to type anything that is not on it. For a grandchild,
+  an in-law, an aunt or a cousin it then asks whose, with the likely people as buttons,
+  and that puts them in the right place on the family tree. `KNOWN_AS` and `whose` in
+  `crates/core/src/family.rs` are the list and the questions.
 * **Birthdays** go in the calendar by themselves, with a reminder the day before that can
   be changed there. The year may be left out. A birthday typed in the calendar earlier is
   used, and not put in twice. Taking somebody out takes their birthday out.
@@ -260,6 +273,15 @@ People kept under My people in an older version are already there.
   reminder has a button to reach her.
 * **On Home**, "What is Anna's phone number?", "When is Tom's birthday?", "Email Susan" and
   "Call Anna" are answered on this computer, without AI.
+
+**Family tree** at the top of Contacts draws the same people as an old-fashioned chart,
+worked out from who each person is ("Daughter", "Tom's wife"). Press anybody to see
+their number, "Add family" to add somebody, and "Another family" for a friend's tree.
+Somebody who has died is shown with their years on the tree, and nowhere else: not in
+the list, the birthdays or the email suggestions. A face that has a name in Pictures is
+their portrait. In very large writing the tree is one person at a time. "Print" makes a
+framed page for the wall. `crates/core/src/family.rs` decides who stands where,
+`crates/shell/src/tree.rs` where that is on the screen and on paper.
 
 Contacts stay on this computer and are in the backups. Like the calendar they are not
 locked by the PIN, so that a number is there when it is needed. The AI is not shown them,
@@ -396,6 +418,18 @@ make a large print copy.
 
 ## My Files
 
+- Companion looks in Documents, Pictures, Downloads, Desktop, Music and Videos, all
+  of OneDrive, the old folders that OneDrive leaves behind, the Public folders, and
+  folders with names like those on other drives inside the computer. On Linux it also
+  looks at a Windows disk that is open. **Where I look** shows each place and how many
+  files are in it, switches one off, or adds another.
+- The list is kept in secret code between starts, so files are there at once. After
+  that only folders where something changed are looked in again.
+- Pictures that OneDrive only keeps online show the small version if Windows gives
+  one, and otherwise their name and "Kept online". On the one computer this was tried
+  on, Windows gave none. Opening one downloads it.
+- It does not run as an administrator, and does not need to. Files that belong to
+  somebody else's Windows account stay private to them.
 The kinds are down the side, each with how many there are: everything, documents,
 pictures, music, films and downloads. Typing a word looks in all of them,
 by name, by meaning and by what is inside documents.
@@ -408,19 +442,29 @@ by name, by meaning and by what is inside documents.
   drive you choose, once a day while it is plugged in. Older copies are kept in
   `Companion Backup/Older copies` on the drive. The files there are ordinary
   files, so they can be opened on any computer.
-- Phones and cameras need `gvfs-mtp`, `gvfs-gphoto2` and, for iPhones,
+- A camera or phone opens at its pictures, newest first, and one button copies the
+  ones that are not in Pictures yet. Nothing on it is ever changed or deleted. A
+  phone has to be unlocked, and asks on its own screen first. On Windows this uses
+  Windows' own part for cameras and phones, opened for reading only. Pictures in a
+  camera's RAW format are not shown or copied.
+- On Fedora, phones and cameras need `gvfs-mtp`, `gvfs-gphoto2` and, for iPhones,
   `gvfs-afc`. Fedora Workstation has these already.
 
 ## The realistic voice and talking
 
 Press **Talk**, or Settings, **Voice and talking**. The voice and hearing files are
-downloaded once (461 MB, from the sherpa-onnx project on GitHub) and checked
-against fixed fingerprints. After that, speech works without the internet and
+downloaded once (461 MB, or 495 MB on Windows, from the sherpa-onnx project on
+GitHub) and checked against fixed fingerprints. On Windows the extra is the speech
+library itself; if the computer will not load it, the Windows voice and hearing are
+used instead. After that, speech works without the internet and
 sound never leaves the computer. A talk ends with the button, by saying "goodbye",
 or after three quiet minutes. It does not listen while it is speaking.
 
 To try sound on its own:
 `cargo run --release -p companion_voice --example check -- ~/voice-test`
+
+With the files already there, `--example check-voice -- ~/voice-test` needs no
+microphone: it says a sentence into a WAV file and writes down what it hears in it.
 
 Voices: Kokoro (Apache 2.0). Hearing: Moonshine and Silero (MIT).
 
@@ -536,6 +580,13 @@ files and had time to try every number.
 other usual folders, with a picture from each film, and plays files from a stick or a
 disc when they are opened in My Files.
 
+**Music discs.** Put a CD in and it shows at the top of My Files, and in Music and films.
+Opening it lists the songs with how long each is, and **Play the whole disc** goes through
+them in order. Saying "play the disc" does the same. Songs have their names when the disc
+carries them, which many do not, and are otherwise called Song 1, Song 2 and so on. On
+Windows the sound is read from the drive by `crates/disc`, ten seconds ahead, and a scratch
+is passed over in silence. On Linux, GNOME's own file service reads it.
+
 * Large controls with a sign and a word: start again, back 10 seconds, pause, on 30 seconds, next.
 * **Carry on with** lists what was left in the middle, and each goes on a few seconds before that.
 * **Words** shows subtitles, from inside the film or from a `.srt` or `.vtt` file beside it, in three sizes.
@@ -546,7 +597,14 @@ disc when they are opened in My Files.
 * Say or type "play some music", "play the hymns", "pause", "next song" or "stop the film" anywhere.
   A film waits when another page is opened. Music goes on. Both go quiet while Companion speaks.
 
-Shop-bought film discs can't be played, because they are locked. Fedora leaves out the parts for
+**Film discs**, such as DVDs, are played by VLC, a free program that a helper adds from
+https://www.videolan.org and opens once to answer its first question. Companion then shows
+**Play the film** when the disc is opened, and the film fills the screen. Most shop-bought discs
+are locked, and Companion itself does not unlock them. VLC from its own website plays most DVDs.
+Many Linux versions of VLC leave that part out. Most shop-bought Blu-ray discs do not play. In the
+UK, the law restricts unlocking discs, so adding VLC is the helper's choice.
+
+Fedora leaves out the parts for
 some kinds of film. If one won't play, a helper can follow Fedora's own guide:
 https://docs.fedoraproject.org/en-US/quick-docs/installing-plugins-for-playing-movies-and-music/
 On Windows this is not ready yet, and music and films open in the usual program.
@@ -625,6 +683,12 @@ the end. Matching pairs is only for the screen.
 On Home you can type or say "play sudoku" or "make me a crossword". The puzzles
 and clues are made on the computer. Nothing is sent anywhere.
 
+## New versions
+
+A copy of Companion that is installed on Windows takes new versions by itself, once
+they are published. Each one is signed, and is tried before the old one is replaced.
+If it fails, the old one comes back. [How to send one](docs/updates.md).
+
 ## Build on Fedora
 
     sudo dnf install cargo rust gcc gcc-c++ alsa-lib-devel gtk3-devel webkit2gtk4.1-devel gstreamer1-devel gstreamer1-plugins-base-devel rpm-build
@@ -649,7 +713,20 @@ Needs Rust 1.95 or newer (`rustc --version`). Use rustup if Fedora's is older.
 - Alt+F4 asks to go back to the normal desktop. The Super key still shows GNOME.
 - `companion-desktop --stop-starting` stops it opening by itself.
 - If it fails four times in two minutes it closes and stops starting by itself.
-- Notes about faults are in `~/.local/share/companion-desktop/problems.txt`.
+- **Help**, then **Something is not working**, saves one file with everything needed to
+  find the fault: `Companion report <date>.txt`, in Downloads. "Copy it" puts the same on
+  the clipboard, and "See what is in it" shows it first.
+- If Companion can't open at all it saves that report by itself, and says where. To make
+  one by hand, run `companion-desktop --save-report`, or `CompanionDesktop.exe --save-report`
+  on Windows.
+- The notes it is made from are in `~/.local/share/companion-desktop/logs`, or
+  `%LOCALAPPDATA%\CompanionDesktop\logs` on Windows. They never go anywhere by themselves,
+  and the oldest are dropped, so they stay below about 1.2 MB.
+- The notes hold the screens and pop-ups that were opened, what Companion said when those
+  words are part of the program, and the computer's own reasons for a fault. They do not
+  hold names, amounts, searches, addresses, passwords or anything from a letter, an email
+  or a file. `crates/core/src/log.rs` is where that is made sure of. This repository is
+  public, so reports are kept out of it by `.gitignore`.
 - If the screen is slow, start it from a terminal with
   `COMPANION_TIMES=times.csv companion-desktop`, use it for a minute, and send the file
   to whoever is helping. It holds only times and the names of screens: when, which
@@ -662,7 +739,7 @@ Needs Rust 1.95 or newer (`rustc --version`). Use rustup if Fedora's is older.
 | --- | --- |
 | `crates/core` | Requests, money records, file search, letters, settings, saving, fault rules. No screen or system calls. |
 | `crates/platform` | The only code that talks to Fedora or Windows. Each function does one named thing; there is no general "run a command". |
-| `crates/voice` | The realistic voice, hearing, and their download. Linux only so far. |
+| `crates/voice` | The realistic voice, hearing, and their download. |
 | `crates/ai` | AI services, keys, sign-in, and the complete list of actions an AI may ask for. |
 | `crates/feeds` | The weather forecast, the news headlines, and what the map asks for. |
 | `crates/map` | Reads and draws pieces of the map. No screen or internet. |

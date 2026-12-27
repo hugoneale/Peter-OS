@@ -170,7 +170,7 @@ impl App {
             if all.chars().count() > 20 { brief(&event.title) } else { all }
         });
         let next = coming.unwrap_or_else(|| "What is coming up".into());
-        let names: Vec<&str> = self.circle.people.0.iter().filter_map(|person| Some(person.first_name())).take(3).collect();
+        let names: Vec<&str> = self.circle.people.living().map(|person| person.first_name()).take(3).collect();
         let people = if names.is_empty() { "Family and friends".to_owned() } else { names.join(", ") };
         let hobby = self.hobby_said();
         let playing = brief(&self.player_about());
@@ -245,10 +245,13 @@ impl App {
             let about = format!("Plug in “{}” for a new backup", plan.drive_name);
             notices.push((Icon::Backup, "Your backup is getting old".into(), about, Some(To::Part(Part::Backups))));
         }
+        if self.updates.ready().is_some() {
+            notices.push((Icon::Star, "New version ready".into(), "It takes about a minute".into(), Some(To::Part(Part::Updates))));
+        }
         if self.brain.services.on && !self.brain.is_connected() && !self.brain.is_checking() {
             notices.push((Icon::Assistant, "Finish connecting the AI".into(), format!("{} still needs something", self.brain.name()), Some(To::Part(Part::Assistant))));
         }
-        if companion_voice::Speech::POSSIBLE && !self.speech.is_ready() && self.download.is_none() {
+        if self.speech.is_possible() && !self.speech.is_ready() && self.download.is_none() {
             notices.push((Icon::Speaker, "Get the realistic voice".into(), "So that we can talk".into(), Some(To::Part(Part::Voice))));
         }
         if !self.vault.has_pin() {

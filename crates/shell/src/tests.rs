@@ -55,7 +55,7 @@ impl Computer {
     fn open_at(&self, size: [f32; 2], web: bool) -> Harness<'static, App> {
         let root = self.dir.path().to_owned();
         let folder = |name: &str| Some(root.join(name));
-        let folders = Folders { documents: folder("Documents"), pictures: folder("Pictures"), downloads: None, desktop: None, music: folder("Music"), films: folder("Videos") };
+        let folders = Folders { documents: folder("Documents"), pictures: folder("Pictures"), downloads: None, desktop: None, music: folder("Music"), films: folder("Videos"), also: None };
         let data = root.join("data");
         let mut harness = Harness::builder()
             .with_size(size)
@@ -470,6 +470,199 @@ fn a_usb_stick_can_be_looked_at_and_copied_from() {
     harness.get_by_label_contains("was taken out before it was ready");
 }
 
+/// What a music disc looks like once Linux has opened it.
+#[cfg(target_os = "linux")]
+fn music_disc(computer: &Computer) -> companion_platform::Device {
+    let place = computer.dir.path().join("cdda:host=sr0");
+    fs::create_dir_all(&place).unwrap();
+    for number in 1..=11u64 {
+        fs::File::create(place.join(format!("Track {number}.wav"))).unwrap().set_len(44 + 176_400 * (180 + number)).unwrap();
+    }
+    companion_platform::Device { id: "disc".into(), kind: companion_platform::DeviceKind::MusicDisc, name: "Audio CD".into(), read_only: true, drive: None, ..stick(&place) }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_songs_on_a_music_disc_are_shown_and_played_in_order() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    let disc = music_disc(&computer);
+    h.state_mut().devices_changed(vec![]);
+    h.state_mut().devices_changed(vec![disc.clone()]);
+    settle(&mut h);
+    h.get_by_label_contains("Your music disc is ready");
+    h.state_mut().go(companion_core::intent::Page::Player, &ctx);
+    settle(&mut h);
+    h.get_by_label_contains("Audio CD. Music disc in the computer").click();
+    wait_for(&mut h, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.music.is_some() && browse.entries.is_some()));
+    let songs: Vec<String> = h.state().devices.browse.as_ref().unwrap().music.as_ref().unwrap().songs.iter().map(|song| song.title.clone()).collect();
+    assert_eq!(songs, (1..=11).map(|number| format!("Song {number}")).collect::<Vec<_>>());
+    h.get_by_label_contains("11 songs, 34 minutes altogether");
+    h.get_by_label_contains("Play Song 2. 3:02").click();
+    settle(&mut h);
+    let player = &h.state().player;
+    assert_eq!((player.on.as_ref().unwrap().title.as_str(), player.place, player.queue.len()), ("Song 2", 1, 11));
+    // Asking for the disc by name starts it from the beginning.
+    h.state_mut().told_to_play(&companion_core::intent::Playing::Some("cd".into()), &ctx);
+    wait_for(&mut h, |app| app.player.place == 0 && app.player.on.as_ref().is_some_and(|on| on.title == "Song 1"));
+    // Getting it ready to take out puts the song away first.
+    h.state_mut().remove_device(&disc, &ctx);
+    assert!(h.state().player.on.is_none());
+    h.state_mut().devices_changed(vec![]);
+    settle(&mut h);
+    h.state_mut().told_to_play(&companion_core::intent::Playing::Some("disc".into()), &ctx);
+    settle(&mut h);
+    h.get_by_label_contains("There is no disc in the computer");
+}
+
+#[test]
+fn a_film_disc_says_what_it_is() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    let place = computer.dir.path().join("film");
+    fs::create_dir_all(place.join("VIDEO_TS")).unwrap();
+    let disc = companion_platform::Device { kind: companion_platform::DeviceKind::Disc, name: "HOLIDAY_FILM".into(), read_only: true, ..stick(&place) };
+    h.state_mut().devices_changed(vec![disc.clone()]);
+    h.state_mut().open_device(&disc, &ctx);
+    wait_for(&mut h, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.entries.is_some()));
+    if companion_platform::has_vlc() {
+        h.get_by_label("Play the film");
+    } else {
+        h.get_by_label_contains("needs VLC, a free program");
+        h.state_mut().told_to_play(&companion_core::intent::Playing::Some("dvd".into()), &ctx);
+        wait_for(&mut h, |app| app.caption().contains("is not on this computer"));
+    }
+}
+
+#[test]
+fn songs_on_a_stick_go_on_to_the_next_one() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    let place = computer.dir.path().join("stick");
+    fs::create_dir_all(&place).unwrap();
+    for name in ["1 Morning.mp3", "2 Noon.mp3", "3 Night.mp3", "Notes.txt"] {
+        fs::write(place.join(name), b"x").unwrap();
+    }
+    h.state_mut().devices_changed(vec![stick(&place)]);
+    h.state_mut().open_device(&stick(&place), &ctx);
+    wait_for(&mut h, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.entries.is_some()));
+    let songs = h.state().on_device_beside(&place.join("2 Noon.mp3")).unwrap();
+    assert_eq!((songs.len(), &songs[1]), (3, &place.join("2 Noon.mp3")));
+    assert!(h.state().on_device_beside(&place.join("Notes.txt")).is_none());
+}
+
+/// A camera without a folder of its own. `loose` is when its lead comes out.
+struct PretendCamera {
+    photos: Vec<(String, Vec<u8>, u64)>,
+    loose: std::sync::atomic::AtomicBool,
+}
+
+impl companion_platform::portable::Store for PretendCamera {
+    fn inside(&self, folder: Option<&str>) -> std::io::Result<Vec<companion_platform::portable::Told>> {
+        use companion_platform::portable::Told;
+        if self.loose.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(std::io::ErrorKind::NotConnected.into());
+        }
+        let folders = |name: &str| vec![Told { id: name.into(), name: name.into(), folder: true, ..Told::default() }];
+        Ok(match folder {
+            None => folders("SD"),
+            Some("SD") => folders("DCIM"),
+            Some("DCIM") => folders("100CANON"),
+            _ => {
+                let one = |(at, (name, words, when)): (usize, &(String, Vec<u8>, u64))| Told {
+                    id: at.to_string(),
+                    name: name.clone(),
+                    size: Some(words.len() as u64),
+                    changed: Some(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(*when)),
+                    ..Told::default()
+                };
+                self.photos.iter().enumerate().map(one).collect()
+            }
+        })
+    }
+    fn read(&self, id: &str) -> std::io::Result<Box<dyn std::io::Read + '_>> {
+        if self.loose.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(std::io::ErrorKind::NotConnected.into());
+        }
+        Ok(Box::new(self.photos[id.parse::<usize>().unwrap()].1.as_slice()))
+    }
+    fn small_picture(&self, id: &str) -> std::io::Result<Vec<u8>> {
+        Ok(self.photos[id.parse::<usize>().unwrap()].1.clone())
+    }
+}
+
+#[test]
+fn a_camera_without_a_drive_letter_opens_and_copies() {
+    use crate::devices::Answer;
+    use companion_platform::{Device, DeviceKind, portable};
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    let ctx = harness.ctx.clone();
+    let pictures = computer.dir.path().join("Pictures");
+    let read = |name: &str| fs::read(pictures.join(name)).unwrap();
+    let mut photos = vec![("IMG_0001.PNG".to_owned(), read("Garden.png"), 1_700_000_000)];
+    // The same picture with something after it, so that each is a new one.
+    for (at, name) in ["Beach.png", "Boat.png", "Birthday.png", "Christmas.png"].iter().enumerate() {
+        photos.push((format!("IMG_000{}.PNG", at + 2), [read(name), vec![at as u8]].concat(), 1_750_000_000 + at as u64 * 86_400));
+    }
+    photos.push(("MVI_0006.MOV".into(), b"film".to_vec(), 1_760_000_000));
+    photos.push(("MVI_0006.THM".into(), b"notes".to_vec(), 1_760_000_000));
+    let camera = std::sync::Arc::new(PretendCamera { photos, loose: false.into() });
+    let device = Device { id: "phone:canon".into(), kind: DeviceKind::Camera, name: "Canon IXUS 185".into(), place: None, size: None, free: None, drive: None, read_only: true, ..stick(&pictures) };
+    harness.state_mut().devices_changed(vec![]);
+    harness.state_mut().devices_changed(vec![device.clone()]);
+    press(&mut harness, "My Files");
+    harness.get_by_label_contains("Canon IXUS 185. Camera");
+    let top = portable::add(&device.id, camera.clone());
+    let opened = Answer::Opened(device.clone(), Ok(top.clone()));
+    harness.state_mut().devices.away(&ctx, move || opened);
+    let read_it = |app: &App| app.devices.browse.as_ref().is_some_and(|browse| browse.entries.is_some());
+    wait_for(&mut harness, read_it);
+    // Straight to the pictures, with the newest first and nothing that can't be shown.
+    let browse = harness.state().devices.browse.as_ref().unwrap();
+    assert_eq!(browse.folder, top.join("SD/DCIM/100CANON"));
+    let names: Vec<_> = browse.entries.as_ref().unwrap().iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(names, ["MVI_0006.MOV", "IMG_0005.PNG", "IMG_0004.PNG", "IMG_0003.PNG", "IMG_0002.PNG", "IMG_0001.PNG"]);
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(10));
+        harness.run_steps(1);
+    }
+    if let Ok(out) = std::env::var("SCREENS") {
+        harness.render().unwrap().save(Path::new(&out).join("camera-open.png")).unwrap();
+    }
+    assert!(harness.query_by_label("Put files on it").is_none());
+    // One is looked at, from a copy that is not kept.
+    harness.get_by_label_contains("Photograph IMG_0005,").click();
+    wait_for(&mut harness, |app| app.reader.is_some());
+    assert!(harness.state().reader.as_ref().unwrap().path().starts_with(&harness.state().scratch), "{}", harness.state().caption());
+    harness.state_mut().close_reader();
+    settle(&mut harness);
+    // Garden is in Pictures already, under another name and with another date.
+    press(&mut harness, "Copy new photographs to my Pictures");
+    wait_for(&mut harness, |app| !app.devices.is_busy());
+    let album = fs::read_dir(&pictures).unwrap().flatten().find(|entry| entry.path().is_dir()).unwrap().path();
+    assert!(album.file_name().unwrap().to_string_lossy().starts_with("From Canon IXUS 185"));
+    let mut copied: Vec<_> = fs::read_dir(&album).unwrap().flatten().map(|entry| entry.file_name().into_string().unwrap()).collect();
+    copied.sort();
+    assert_eq!(copied, ["IMG_0002.PNG", "IMG_0003.PNG", "IMG_0004.PNG", "IMG_0005.PNG", "MVI_0006.MOV"]);
+    assert_eq!(fs::read(album.join("IMG_0003.PNG")).unwrap(), camera.photos[2].1);
+    // Asked again, there is nothing to do.
+    wait_for(&mut harness, |app| app.files.iter().any(|item| item.name == "IMG_0005") && !app.is_looking_for_files());
+    harness.state_mut().copy_new_photos(&ctx);
+    wait_for(&mut harness, |app| !app.devices.is_busy());
+    assert!(harness.state().caption().contains("no new photographs"), "{}", harness.state().caption());
+    // With the lead out, it never says that everything has been copied.
+    camera.loose.store(true, std::sync::atomic::Ordering::Relaxed);
+    harness.state_mut().copy_new_photos(&ctx);
+    wait_for(&mut harness, |app| !app.devices.is_busy());
+    assert!(harness.state().caption().contains("has stopped answering"), "{}", harness.state().caption());
+    harness.state_mut().devices_changed(vec![]);
+    assert!(harness.state().devices.browse.is_none() && harness.state().caption().contains("switched itself off"));
+}
+
 #[test]
 fn backups_are_made_and_lost_files_come_back() {
     let computer = Computer::new(ready());
@@ -611,7 +804,7 @@ fn pictures_of_every_screen() {
         snap(&mut harness, &format!("{profile:?}-letter"));
         use crate::pages::settings::Part;
         let ctx = harness.ctx.clone();
-        for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting] {
+        for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting, Part::Updates] {
             harness.state_mut().open_settings(part, &ctx);
             settle(&mut harness);
             snap(&mut harness, &format!("{profile:?}-Settings-{part:?}"));
@@ -1740,7 +1933,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
             }
         })));
     }
-    for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting] {
+    for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting, Part::Updates] {
         all.push((format!("Settings-{part:?}"), Box::new(move |app, ctx| app.open_settings(part, ctx))));
     }
     for (name, place) in [("Weather-first", false), ("Weather-waiting", true), ("Weather-refused-key", true)] {
@@ -1769,7 +1962,27 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         app.ask = "Write a let".into();
         crate::typing::open(ctx, "Search your files and the internet, or tell me what to do");
     })));
-    for sheet in [Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::TryPaper, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Relate, Sheet::With, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Join, Sheet::Addon(companion_core::guides::Guide::Plants), Sheet::Jobs, Sheet::Recipe] {
+    for (name, whose) in [("mine", "You"), ("Anna", "Anna Smith"), ("friend", "Mrs Patel")] {
+        all.push((format!("People-tree-{name}"), Box::new(move |app, ctx| {
+            app.go(Page::People, ctx);
+            let id = app.circle.people.0.iter().find(|person| person.name == whose).map_or(companion_core::family::ME, |person| person.id);
+            app.circle.tree = Some(id);
+        })));
+    }
+    all.push(("Sheet-Person-who-has-died".into(), Box::new(|app, ctx| {
+        app.go(Page::People, ctx);
+        let john = app.circle.people.0.iter().find(|person| person.gone).cloned().unwrap_or_default();
+        app.change_person(john);
+    })));
+    for (name, open) in [("Sheet-Who-list", true), ("Sheet-Who-whose", false)] {
+        all.push((name.into(), Box::new(move |app, ctx| {
+            app.go(Page::People, ctx);
+            app.change_person(companion_core::people::Person { name: "Olivia Smith".into(), ..Default::default() });
+            app.choose_who("Granddaughter");
+            app.circle.who_open = open;
+        })));
+    }
+    for sheet in [Sheet::Whose, Sheet::AddKin(companion_core::family::ME), Sheet::Families, Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::TryPaper, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Relate, Sheet::With, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Report, Sheet::Join, Sheet::Addon(companion_core::guides::Guide::Plants), Sheet::Jobs, Sheet::Recipe] {
         all.push((format!("Sheet-{sheet:?}").replace(['(', ')'], ""), Box::new(move |app, ctx| {
             app.go(Page::Settings, ctx);
             app.open_sheet(sheet);
@@ -2740,6 +2953,26 @@ fn a_headline_opens_and_other_outlets_can_be_chosen() {
 }
 
 #[test]
+fn a_locked_document_says_when_the_password_is_wrong() {
+    let computer = Computer::new(ready());
+    let file = computer.dir.path().join("locked.pdf");
+    std::fs::write(&file, include_bytes!("../../paper/tests/files/locked.pdf")).unwrap();
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    h.state_mut().read_file(&file, &ctx);
+    wait_for(&mut h, |app| app.caption() == "This document needs a password.");
+    for (password, answer) in [("wrong", "That password did not work. Please try it again."), ("secret", "Here is “locked”.")] {
+        h.run_steps(3);
+        h.get_by_label("Its password").focus();
+        h.run_steps(2);
+        h.get_by_label("Its password").type_text(password);
+        h.run_steps(3);
+        press(&mut h, "Open it");
+        wait_for(&mut h, |app| app.caption() == answer);
+    }
+}
+
+#[test]
 fn an_appointment_is_added_in_words_and_a_reminder_is_given() {
     use crate::sheets::Sheet;
     use companion_core::{calendar::{Calendar, Repeat, Sort}, intent::today};
@@ -2755,6 +2988,9 @@ fn an_appointment_is_added_in_words_and_a_reminder_is_given() {
     assert_eq!(h.state().sheets, [Sheet::Event]);
     assert_eq!(h.get_by_label("What is it?").value().as_deref(), Some("Take my tablets"));
     assert_eq!(h.get_by_label("What time? Leave it empty for all day").value().as_deref(), Some("8:00 AM"));
+    // Once today's time has gone by, it begins tomorrow. The rest of this test begins today at any hour.
+    assert!([today(), today().succ_opt().unwrap()].contains(&h.state().days.form.event.date));
+    h.state_mut().days.form.event.date = today();
     // A time that makes no sense is not guessed at.
     h.state_mut().days.form.time = "soonish".into();
     press(&mut h, "Save");
@@ -3044,6 +3280,23 @@ fn some_money(app: &mut App) {
     app.ledger.keep_pot("Holiday in Wales", Some(40_000));
 }
 
+/// Four generations of the user's own family, and a friend's.
+fn a_family(people: &mut companion_core::people::People) {
+    use companion_core::people::{Person, Tie};
+    let id = |people: &companion_core::people::People, name: &str| people.0.iter().find(|person| person.name == name).unwrap().id;
+    for (name, who, tie, born, died) in [
+        ("Arthur Reed", "Father", None, 1909, Some(1981)), ("Edith Reed", "Mother", None, 1913, Some(1999)), ("John Hill", "Husband", None, 1938, Some(2019)),
+        ("Robert Hill", "Son", None, 1971, None), ("Claire Hill", "Daughter-in-law", Some(("Robert Hill", "wife")), 1973, None), ("Lucy Smith", "Granddaughter", Some(("Anna Smith", "daughter")), 2005, None),
+        ("Emily Hill", "Granddaughter", Some(("Robert Hill", "daughter")), 2003, None), ("Jack Hill", "Grandson", Some(("Robert Hill", "son")), 2006, None), ("Raj Patel", "", Some(("Mrs Patel", "husband")), 1940, Some(2015)),
+        ("Priya Patel", "", Some(("Mrs Patel", "daughter")), 1969, None), ("Zoe", "Niece", None, 1980, None),
+    ] {
+        let ties = tie.map(|(to, how)| Tie { to: id(people, to), how: how.into() }).into_iter().collect();
+        people.keep(Person { name: name.into(), who: who.into(), ties, born_in: Some(born), gone: died.is_some(), died, ..Person::default() });
+    }
+    let anna = id(people, "Anna Smith");
+    people.0.iter_mut().find(|person| person.name == "Michael").unwrap().ties = vec![Tie { to: anna, how: "husband".into() }];
+}
+
 fn some_people(app: &mut App) {
     use companion_core::people::{Born, Person, Tie};
     use companion_platform::{Network, Online};
@@ -3053,6 +3306,7 @@ fn some_people(app: &mut App) {
         for (name, who, mobile, born) in [("Tom Smith", "Grandson", "07700 900 341", Some(Born { day: 28, month: 12, year: Some(2008) })), ("Dr Okafor", "Doctor", "", None), ("Mrs Patel", "Friend from church", "07700 900 522", None), ("Susan Hill", "Sister", "07700 900 610", Some(Born { day: 14, month: 6, year: None })), ("Michael", "Son-in-law", "07700 900 777", None), ("Joan Whitby", "Friend", "", None), ("Bill Archer", "Gardener", "07700 900 808", None), ("Library", "", "", None), ("Pauline", "Hairdresser", "07700 900 900", None)] {
             app.circle.people.keep(Person { name: name.into(), who: who.into(), mobile: mobile.into(), phone: if mobile.is_empty() { "01632 960 700".into() } else { String::new() }, born, ties: if name == "Tom Smith" { vec![Tie { to: 1, how: "son".into() }] } else { Vec::new() }, ..Person::default() });
         }
+        a_family(&mut app.circle.people);
         app.days.all.follow(&app.circle.people);
     }
     let network = |name: &str, strength, needs_password, known, here, needs_helper| Network { name: name.into(), strength, needs_password, known, here, needs_helper };
@@ -3158,6 +3412,173 @@ fn a_contact_is_found_written_to_and_has_a_birthday_in_the_calendar() {
     assert_eq!((people.0.len(), calendar.events.len(), &calendar.events[1].with), (2, 2, &vec![1]));
     h.state_mut().forget_person(1, &ctx);
     assert!(h.state().days.all.on(soon).is_empty() && h.state().days.all.events[0].with.is_empty());
+}
+
+#[test]
+fn a_family_tree_is_looked_at_added_to_and_printed() {
+    use crate::sheets::Sheet;
+    use companion_core::{family::{Family, ME}, people::People};
+    let computer = Computer::new(Settings { name: "Margaret Hill".into(), ..ready() });
+    let mut h = computer.open_at([1600.0, 1100.0], false);
+    let ctx = h.ctx.clone();
+    some_people(h.state_mut());
+    press(&mut h, "Contacts");
+    // Nobody who has died is in the list, to be rung by mistake.
+    assert!(h.query_by_label_contains("John Hill").is_none());
+    // The search on Home finds him with his years, and never with a number.
+    let found = h.state_mut().find_everything("John Hill", None);
+    let john = found.iter().find(|thing| thing.title == "John Hill").unwrap();
+    assert!(john.about.ends_with("1938 – 2019"), "{}", john.about);
+    h.get_by_label("Family tree").click();
+    settle(&mut h);
+    assert!(h.query_by_label("The Family of Margaret Hill").is_some());
+    let anna = "Anna Smith. Your daughter, born 1968. Married to Michael. Two children, Lucy and Tom.";
+    for said in [anna, "John Hill. Your husband, 1938 to 2019. Married to you. Two children, Anna and Robert.", "Margaret Hill. You. Married to John Hill. Two children, Anna and Robert."] {
+        assert!(h.query_by_label(said).is_some(), "{said}");
+    }
+    // The arrow keys go along the lines of the tree.
+    h.get_by_label(anna).focus();
+    settle(&mut h);
+    h.key_press(egui::Key::ArrowUp);
+    settle(&mut h);
+    let above = h.get_by_label_contains("Margaret Hill. You").rect();
+    let on = h.ctx.memory(|memory| memory.focused()).and_then(|id| h.ctx.read_response(id)).unwrap().rect;
+    assert!((on.center().y - above.center().y).abs() < 2.0, "{on:?} {above:?}");
+    press(&mut h, anna);
+    assert_eq!(h.state().sheets, [Sheet::Reach(1)]);
+    // Her tree starts with her parents, and then goes back.
+    press(&mut h, "Show on the family tree");
+    assert_eq!(h.state().circle.tree, Some(1));
+    assert!(h.query_by_label("The Family of Anna Smith").is_some());
+    press(&mut h, "My own family");
+    press(&mut h, "Another family");
+    press(&mut h, "Mrs Patel. With Raj and Priya");
+    assert!(h.query_by_label("The Family of Mrs Patel").is_some());
+    // Her mother, who has died, and only the year is known.
+    press(&mut h, "Add Mrs Patel's parents. Not known yet");
+    press(&mut h, "Mother");
+    h.state_mut().circle.form.name = "Asha Shah".into();
+    h.get_by_label("Has died").click();
+    settle(&mut h);
+    assert!(h.query_by_label("Mobile phone").is_none());
+    (h.state_mut().circle.born, h.state_mut().circle.died) = ("1910".into(), "1900".into());
+    settle(&mut h);
+    press(&mut h, "Save");
+    assert!(h.query_by_label_contains("before the year they were born").is_some());
+    h.state_mut().circle.died = "1990".into();
+    press(&mut h, "Save");
+    assert!(h.state().sheets.is_empty(), "{:?}", h.state().circle.wrong);
+    assert!(h.query_by_label("Asha Shah. Mrs Patel's mother, 1910 to 1990. One child, Mrs Patel.").is_some());
+    let kept: People = h.state().store.load("people").0;
+    let asha = kept.0.iter().find(|person| person.name == "Asha Shah").unwrap();
+    assert!(kept.living().all(|person| person.id != asha.id) && Family::of(&kept).near(asha.ties[0].to).parents == [asha.id]);
+    // Whoever can't be placed is asked about.
+    press(&mut h, "Where does Zoe belong?");
+    assert_eq!(h.state().sheets, [Sheet::Person]);
+    assert!(h.query_by_label("Whose daughter is Zoe?").is_some());
+    h.state_mut().close_sheets(&ctx);
+    h.state_mut().circle.tree = Some(ME);
+    settle(&mut h);
+    press(&mut h, "Print");
+    assert!(h.state().printing.is_some());
+    let page = image::open(h.state().scratch.join("family-tree.jpg")).unwrap();
+    assert_eq!((page.width(), page.height()), (2970, 2100));
+    if let Ok(out) = std::env::var("SCREENS") {
+        page.save(Path::new(&out).join("wall.png")).unwrap();
+    }
+}
+
+#[test]
+fn who_somebody_is_comes_from_a_list_and_puts_them_on_the_tree() {
+    use crate::sheets::Sheet;
+    use companion_core::{family::{Family, ME}, people::{Person, Tie}};
+    use egui::{Key, accesskit::Role};
+    let computer = Computer::new(ready());
+    let mut h = computer.open_at([1280.0, 1100.0], false);
+    let ctx = h.ctx.clone();
+    for (name, who) in [("Anna Smith", "Daughter"), ("Bill", "Window cleaner"), ("Susan", "My sister")] {
+        h.state_mut().circle.people.keep(Person { name: name.into(), who: who.into(), ..Default::default() });
+    }
+    let id = |h: &Harness<'_, App>, name: &str| h.state().circle.people.0.iter().find(|person| person.name == name).unwrap().id;
+    let pick = |h: &mut Harness<'_, App>, name: &str| {
+        h.get_by_role_and_label(Role::RadioButton, name).click();
+        settle(h);
+    };
+    press(&mut h, "Contacts");
+    press(&mut h, "Add somebody");
+    h.state_mut().circle.form.name = "Tom".into();
+    // All of it with the keyboard.
+    h.get_by_role_and_label(Role::ComboBox, "Who they are to you").focus();
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert!(h.get_by_role_and_label(Role::RadioButton, "Husband").is_focused());
+    // Escape closes the list, and not the form.
+    h.key_press(Key::Escape);
+    settle(&mut h);
+    assert!(!h.state().circle.who_open && h.state().sheets == [Sheet::Person]);
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    h.key_press(Key::ArrowRight);
+    settle(&mut h);
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert_eq!(h.state().circle.form.who, "Wife");
+    let shown = h.get_by_role_and_label(Role::ComboBox, "Who they are to you");
+    assert!(shown.is_focused() && shown.value().as_deref() == Some("Wife"));
+    // There is one daughter, so a grandson is hers unless it is changed.
+    h.state_mut().circle.who_open = true;
+    settle(&mut h);
+    pick(&mut h, "Grandson");
+    assert!(h.query_by_label("Whose son is Tom?").is_some());
+    let anna = id(&h, "Anna Smith");
+    assert_eq!(h.state().circle.form.ties, [Tie { to: anna, how: "son".into() }]);
+    h.state_mut().circle.who_open = true;
+    settle(&mut h);
+    pick(&mut h, "Granddaughter");
+    assert_eq!(h.state().circle.form.ties, [Tie { to: anna, how: "daughter".into() }]);
+    // A friend is nobody's daughter just because the wrong one was pressed first.
+    h.state_mut().choose_who("Friend");
+    assert!(h.state().circle.form.ties.is_empty());
+    h.state_mut().choose_who("Grandson");
+    settle(&mut h);
+    press(&mut h, "Save");
+    let tom = id(&h, "Tom");
+    assert_eq!(Family::of(&h.state().circle.people).near(anna).children, [tom]);
+    // An uncle, when no parent is in the contacts yet, is asked about from all of them.
+    press(&mut h, "Add somebody");
+    h.state_mut().circle.form.name = "Joe".into();
+    h.state_mut().choose_who("Uncle");
+    settle(&mut h);
+    press(&mut h, "Choose from my contacts");
+    assert_eq!(h.state().sheets, [Sheet::Person, Sheet::Whose]);
+    h.state_mut().close_sheets(&ctx);
+    // What was typed before there was a list stays, and still counts.
+    for (name, typed) in [("Bill", "Window cleaner"), ("Susan", "My sister")] {
+        let person = h.state().circle.people.get(id(&h, name)).unwrap().clone();
+        h.state_mut().change_person(person);
+        settle(&mut h);
+        assert!(h.query_by_role_and_label(Role::TextInput, "Type who they are, such as window cleaner").is_some());
+        press(&mut h, "Save");
+        assert_eq!(h.state().circle.people.get(id(&h, name)).unwrap().who, typed);
+    }
+    assert_eq!(Family::of(&h.state().circle.people).near(ME).siblings, [id(&h, "Susan")]);
+}
+
+#[test]
+fn a_very_wide_family_tree_starts_in_the_middle() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    for child in 1..=9 {
+        h.state_mut().circle.people.keep(companion_core::people::Person { name: format!("Child {child}"), who: "Son".into(), born_in: Some(1950 + child), ..Default::default() });
+    }
+    press(&mut h, "Contacts");
+    h.get_by_label("Family tree").click();
+    settle(&mut h);
+    let you = h.get_by_label_contains("You. ").rect();
+    assert!((you.center().x - 746.0).abs() < 30.0, "{you:?}");
+    assert!(h.get_by_label("Child 1. Your son, born 1951.").rect().right() < you.left());
+    keep(&mut h, "Tree-wide");
 }
 
 #[test]
@@ -3343,6 +3764,14 @@ fn home_answers_from_the_users_own_files() {
     press(&mut h, "Choose Tom");
     assert_eq!(h.state_mut().photos_of_people()["Tom"].len(), 3);
     press(&mut h, "Close");
+    // His face is on the family tree as well.
+    press(&mut h, "Contacts");
+    h.get_by_label("Family tree").click();
+    settle(&mut h);
+    let tom = h.state().circle.people.0.iter().find(|person| person.name == "Tom").unwrap().id;
+    h.state_mut().circle.tree = Some(tom);
+    until(&mut h, "his portrait", |app| app.circle.trees.portrait(tom).is_some());
+    keep(&mut h, "Tree-portrait");
     press(&mut h, "Home");
     ask_home(&mut h, "I want to see a photo of my grandson");
     assert_eq!(last_said(&h), "Here are 3 photographs of Tom.");
@@ -4141,4 +4570,197 @@ fn a_real_form_is_filled_in_and_never_sent() {
     assert!(h.state().web.offer.is_none());
     assert!(h.state_mut().open_logins());
     assert_eq!(h.state().web.logins.as_ref().unwrap().0[0].user, "margaret@example.org");
+}
+
+/// The notes belong to the whole program, so other tests may add to these too.
+#[test]
+fn a_report_says_what_went_wrong_and_nothing_private() {
+    let computer = Computer::new(ready());
+    let downloads = computer.dir.path().join("Downloads");
+    fs::create_dir_all(&downloads).unwrap();
+    assert!(companion_core::log::open(&computer.data().join("logs"), "screen"));
+    let mut harness = computer.open();
+    harness.state_mut().folders.downloads = Some(downloads.clone());
+    let ctx = harness.ctx.clone();
+    // Private things are written, looked for and found.
+    press(&mut harness, "My Money");
+    let app = harness.state_mut();
+    app.ledger.add(companion_core::intent::today(), "Zebedee the plumber", 98_765, Direction::Out);
+    app.money_changed();
+    app.request("find my zebedee letter", &ctx);
+    app.new_letter(&ctx);
+    app.letter = Some(crate::pages::letter::Letter::new("Dear Zebedee, my password is swordfish.".into()));
+    app.save_letter();
+    app.say(format!("You owe {} to Zebedee.", companion_core::money::pounds(98_765)));
+    app.open_elsewhere(Path::new("/nowhere/Zebedee.exe"));
+    settle(&mut harness);
+    // Something fails.
+    companion_core::log::fault("saving", &std::io::Error::new(std::io::ErrorKind::StorageFull, "/home/zebedee/swordfish.txt"));
+
+    press(&mut harness, "Help");
+    press(&mut harness, "Something is not working. Saves a report to send to whoever helps you");
+    harness.state_mut().report.happened = "The pages went blank".into();
+    press(&mut harness, "See what is in it");
+    press(&mut harness, "Hide it");
+    press(&mut harness, "Save the report");
+    assert!(harness.query_by_label_contains("Saved in Downloads as").is_some());
+    let saved: Vec<_> = fs::read_dir(&downloads).unwrap().flatten().map(|file| file.path()).collect();
+    assert_eq!(saved.len(), 1);
+    let report = fs::read_to_string(&saved[0]).unwrap();
+    for wanted in ["The pages went blank", "Companion 0.", "Screen: 1280 by 760", "page Money", "page Help", "pop-up Report", "said something [crates/shell/src/", "FAILED saving: Custom { kind: StorageFull"] {
+        assert!(report.contains(wanted), "{wanted} is not in {report}");
+    }
+    for private in ["zebedee", "swordfish", "987.65", "98765"] {
+        assert!(!report.to_lowercase().contains(private), "{private} is in {report}");
+    }
+}
+
+#[test]
+fn files_come_and_go_by_themselves_and_are_remembered() {
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    let root = computer.dir.path().to_owned();
+    let has = |h: &Harness<'_, App>, name: &str| h.state().files.iter().any(|item| item.name == name);
+    // Nobody asks for another look: the change itself is noticed.
+    let wait_for = |h: &mut Harness<'_, App>, name: &str, there: bool| {
+        for _ in 0..200 {
+            h.run_steps(1);
+            if has(h, name) == there {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("{name} should be there: {there}");
+    };
+    fs::create_dir_all(root.join("Documents/New folder/Inside")).unwrap();
+    fs::write(root.join("Documents/New folder/Inside/Will.docx"), b"x").unwrap();
+    wait_for(&mut harness, "Will", true);
+    fs::write(root.join("Documents/New folder/Inside/Deeds.wps"), b"x").unwrap();
+    wait_for(&mut harness, "Deeds", true);
+    fs::remove_dir_all(root.join("Documents/New folder")).unwrap();
+    wait_for(&mut harness, "Will", false);
+    // The list is written down without the names being readable.
+    let kept = || fs::read_dir(root.join("data/recall")).into_iter().flatten().flatten().map(|entry| fs::read(entry.path()).unwrap()).collect::<Vec<_>>();
+    for _ in 0..200 {
+        if !kept().is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!kept().is_empty() && kept().iter().all(|bytes| !bytes.windows(6).any(|part| part == b"Garden")));
+}
+
+#[test]
+fn another_place_can_be_looked_in_and_one_can_be_left_out() {
+    let computer = Computer::new(ready());
+    let old = computer.dir.path().join("Old computer");
+    fs::create_dir_all(old.join("Papers")).unwrap();
+    fs::write(old.join("Papers/Pension.pdf"), b"x").unwrap();
+    let mut harness = computer.open();
+    let has = |h: &Harness<'_, App>, name: &str| h.state().files.iter().any(|item| item.name == name);
+    assert!(!has(&harness, "Pension"));
+    press(&mut harness, "My Files");
+    press(&mut harness, "Where I look");
+    assert!(harness.state().lookout.places.iter().any(|place| place.path.ends_with("Videos") && place.state == companion_core::finder::State::Missing));
+    press(&mut harness, "Look somewhere else too");
+    harness.state_mut().lookout.picking = Some(old.clone());
+    harness.run_steps(2);
+    press(&mut harness, "Look in this folder");
+    assert!(has(&harness, "Pension"));
+    assert_eq!(harness.state().settings.look_in, [old]);
+    harness.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Pictures").click();
+    settle(&mut harness);
+    assert!(!has(&harness, "Garden") && has(&harness, "Household"));
+}
+
+mod updates {
+    use super::*;
+    use crate::pages::settings::Part;
+    use companion_update::{Notice, RECORDS, State, Version, own, state::{Kept, own_copy}};
+
+    fn newer() -> Version {
+        Version(own().0 + 1, 0, 0)
+    }
+
+    fn waiting() -> State {
+        State { ready: Some(Notice { version: newer(), size: 1, sha256: "00".repeat(32), news: "Bigger buttons.".into() }), ..State::default() }
+    }
+
+    #[test]
+    fn a_waiting_version_is_shown_and_put_in_when_nobody_is_there() {
+        let computer = Computer::new(ready());
+        let mut harness = computer.open();
+        wait_for(&mut harness, |app| !app.is_looking_for_files());
+        harness.state_mut().updates.pretend(waiting());
+        settle(&mut harness);
+        assert!(harness.query_by_label_contains("New version ready").is_some());
+        // Somebody is writing, so it waits however long they stop to think.
+        press(&mut harness, "Documents");
+        press(&mut harness, "Write a letter");
+        harness.state_mut().updates.pretend_left_alone();
+        settle(&mut harness);
+        assert!(!harness.state().is_quiet() && !crate::update::is_leaving() && harness.state().letter.is_some());
+        press(&mut harness, "Home");
+        wait_for(&mut harness, |app| !app.is_looking_for_files());
+        assert!(harness.state().is_quiet() && !crate::update::is_leaving());
+        harness.state_mut().updates.pretend_left_alone();
+        settle(&mut harness);
+        assert!(crate::update::is_leaving());
+    }
+
+    #[test]
+    fn the_user_is_told_once_what_happened() {
+        let computer = Computer::new(ready());
+        let mut harness = computer.open();
+        let mut state = waiting();
+        state.refuse(newer(), "It stopped soon after it started.");
+        harness.state_mut().updates.pretend(state);
+        harness.state_mut().updates.pretend_left_alone();
+        settle(&mut harness);
+        let said = harness.state().caption().to_owned();
+        assert!(said.contains("went back to the one before") && said.contains("stopped soon"), "{said}");
+        assert!(!harness.state().updates.kept().untold);
+    }
+
+    #[test]
+    fn going_back_is_asked_about_first() {
+        let computer = Computer::new(ready());
+        let mut harness = computer.open();
+        let ctx = harness.ctx.clone();
+        let state = State { now: Some(own_copy()), before: Some(Kept { version: Version(0, 1, 0), records: RECORDS }), ..State::default() };
+        harness.state_mut().updates.pretend(state);
+        harness.state_mut().open_settings(Part::Updates, &ctx);
+        settle(&mut harness);
+        harness.get_by_label_contains("Go back to version 0.1.0").click();
+        settle(&mut harness);
+        press(&mut harness, "Stay with this one");
+        assert!(!harness.state().updates.kept().go_back);
+        harness.get_by_label_contains("Get new versions by itself").click();
+        settle(&mut harness);
+        assert!(harness.state().updates.kept().off);
+    }
+
+    /// `SCREENS=folder cargo test -p companion_shell pictures_of_updates -- --ignored`
+    #[test]
+    #[ignore = "needs a graphics driver"]
+    fn pictures_of_updates() {
+        let out = std::env::var("SCREENS").unwrap_or_else(|_| "screens".into());
+        fs::create_dir_all(&out).unwrap();
+        let computer = Computer::new(ready());
+        let mut harness = computer.open();
+        let ctx = harness.ctx.clone();
+        let mut after = State { now: Some(own_copy()), before: Some(Kept { version: Version(0, 17, 0), records: RECORDS }), checked: Some(chrono::Local::now()), ..State::default() };
+        after.refuse(newer(), "It stopped soon after it started.");
+        for (name, state) in [("ready", waiting()), ("after", after)] {
+            harness.state_mut().updates.pretend(state);
+            press(&mut harness, "Home");
+            settle(&mut harness);
+            harness.render().unwrap().save(Path::new(&out).join(format!("Home-{name}.png"))).unwrap();
+            harness.state_mut().open_settings(Part::Updates, &ctx);
+            settle(&mut harness);
+            harness.render().unwrap().save(Path::new(&out).join(format!("Updates-{name}.png"))).unwrap();
+        }
+        press(&mut harness, "Settings");
+        harness.render().unwrap().save(Path::new(&out).join("Settings.png")).unwrap();
+    }
 }

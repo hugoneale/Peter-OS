@@ -34,6 +34,30 @@ const NAME: &str = "CompanionDesktop";
 const EXE: &str = "CompanionDesktop.exe";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Whether Companion can change to a new version by itself. The copy is the
+/// user's own, so nobody has to be asked for an administrator's password.
+pub const CAN_UPDATE: bool = true;
+
+/// The copy that starts with the computer, if there is one.
+pub fn installed() -> Option<PathBuf> {
+    installed_exe().filter(|exe| exe.is_file())
+}
+
+pub fn is_installed_copy() -> bool {
+    matches!((std::env::current_exe(), installed()), (Ok(current), Some(installed)) if same_file(&current, &installed))
+}
+
+pub fn installed_version() -> Option<String> {
+    registry::text(UNINSTALL, "DisplayVersion")
+}
+
+/// Windows lists it under Installed apps.
+pub fn set_installed_version(version: &str) {
+    if installed_version().is_some() {
+        let _ = registry::set_text(UNINSTALL, "DisplayVersion", version);
+    }
+}
+
 fn installed_exe() -> Option<PathBuf> {
     Some(known_folder(&FOLDERID_LocalAppData)?.join("Programs\\Companion Desktop").join(EXE))
 }
@@ -91,7 +115,9 @@ fn same_file(a: &Path, b: &Path) -> bool {
 /// Running a newer download refreshes the copy that starts with the computer.
 pub fn update_installed_copy() {
     if installed_exe().is_some_and(|exe| exe.exists()) {
-        let _ = copy_program();
+        if copy_program().is_ok() {
+            set_installed_version(env!("CARGO_PKG_VERSION"));
+        }
     }
 }
 
@@ -112,6 +138,11 @@ fn is_our_shell(value: &str) -> bool {
 
 fn replaces_shell() -> bool {
     registry::text(WINLOGON, "Shell").is_some_and(|value| is_our_shell(&value))
+}
+
+/// Whether it is Companion, and not the normal desktop, that Windows starts.
+pub fn starts_instead_of_desktop() -> bool {
+    replaces_shell()
 }
 
 pub fn starts_with_computer() -> bool {

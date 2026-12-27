@@ -1,14 +1,6 @@
-//! Plays music and films for Companion Desktop. It is a program of its own, so
-//! that a damaged film can never take the screen with it. It has no window: it
-//! puts each picture in a file in memory, and the screen shows it.
-//!
-//! It is told what to do in lines on its input. Asked for a "still", it saves one
-//! picture out of a film and leaves.
-
-#[cfg(target_os = "linux")]
-mod engine;
+//! The player as a program beside the main one, as it is on Linux.
 
 fn main() {
-    #[cfg(target_os = "linux")]
-    engine::run();
+    companion_core::log::start_part("player");
+    companion_player::run(std::env::args_os().skip(1).map(Into::into).collect());
 }

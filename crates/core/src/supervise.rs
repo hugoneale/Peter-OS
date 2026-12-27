@@ -39,6 +39,14 @@ impl Supervisor {
         self.graphics
     }
 
+    /// For trying a new version again before it is blamed for the graphics driver.
+    pub fn other_graphics(&mut self) {
+        self.graphics = match self.graphics {
+            Graphics::OpenGl => Graphics::Alternative,
+            Graphics::Alternative => Graphics::OpenGl,
+        };
+    }
+
     pub fn closed(&mut self, code: Option<i32>, ran_for: Duration, now: Instant) -> Next {
         if code == Some(EXIT_TO_WINDOWS) {
             return Next::ShowWindows;
@@ -50,10 +58,7 @@ impl Supervisor {
         }
         // Failing straight away usually means the graphics driver is at fault.
         if ran_for < Duration::from_secs(10) {
-            self.graphics = match self.graphics {
-                Graphics::OpenGl => Graphics::Alternative,
-                Graphics::Alternative => Graphics::OpenGl,
-            };
+            self.other_graphics();
         }
         Next::TryAgain(self.graphics)
     }

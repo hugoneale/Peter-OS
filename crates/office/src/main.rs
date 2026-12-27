@@ -1,13 +1,6 @@
-//! Letters, spreadsheets and slides, by LibreOffice's own engine but without any
-//! of its windows. The main screen draws the buttons, and tells this program
-//! what to do through a pipe.
-
-#[cfg(target_os = "linux")]
-mod engine;
-#[cfg(target_os = "linux")]
-mod kit;
+//! The document engine as a program beside the main one, as it is on Linux.
 
 fn main() {
-    #[cfg(target_os = "linux")]
-    engine::run();
+    companion_core::log::start_part("office");
+    companion_office::run(std::env::args_os().skip(1).map(Into::into).collect());
 }

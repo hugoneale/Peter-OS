@@ -43,6 +43,8 @@ pub struct Reader {
     opening: Option<Receiver<Result<(Kind, Vec<Paragraph>), Trouble>>>,
     trouble: Option<Trouble>,
     password: String,
+    /// A password has been tried.
+    tried: bool,
     page: usize,
     pages: usize,
     zoom: f32,
@@ -102,6 +104,7 @@ impl Reader {
             opening: None,
             trouble: None,
             password: String::new(),
+            tried: false,
             page: 0,
             pages: 1,
             zoom: 1.0,
@@ -134,6 +137,13 @@ impl Reader {
 
     pub fn title(&self) -> &str {
         &self.title
+    }
+
+    fn trouble_words(&self) -> &'static str {
+        match self.trouble {
+            Some(Trouble::Locked) if self.tried => "That password did not work. Please try it again.",
+            trouble => trouble.map_or("", Trouble::words),
+        }
     }
 
     /// What was asked for has come. Something wrong is given back.
@@ -304,7 +314,7 @@ impl App {
         let scratch = self.scratch.clone();
         let Some(reader) = &mut self.reader else { return };
         let (path, password) = (reader.path.clone(), std::mem::take(&mut reader.password));
-        reader.trouble = None;
+        (reader.trouble, reader.tried) = (None, true);
         reader.opening = Some(away(move || load(&path, Some(&password), &scratch), ctx));
     }
 
@@ -317,10 +327,14 @@ impl App {
     pub fn reader_work(&mut self, ctx: &Context) {
         let speaking = self.is_speaking();
         let Some(reader) = &mut self.reader else { return };
-        let before = reader.trouble;
-        if let Some(trouble) = reader.opened(ctx) {
-            let words = if before == Some(trouble) { "That password did not work. Please try it again." } else { trouble.words() };
+        let unlocking = reader.tried && reader.opening.is_some();
+        if reader.opened(ctx).is_some() {
+            let words = reader.trouble_words();
             return self.say(words);
+        }
+        if unlocking && reader.kind.is_some() {
+            let name = reader.title.clone();
+            return self.say(format!("Here is “{name}”."));
         }
         // On to the next paragraph, and the next page after the last one.
         let Some((at, since)) = reader.aloud else { return };
@@ -376,8 +390,8 @@ impl App {
             match reader.trouble {
                 None => widgets::words(ui, &look, "Opening it…"),
                 Some(trouble) => {
-                    widgets::subheading(ui, &look, trouble.words());
-                    if trouble == Trouble::Locked && !cfg!(windows) {
+                    widgets::subheading(ui, &look, reader.trouble_words());
+                    if trouble == Trouble::Locked {
                         widgets::secret(ui, &look, "Its password", &mut reader.password, 420.0);
                         unlock = !reader.password.is_empty() && widgets::button(ui, &look, None, "Open it", Style::Main).clicked();
                     }

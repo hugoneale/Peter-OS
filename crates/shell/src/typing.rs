@@ -246,6 +246,11 @@ pub fn line(ui: &mut Ui, look: &Look, line: &Line, text: &mut String) -> Respons
     .inner
 }
 
+/// Whether the large box is open.
+pub fn is_open(ctx: &Context) -> bool {
+    typist(ctx, |typist| typist.open.is_some())
+}
+
 /// What has been typed since the last picture.
 pub fn letters(ctx: &Context) -> String {
     ctx.input(|input| input.events.iter().filter_map(|event| if let egui::Event::Text(letters) = event { Some(letters.as_str()) } else { None }).collect())

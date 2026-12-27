@@ -10,7 +10,6 @@ use std::{
     ffi::{CStr, c_char, c_int, c_void},
     fs::File,
     io::{BufRead, Write},
-    os::unix::fs::FileExt,
     path::{Path, PathBuf},
     sync::{
         OnceLock,
@@ -87,8 +86,8 @@ struct Engine {
 }
 
 /// The arguments are the folder for settings and the file for pictures.
-pub fn run() {
-    let mut arguments = std::env::args_os().skip(1).map(PathBuf::from);
+pub fn run(arguments: Vec<PathBuf>) {
+    let mut arguments = arguments.into_iter();
     let (Some(profile), Some(canvas)) = (arguments.next(), arguments.next()) else { return };
     let Some(program) = installed() else { return tell(&Event::Failed(String::new())) };
     let Ok(canvas) = File::options().write(true).open(canvas) else { return };
@@ -111,7 +110,39 @@ pub fn run() {
     engine.work(&queue);
     // LibreOffice can take long to close, and everything has been saved.
     std::io::stdout().flush().ok();
+    leave()
+}
+
+#[cfg(unix)]
+fn leave() -> ! {
+    // SAFETY: nothing is left to be put away.
     unsafe { libc::_exit(0) }
+}
+
+#[cfg(windows)]
+fn leave() {
+    use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    // SAFETY: nothing is left to be put away.
+    let _ = unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+}
+
+#[cfg(unix)]
+fn write_at(file: &File, bytes: &[u8], place: u64) -> bool {
+    std::os::unix::fs::FileExt::write_all_at(file, bytes, place).is_ok()
+}
+
+#[cfg(windows)]
+fn write_at(file: &File, mut bytes: &[u8], mut place: u64) -> bool {
+    while !bytes.is_empty() {
+        match std::os::windows::fs::FileExt::seek_write(file, bytes, place) {
+            Ok(count) if count > 0 => {
+                bytes = &bytes[count..];
+                place += count as u64;
+            }
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// "1, 2, 3, 4; 5, 6, 7, 8" as places.
@@ -431,7 +462,7 @@ impl Engine {
             let top = (0..height as usize).find(differs).unwrap_or(0);
             (top, (top..height as usize).rfind(differs).map_or(top, |last| last + 1))
         };
-        if self.canvas.write_all_at(&picture[top * line..bottom * line], (top * line) as u64).is_ok() {
+        if write_at(&self.canvas, &picture[top * line..bottom * line], (top * line) as u64) {
             self.drawn = (picture, (width, height));
             self.waiting = true;
             tell(&Event::Frame { top: top as u32, bottom: bottom as u32, width, height, left, up, scale, whole });

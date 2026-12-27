@@ -16,7 +16,8 @@
 //! Companion, both need a paid service or a server of our own. Only the addresses
 //! below would change.
 
-use crate::{NO_ANSWER, Trouble, agent, body, norway::CONTACT, weather};
+use companion_core::log;
+use crate::{NO_ANSWER, Trouble, agent, body, weather};
 use companion_core::{
     map::{How, Line, Spot, Step, Stop, Way, distance},
     weather::postcode,
@@ -39,9 +40,10 @@ pub const ABOUT: &str = "https://www.openstreetmap.org/copyright";
 const REFUSED: Trouble = "The free map service is busy, and has asked me to wait. Please try again later.";
 const STRANGE: Trouble = "The map service sent something I can't read. Please try again later.";
 
+/// Only the name of the program. The contact address was given for the forecast,
+/// and none of these services asks for one.
 fn who() -> String {
-    let contact = CONTACT.map(str::trim).filter(|contact| !contact.is_empty()).map_or_else(String::new, |contact| format!(" {contact}"));
-    format!("CompanionDesktop/{}{contact}", env!("CARGO_PKG_VERSION"))
+    concat!("CompanionDesktop/", env!("CARGO_PKG_VERSION")).to_owned()
 }
 
 // ---- Pieces of the map ----------------------------------------------------
@@ -68,7 +70,7 @@ impl Pieces {
     /// An empty answer is a place with nothing in it, such as the open sea.
     pub fn fetch(&self, z: u8, x: u32, y: u32) -> Result<Vec<u8>, Trouble> {
         let address = self.pattern()?.replace("{z}", &z.to_string()).replace("{x}", &x.to_string()).replace("{y}", &y.to_string());
-        let mut answer = self.agent.get(address).header("user-agent", who()).call().map_err(|_| NO_ANSWER)?;
+        let mut answer = self.agent.get(address).header("user-agent", who()).call().inspect_err(log::because("fetching a piece of the map")).map_err(|_| NO_ANSWER)?;
         match answer.status().as_u16() {
             200 => answer.body_mut().with_config().limit(8_000_000).read_to_vec().map_err(|_| NO_ANSWER),
             204 => Ok(Vec::new()),
@@ -88,7 +90,7 @@ impl Pieces {
         if let Some((_, known)) = pattern.as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(12 * 3600)) {
             return Ok(known.clone());
         }
-        let answer = self.agent.get(&self.service).header("user-agent", who()).call().map_err(|_| NO_ANSWER)?;
+        let answer = self.agent.get(&self.service).header("user-agent", who()).call().inspect_err(log::because("asking the map service")).map_err(|_| NO_ANSWER)?;
         if answer.status().as_u16() != 200 {
             return Err(NO_ANSWER);
         }
@@ -154,7 +156,7 @@ fn way_from(service: &str, turn: &Turn, how: How, stops: &[Stop]) -> Result<Way,
     let through: Vec<String> = stops.iter().map(|stop| format!("{:.4},{:.4}", stop.spot.east, stop.spot.north)).collect();
     turn.wait()?;
     let request = agent(0).get(format!("{service}/routed-{kind}/route/v1/driving/{}", through.join(";"))).header("user-agent", who());
-    let answer = request.query("overview", "full").query("geometries", "polyline").query("steps", "true").call().map_err(|_| NO_ANSWER)?;
+    let answer = request.query("overview", "full").query("geometries", "polyline").query("steps", "true").call().inspect_err(log::because("asking for a journey")).map_err(|_| NO_ANSWER)?;
     match answer.status().as_u16() {
         200 | 400 => {}
         403 | 429 => return Err(turn.refused()),
@@ -283,7 +285,7 @@ fn find_at(service: &str, turn: &Turn, typed: &str, near: Option<Spot>) -> Resul
         let (north, east) = (north.round(), east.round());
         request = request.query("viewbox", format!("{},{},{},{}", east - 1.0, north + 1.0, east + 1.0, north - 1.0));
     }
-    let answer = request.call().map_err(|_| NO_ANSWER)?;
+    let answer = request.call().inspect_err(log::because("looking for a place on the map")).map_err(|_| NO_ANSWER)?;
     match answer.status().as_u16() {
         200 => {}
         403 | 429 => return Err(turn.refused()),

@@ -1,5 +1,6 @@
 //! The Met Office's forecast, with the user's own free key.
 
+use companion_core::log;
 use crate::{NO_ANSWER, Trouble, agent, body};
 use chrono::{DateTime, Local, NaiveDateTime, Utc};
 use companion_core::weather::{Day, Forecast, Hour, Maker, Place, postcode};
@@ -24,7 +25,7 @@ fn forecast_from(service: &str, place: &Place, key: &str) -> Result<Forecast, Tr
         // To about a kilometre, which is as fine as a forecast is.
         let request = agent.get(format!("{service}/{what}")).header("apikey", key.trim()).header("accept", "application/json");
         let request = request.query("excludeParameterMetadata", "true").query("includeLocationName", "false");
-        let answer = request.query("latitude", format!("{:.2}", place.north)).query("longitude", format!("{:.2}", place.east)).call().map_err(|_| NO_ANSWER)?;
+        let answer = request.query("latitude", format!("{:.2}", place.north)).query("longitude", format!("{:.2}", place.east)).call().inspect_err(log::because("asking the Met Office")).map_err(|_| NO_ANSWER)?;
         match answer.status().as_u16() {
             200 => serde_json::from_str::<Value>(&body(answer)?).map_err(|_| "The Met Office sent something I can't read. I will try again later."),
             401 | 403 => Err("The Met Office did not accept the key. Please check that you copied all of it, and chose the free Site Specific plan."),
@@ -103,7 +104,7 @@ fn find_at(service: &str, typed: &str) -> Result<Vec<Place>, Trouble> {
         Some(code) => agent(0).get(format!("{service}/postcodes/{}", code.replace(' ', "%20"))),
         None => agent(0).get(format!("{service}/places")).query("limit", "6").query("q", typed.trim().chars().take(60).collect::<String>()),
     };
-    let answer = request.call().map_err(|_| NO_ANSWER)?;
+    let answer = request.call().inspect_err(log::because("asking about a place for the weather")).map_err(|_| NO_ANSWER)?;
     let answer: Value = match answer.status().as_u16() {
         200 => serde_json::from_str(&body(answer)?).map_err(|_| NO_ANSWER)?,
         400 | 404 => return Ok(Vec::new()),

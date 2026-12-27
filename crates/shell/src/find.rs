@@ -118,6 +118,7 @@ fn part_words(part: Part) -> &'static str {
         Part::Backups => "drive stick copy",
         Part::Around => "wifi broadband network volume loudness brightness",
         Part::Starting => "startup login",
+        Part::Updates => "update upgrade latest newest",
     }
 }
 
@@ -131,6 +132,13 @@ fn next_day(event: &Event, today: NaiveDate) -> NaiveDate {
 
 /// How somebody is described, and everything they can be found by.
 fn person_said(person: &Person, people: &People) -> (String, String) {
+    let ties: String = person.ties.iter().map(|tie| format!(" {} {}", tie.how, people.get(tie.to).map_or("", |other| other.name.as_str()))).collect();
+    // Nobody who has died is offered to be rung, or has a birthday to come.
+    if !person.is_living() {
+        let years = person.years();
+        let about: Vec<&str> = [person.who.trim(), if years.is_empty() { "Has died" } else { &years }].into_iter().filter(|text| !text.is_empty()).collect();
+        return (about.join(", "), format!("contact family {}{ties}", person.who));
+    }
     let about: Vec<&str> = [&person.who, person.number(), &person.email].into_iter().map(|text| text.trim()).filter(|text| !text.is_empty()).collect();
     let mut words = format!("contact {} {} {} {}", person.who, person.phone, person.mobile, person.address);
     if !person.number().is_empty() {
@@ -143,9 +151,7 @@ fn person_said(person: &Person, people: &People) -> (String, String) {
     for email in person.emails() {
         words += &format!(" email {}", email.split('@').next().unwrap_or_default());
     }
-    for tie in &person.ties {
-        words += &format!(" {} {}", tie.how, people.get(tie.to).map_or("", |other| other.name.as_str()));
-    }
+    words += &ties;
     if let Some(day) = person.born.and_then(|born| born.next(today())) {
         words += &day.format(" birthday born %-d %B").to_string();
     }

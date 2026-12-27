@@ -1,12 +1,17 @@
 //! Music and films from the main screen's side: starting the player, what is on,
 //! and remembering where each was left.
 
-use crate::{app::App, pages::photos};
+use companion_core::log;
+use crate::{
+    app::App,
+    pages::photos,
+    parts::{Part, part},
+};
 use companion_core::{
     activity::Task,
     files::{Item, Kind},
     intent::{Page, Playing},
-    player::{Command, Event, Kept, clock, said, words_beside},
+    player::{Command, Event, Kept, clock, is_on_disc, said, words_beside},
     storage::Store,
 };
 use companion_platform as platform;
@@ -78,6 +83,8 @@ pub struct Player {
     /// What comes after one another, and which of them is on.
     pub queue: Vec<PathBuf>,
     pub place: usize,
+    /// What the songs on the music disc are called.
+    pub disc: platform::DiscMusic,
     pub on: Option<On>,
     /// The page shows what is on, and not the list.
     pub open: bool,
@@ -99,11 +106,6 @@ pub struct Player {
     drawing: Option<Receiver<(PathBuf, Option<PathBuf>)>>,
 }
 
-fn program() -> Option<PathBuf> {
-    let here = std::env::current_exe().ok()?;
-    [here.with_file_name("companion-player"), "/usr/libexec/companion-desktop/companion-player".into()].into_iter().find(|path| path.is_file())
-}
-
 impl Player {
     pub fn new(store: &Store, folder: PathBuf, possible: bool) -> Self {
         Self {
@@ -115,6 +117,7 @@ impl Player {
             kept_at: Instant::now(),
             queue: Vec::new(),
             place: 0,
+            disc: platform::DiscMusic::default(),
             on: None,
             open: false,
             whole: false,
@@ -134,7 +137,12 @@ impl Player {
     }
 
     pub fn is_possible(&self) -> bool {
-        cfg!(target_os = "linux") && self.possible && (self.running.is_some() || program().is_some())
+        self.possible && (self.running.is_some() || part(Part::Player).is_some())
+    }
+
+    pub fn title_of(&self, path: &Path) -> String {
+        let song = self.disc.songs.iter().find(|song| song.path == path);
+        song.map_or_else(|| path.file_stem().unwrap_or_default().to_string_lossy().into_owned(), |song| song.title.clone())
     }
 
     pub fn is_playing(&self) -> bool {
@@ -145,16 +153,15 @@ impl Player {
         if self.running.is_some() {
             return true;
         }
-        let Some(program) = self.is_possible().then(program).flatten() else { return false };
+        let Some(mut command) = self.possible.then(|| part(Part::Player)).flatten() else { return false };
         // Each picture goes through memory, where there is a place for that.
         let memory = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|folder| folder.is_dir());
         let Ok(folder) = tempfile::Builder::new().prefix("companion-player-").tempdir_in(memory.unwrap_or_else(std::env::temp_dir)) else { return false };
-        let mut command = std::process::Command::new(program);
         command.arg(folder.path()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         if self.silent {
             command.env("COMPANION_SILENT", "1");
         }
-        let Ok(mut child) = command.spawn() else { return false };
+        let Ok(mut child) = command.spawn().inspect_err(log::because("starting the player")) else { return false };
         let (Some(commands), Some(out)) = (child.stdin.take(), child.stdout.take()) else { return false };
         let (send, events) = channel();
         let ctx = ctx.clone();
@@ -236,13 +243,13 @@ impl Player {
         }
         // One at a time, so the computer stays quick.
         if self.drawing.is_none() && !item.online_only && !self.is_playing() && self.is_possible() {
-            let program = program()?;
+            let mut program = part(Part::Player)?;
             let (send, receive) = channel();
             let (film, folder, ctx) = (item.path.clone(), self.folder.clone(), ctx.clone());
             std::thread::spawn(move || {
                 let _ = std::fs::create_dir_all(folder);
                 let part = to.with_extension("part");
-                let done = std::process::Command::new(program).arg("still").arg(&film).arg(&part).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+                let done = program.arg("still").arg(&film).arg(&part).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
                 let made = done.is_ok_and(|status| status.success()) && std::fs::rename(&part, &to).is_ok();
                 let _ = send.send((film, made.then_some(to)));
                 ctx.request_repaint();
@@ -297,11 +304,16 @@ impl App {
         self.keep_place();
         self.player.place = place;
         let film = Kind::of(&path) == Some(Kind::Film);
-        let title = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let title = self.player.title_of(&path);
         self.player.picture = None;
         self.player.cover = None;
         let mut on = On { path: path.clone(), title: title.clone(), film, ..On::default() };
-        if !path.exists() {
+        if let Some(song) = self.player.disc.songs.iter().find(|song| song.path == path) {
+            on.by = if song.by.is_empty() { self.player.disc.by.clone() } else { song.by.clone() };
+            on.album.clone_from(&self.player.disc.title);
+        }
+        // Not every song on a disc is shown as a file, and the player says if one is gone.
+        if !is_on_disc(&path) && !path.exists() {
             on.trouble = Some("I can't find this any more. It may have been moved, or be on something that has been taken out.".into());
         } else if !self.player.start(ctx) {
             on.trouble = Some("The part that plays music and films is not on this computer yet.".into());
@@ -314,7 +326,9 @@ impl App {
         let at = self.player.kept.from(&path);
         self.player.tell_all();
         self.player.tell(&Command::Open { path: path.clone(), at, words: film.then(|| words_beside(&path)).flatten() });
-        self.note(Task::File(path), format!("{} “{title}”", if film { "watching" } else { "listening to" }));
+        if !is_on_disc(&path) {
+            self.note(Task::File(path), format!("{} “{title}”", if film { "watching" } else { "listening to" }));
+        }
         if at > 0.0 {
             self.say(format!("Going on with “{title}” from {}.", said(at)));
         } else {
@@ -426,6 +440,13 @@ impl App {
     /// Finds music or a film by words from its name, and plays it.
     fn play_something(&mut self, sought: &str, ctx: &Context) {
         let words: Vec<String> = sought.split_whitespace().map(str::to_lowercase).collect();
+        const DISCS: [&str; 4] = ["disc", "disk", "cd", "dvd"];
+        if words.iter().any(|word| DISCS.contains(&word.as_str())) && words.iter().all(|word| DISCS.contains(&word.as_str()) || ["whole", "in", "computer"].contains(&word.as_str())) {
+            if !self.play_disc(ctx) {
+                self.say("There is no disc in the computer. Put one in with the printed side up, and wait a moment.");
+            }
+            return;
+        }
         let fits = |item: &&Item| {
             let name = format!("{} {}", item.name, item.folder).to_lowercase();
             words.iter().all(|word| name.contains(word.as_str()))
@@ -435,6 +456,9 @@ impl App {
             return self.play(vec![film.path.clone()], 0, ctx);
         }
         if music.is_empty() {
+            if words.is_empty() && self.play_disc(ctx) {
+                return;
+            }
             self.go(Page::Player, ctx);
             let none = !self.files.iter().any(|item| matches!(item.kind, Kind::Film | Kind::Music));
             return self.say(if none { "I found no music or films on this computer yet. A stick or a disc with some on it can be plugged in.".to_owned() } else { format!("I found nothing called “{sought}”. Here is what there is.") });
@@ -466,6 +490,7 @@ impl App {
             self.player_said(event, ctx);
         }
         if gone {
+            log::note("FAILED the player closed by itself");
             self.player.leave();
             self.player.stop();
             if let Some(on) = self.player.on.as_mut().filter(|on| on.trouble.is_none()) {

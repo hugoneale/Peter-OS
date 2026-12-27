@@ -3,7 +3,11 @@
 //! what is shown is what is printed.
 
 mod adjust;
+#[cfg(any(windows, test))]
+mod group;
 mod inside;
+#[cfg(windows)]
+mod part;
 mod pdf;
 mod sheets;
 mod write;
@@ -11,6 +15,8 @@ mod write;
 pub use adjust::{Ink, colours_apart, dark, stronger};
 pub use image::RgbImage;
 pub use inside::inside;
+#[cfg(windows)]
+pub use part::part;
 pub use pdf::{Pdf, Trouble};
 pub use sheets::{Changes, Plan, Sheets, Show, Size, Source};
 pub use write::{Fonts, Mark, Page, Ruler, Style, drawings, pages, pictures, words};

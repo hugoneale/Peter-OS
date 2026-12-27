@@ -1,11 +1,11 @@
 use crate::{
     app::App,
-    devices::{Screen, about},
+    devices::{Entry, Screen, about, files},
     layout::{self, Kind as Act, Tile},
     widgets::{self, Icon, Style},
 };
-use companion_core::files::Kind;
-use companion_platform::{Device, DeviceKind, JoinStep};
+use companion_core::{files::{Item, Kind}, player::clock};
+use companion_platform::{self as platform, Device, DeviceKind, DiscMusic, FilmDisc, JoinStep, portable};
 use eframe::egui::{Context, ProgressBar, Ui};
 
 pub fn icon(kind: DeviceKind) -> Icon {
@@ -219,9 +219,22 @@ impl App {
         if let Some(path) = widgets::place(ui, &look, &parts) {
             go_to = Some(path);
         }
+        if device.kind == DeviceKind::MusicDisc && folder == root {
+            let Some(music) = self.devices.browse.as_ref().and_then(|browse| browse.music.clone()) else {
+                return widgets::words(ui, &look, "Finding the songs…");
+            };
+            self.disc_songs(ui, &music);
+            // Some have photographs or a film as well.
+            if entries.as_ref().is_none_or(Vec::is_empty) || music.songs.is_empty() {
+                return;
+            }
+        }
         let Some(entries) = entries else {
             return widgets::words(ui, &look, "Reading it…");
         };
+        if device.kind == DeviceKind::Disc && folder == root && let Some(kind) = FilmDisc::at(&root) {
+            return self.film_disc(ui, kind);
+        }
         let camera = matches!(device.kind, DeviceKind::Camera | DeviceKind::Phone | DeviceKind::Card);
         let photos = entries.iter().any(|entry| entry.kind == Some(Kind::Photo));
         ui.horizontal_wrapped(|ui| {
@@ -237,35 +250,131 @@ impl App {
         if entries.is_empty() {
             widgets::words(ui, &look, "There are no documents, photographs, films or music in this folder.");
         }
-        widgets::panel(ui, &look, |ui| {
-            for entry in entries.iter().take(MOST_ROWS) {
-                let Some(kind) = entry.kind else {
-                    if widgets::row(ui, &look, Icon::Folder, &entry.name, "Folder", "Open").clicked() {
-                        go_to = Some(entry.path.clone());
-                    }
-                    continue;
-                };
-                ui.horizontal(|ui| {
-                    let width = ui.available_width() - 100.0 * look.scale;
-                    ui.scope(|ui| {
-                        ui.set_max_width(width);
-                        if widgets::row(ui, &look, kind_icon(Some(kind)), &entry.name, kind.name(), "Open").clicked() {
-                            self.open(&entry.path, &ctx);
+        // Names such as IMG_0042 help nobody, so a camera's pictures are shown.
+        let (pictures, entries): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| portable::holds(&entry.path) && matches!(entry.kind, Some(Kind::Photo | Kind::Film)));
+        if !entries.is_empty() {
+            widgets::panel(ui, &look, |ui| {
+                for entry in entries.iter().take(MOST_ROWS) {
+                    let Some(kind) = entry.kind else {
+                        if widgets::row(ui, &look, Icon::Folder, &entry.name, "Folder", "Open").clicked() {
+                            go_to = Some(entry.path.clone());
+                        }
+                        continue;
+                    };
+                    ui.horizontal(|ui| {
+                        let width = ui.available_width() - 100.0 * look.scale;
+                        ui.scope(|ui| {
+                            ui.set_max_width(width);
+                            if widgets::row(ui, &look, kind_icon(Some(kind)), &entry.name, kind.name(), "Open").clicked() {
+                                self.open_from_device(&entry.path, &ctx);
+                            }
+                        });
+                        let copy = widgets::small(ui, &look, "Copy", look.navigation, look.on_dark);
+                        ui.ctx().accesskit_node_builder(copy.id, |node| node.set_label(format!("Copy {} to this computer", entry.name)));
+                        if copy.clicked() {
+                            self.copy_here(entry.path.clone(), kind, &ctx);
                         }
                     });
-                    let copy = widgets::small(ui, &look, "Copy", look.navigation, look.on_dark);
-                    ui.ctx().accesskit_node_builder(copy.id, |node| node.set_label(format!("Copy {} to this computer", entry.name)));
-                    if copy.clicked() {
-                        self.copy_here(entry.path.clone(), kind, &ctx);
-                    }
-                });
-            }
-        });
+                }
+            });
+        }
         if entries.len() > MOST_ROWS {
             widgets::words(ui, &look, &format!("There are {} more. Copy them to this computer to see them all.", entries.len() - MOST_ROWS));
         }
+        self.camera_pictures(ui, &pictures);
         if let Some(path) = go_to {
             self.show_folder(path, &ctx);
+        }
+    }
+
+    /// Small pictures of what is on a camera, with a button to copy each one.
+    fn camera_pictures(&mut self, ui: &mut Ui, pictures: &[Entry]) {
+        let look = self.look;
+        let ctx = ui.ctx().clone();
+        let Some(mut page) = self.devices.browse.as_ref().map(|browse| browse.page) else { return };
+        if pictures.is_empty() {
+            return;
+        }
+        self.photos.receive(&ctx);
+        let below = 44.0 + ui.spacing().item_spacing.y;
+        let (columns, rows, size) = layout::pictures(ui, &look, pictures.len(), below);
+        let many = columns * rows;
+        let pages = pictures.len().div_ceil(many);
+        page = page.min(pages - 1);
+        widgets::words(ui, &look, "Newest first. Press one to see it larger.");
+        for row in pictures.iter().skip(page * many).take(many).collect::<Vec<_>>().chunks(columns) {
+            ui.horizontal(|ui| {
+                for entry in row {
+                    let kind = entry.kind.unwrap_or(Kind::Photo);
+                    let changed = entry.changed.map(chrono::DateTime::from).unwrap_or_default();
+                    let name = entry.path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                    let mut says = format!("{} {name}", kind.name());
+                    if entry.changed.is_some() {
+                        says += &changed.format(", %-d %B %Y").to_string();
+                    }
+                    let item = Item { path: entry.path.clone(), name: if kind == Kind::Film { format!("Film {name}") } else { name }, folder: String::new(), kind, changed, taken: changed, online_only: false };
+                    ui.vertical(|ui| {
+                        ui.set_width(size.x);
+                        if self.thumbnail(ui, &item, &says, size, None).clicked() {
+                            self.open_from_device(&entry.path, &ctx);
+                        }
+                        let copy = widgets::small(ui, &look, if kind == Kind::Film { "Copy this film" } else { "Copy" }, look.navigation, look.on_dark);
+                        ui.ctx().accesskit_node_builder(copy.id, |node| node.set_label(format!("Copy {} to this computer", entry.name)));
+                        if copy.clicked() {
+                            self.copy_here(entry.path.clone(), kind, &ctx);
+                        }
+                    });
+                }
+            });
+        }
+        layout::page_turner(ui, &look, &mut page, pages);
+        if let Some(browse) = &mut self.devices.browse {
+            browse.page = page;
+        }
+    }
+
+    fn film_disc(&mut self, ui: &mut Ui, kind: FilmDisc) {
+        let look = self.look;
+        if !platform::has_vlc() {
+            widgets::words(ui, &look, "This is a film disc. To play it, this computer needs VLC, a free program. A helper can get it from videolan.org, and should open it once to answer its first question. After that, a button to play the film shows here.");
+            return;
+        }
+        if widgets::button(ui, &look, Some(Icon::Film), "Play the film", Style::Main).clicked() {
+            self.play_film_disc();
+        }
+        widgets::words(ui, &look, "The film fills the screen. If it begins with a list, press Play in the list with the mouse. To stop it and come back, press the Home button on the screen.");
+        if kind == FilmDisc::BluRay {
+            widgets::words(ui, &look, "This is a Blu-ray disc. Shop-bought ones are locked very tightly, and most will not play on a computer.");
+        }
+    }
+
+    fn disc_songs(&mut self, ui: &mut Ui, music: &DiscMusic) {
+        let look = self.look;
+        let ctx = ui.ctx().clone();
+        if music.songs.is_empty() {
+            return widgets::words(ui, &look, "I could not read the songs on this disc. Take it out, wipe it from the middle outwards with a soft cloth, and put it in again.");
+        }
+        let seconds: u32 = music.songs.iter().map(|song| song.seconds).sum();
+        let title = [music.title.as_str(), music.by.as_str()].into_iter().filter(|name| !name.is_empty()).collect::<Vec<_>>().join(", by ");
+        if !title.is_empty() {
+            widgets::subheading(ui, &look, &title);
+        }
+        widgets::words(ui, &look, &format!("{}, {} altogether.", files(music.songs.len(), "song", "songs"), companion_core::player::said(seconds.into())));
+        let mut chosen = None;
+        if widgets::button(ui, &look, Some(Icon::Music), "Play the whole disc", Style::Main).clicked() {
+            chosen = Some(0);
+        }
+        widgets::panel(ui, &look, |ui| {
+            for (index, song) in music.songs.iter().enumerate() {
+                let length = clock(song.seconds.into());
+                let about = if song.by.is_empty() || song.by == music.by { length } else { format!("{}, {length}", song.by) };
+                if widgets::row(ui, &look, Icon::Music, &song.title, &about, "Play").clicked() {
+                    chosen = Some(index);
+                }
+            }
+        });
+        if let Some(place) = chosen {
+            self.play_disc_song(place, &ctx);
         }
     }
 
@@ -375,7 +484,7 @@ fn trouble_steps(device: &Device) -> &'static [&'static str] {
         DeviceKind::Disc | DeviceKind::MusicDisc => &[
             "Take the disc out and wipe it from the middle outwards with a soft cloth.",
             "Put it in with the printed side up.",
-            "Films on DVD need extra software that this computer does not include.",
+            "Film discs, such as DVDs, need a free program called VLC. Open the disc in My Files to see if it is here.",
         ],
         DeviceKind::Headphones | DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Other if device.wireless => {
             &["Check that it is charged and switched on.", "Bring it closer to the computer.", "Switch it off, count to ten, and switch it on again."]

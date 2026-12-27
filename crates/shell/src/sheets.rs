@@ -8,6 +8,7 @@ use crate::{
     pages::settings::Group,
     widgets::{self, Style},
 };
+use companion_core::log;
 use eframe::egui::{self, Color32, Frame, Margin, ScrollArea, Stroke, Ui};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -60,14 +61,26 @@ pub enum Sheet {
     Person,
     /// How the person in the form is related to somebody else.
     Relate,
+    /// Whose child, parent or partner the person in the form is.
+    Whose,
     /// Who something in the calendar is with.
     With,
     /// One person, and how to reach them.
     Reach(u64),
+    /// Who somebody new on the family tree is to this person.
+    AddKin(u64),
+    /// Which family tree to look at.
+    Families,
     /// Asking them for help with the computer.
     AskHelp(u64),
     /// For whoever is helping: how the computer is.
     ForHelper,
+    /// The notes about faults, for whoever is mending Companion.
+    Report,
+    /// The folders that are looked in for the user's files.
+    LookIn,
+    /// Choosing another one.
+    PickFolder,
     /// The password of a wireless network.
     Join,
     /// The name of a new document.
@@ -126,6 +139,7 @@ impl App {
     /// Opens a pop-up, on top of the one it was asked for from.
     pub fn open_sheet(&mut self, sheet: Sheet) {
         self.sheets.retain(|open| *open != sheet);
+        log::choice("pop-up", &sheet);
         self.sheets.push(sheet);
     }
 
@@ -171,11 +185,17 @@ impl App {
             Sheet::Reminder(..) => ("A reminder for you".into(), 760.0),
             Sheet::Story => ("News".into(), 860.0),
             Sheet::Person => (if self.circle.form.id == 0 { "Add somebody".into() } else { format!("Change {}", self.circle.form.first_name()) }, 900.0),
+            Sheet::Whose => (self.whose_question().unwrap_or_default(), 860.0),
             Sheet::Relate => ("How are they related?".into(), 860.0),
             Sheet::With => ("Who is it with?".into(), 860.0),
             Sheet::Reach(id) => (self.circle.people.get(id).map_or_else(String::new, |person| person.name.clone()), 860.0),
+            Sheet::AddKin(id) => (if id == companion_core::family::ME { "Who are you adding?".into() } else { format!("Who are they to {}?", self.circle.people.get(id).map_or("them", |person| person.first_name())) }, 860.0),
+            Sheet::Families => ("Whose family?".into(), 860.0),
             Sheet::AskHelp(_) => ("What do you need help with?".into(), 900.0),
             Sheet::ForHelper => ("How this computer is".into(), 900.0),
+            Sheet::Report => ("Something is not working".into(), 900.0),
+            Sheet::LookIn => ("Where I look for your files".into(), 1000.0),
+            Sheet::PickFolder => ("Which folder?".into(), 960.0),
             Sheet::Join => (format!("Join “{}”", self.around.joining.as_ref().map_or("", |network| network.name.as_str())), 760.0),
             Sheet::Addon(guide) => (guide.name().into(), 860.0),
             Sheet::Entry | Sheet::Step => (self.guides.entry.as_ref().map_or_else(String::new, |entry| entry.name.clone()), 1080.0),
@@ -272,6 +292,8 @@ impl App {
             Sheet::TryPaper => self.try_paper_sheet(ui),
             Sheet::ConnectAi => self.connect_ai(ui),
             Sheet::EditAi => self.edit_ai(ui),
+            Sheet::LookIn => self.look_in_sheet(ui),
+            Sheet::PickFolder => self.pick_folder_sheet(ui),
             Sheet::AiModel => self.choose_model(ui),
             Sheet::AiSees => self.ai_may_see(ui),
             Sheet::AiKnows => self.ai_knows(ui),
@@ -301,11 +323,15 @@ impl App {
             Sheet::CheckEvent => self.check_event_sheet(ui),
             Sheet::SaidBefore => self.said_before_sheet(ui),
             Sheet::Person => self.person_sheet(ui),
+            Sheet::Whose => self.whose_sheet(ui),
             Sheet::Relate => self.relate_sheet(ui),
             Sheet::With => self.with_sheet(ui),
             Sheet::Reach(id) => self.reach_sheet(ui, id),
+            Sheet::AddKin(id) => self.add_kin_sheet(ui, id),
+            Sheet::Families => self.families_sheet(ui),
             Sheet::AskHelp(id) => self.ask_help_sheet(ui, id),
             Sheet::ForHelper => self.for_helper_sheet(ui),
+            Sheet::Report => self.report_sheet(ui),
             Sheet::Join => self.join_sheet(ui),
             Sheet::Addon(guide) => self.addon_sheet(ui, guide),
             Sheet::Entry => self.entry_sheet(ui),
