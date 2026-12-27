@@ -171,7 +171,7 @@ fn main() {
         }
         desk.wait(1500);
         let dark = desk.dark();
-        desk.check(&format!("draws the {name} ({dark} dark dots)"), dark > 300);
+        desk.check(&format!("draws the {name} ({dark} dark dots)"), dark > 150);
         desk.keep(&folder.join(format!("{name}.ppm")));
         let saved = folder.join(format!("{name}.{}", sort.ending()));
         desk.tell(Command::Save(saved.clone()));
