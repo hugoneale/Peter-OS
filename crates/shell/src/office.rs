@@ -1,6 +1,7 @@
 //! Letters, spreadsheets and slides from the main screen's side: starting the
 //! engine, what is open, and keeping it safe on the disk.
 
+use companion_core::log;
 use crate::{
     app::App,
     parts::{Part, part},
@@ -194,7 +195,7 @@ impl Desk {
             let _ = std::fs::set_permissions(&self.folder, std::fs::Permissions::from_mode(0o700));
         }
         command.arg(&self.folder).arg(canvas.path());
-        let Ok(mut child) = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return false };
+        let Ok(mut child) = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().inspect_err(log::because("starting LibreOffice's engine")) else { return false };
         let (Some(commands), Some(out)) = (child.stdin.take(), child.stdout.take()) else { return false };
         let (send, events) = channel();
         let ctx = ctx.clone();
@@ -467,7 +468,7 @@ impl App {
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => {
                     let _ = running.child.kill();
-                    let _ = running.child.wait();
+                    log::fault("LibreOffice's engine closed by itself", &running.child.wait());
                     self.work_stopped(ctx);
                 }
             }

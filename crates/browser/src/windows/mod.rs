@@ -4,6 +4,7 @@
 mod capture;
 mod engine;
 mod hands;
+mod unasked;
 mod whole;
 
 pub use whole::whole;
@@ -217,6 +218,7 @@ pub fn run(args: &[String]) {
     let Ok(_queue) = prepare() else { return };
     let Ok(canvas) = std::fs::OpenOptions::new().write(true).open(canvas) else { return };
     let Ok(window) = window() else { return };
+    let _hidden = unasked::hide();
     let Ok(browser) = Browser::new(window, data.into(), downloads.into(), canvas) else { return };
     BROWSER.with(|slot| *slot.borrow_mut() = Some(browser));
     let (send, commands) = std::sync::mpsc::channel();
@@ -898,10 +900,32 @@ impl Browser {
         let me = Rc::downgrade(self);
         let page = web.clone();
         engine::listen(web, "Target.attachedToTarget", move |_, about| {
-            let Some(session) = about["sessionId"].as_str().filter(|_| about["targetInfo"]["type"] == "iframe") else { return };
-            prepare_session(&page, session, tab);
-            let allow = me.upgrade().is_some_and(|browser| browser.allowing.borrow().contains(&tab));
-            cookie_rule(&page, session, allow);
+            let Some(session) = about["sessionId"].as_str() else { return };
+            let part_of_page = about["targetInfo"]["type"] == "iframe";
+            if part_of_page {
+                prepare_session(&page, session, tab);
+                let allow = me.upgrade().is_some_and(|browser| browser.allowing.borrow().contains(&tab));
+                cookie_rule(&page, session, allow);
+            }
+            // Everything waits to be told to start. The rule about cookies only
+            // holds for a part of a page if it was there before the part opened.
+            engine::tell(&page, session, "Runtime.runIfWaitingForDebugger", &json!({}));
+            if !part_of_page {
+                return;
+            }
+            // It may have opened before we were told about it.
+            let (part, own) = (page.clone(), session.to_owned());
+            engine::call(&page, session, "Page.getFrameTree", &json!({}), move |tree| {
+                if let Some(frame) = tree.as_ref().and_then(|tree| tree["frameTree"]["frame"]["id"].as_str()) {
+                    engine::hear(&part, &own, frame);
+                }
+            });
+        })?;
+        let page = web.clone();
+        engine::listen(web, "Page.frameNavigated", move |session, about| {
+            if let Some(frame) = about["frame"]["id"].as_str() {
+                engine::hear(&page, session, frame);
+            }
         })?;
         let (me, page) = (Rc::downgrade(self), web.clone());
         engine::listen(web, "Runtime.bindingCalled", move |session, about| {
@@ -1213,8 +1237,11 @@ unsafe fn settings(web: &ICoreWebView2, whole: bool) -> Result<()> {
         all.cast::<ICoreWebView2Settings7>()?.SetHiddenPdfToolbarItems(
             COREWEBVIEW2_PDF_TOOLBAR_ITEMS_PRINT | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE_AS | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_FULL_SCREEN | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_MORE_SETTINGS,
         )?;
+        let own = web.cast::<ICoreWebView2_13>()?.Profile()?;
+        // Companion darkens pages itself when that is wanted, whatever Windows looks like.
+        own.SetPreferredColorScheme(COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT)?;
         // Stops advertisers following somebody from one site to another.
-        web.cast::<ICoreWebView2_13>()?.Profile()?.cast::<ICoreWebView2Profile3>()?.SetPreferredTrackingPreventionLevel(COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED)
+        own.cast::<ICoreWebView2Profile3>()?.SetPreferredTrackingPreventionLevel(COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED)
     }
 }
 
@@ -1225,7 +1252,6 @@ fn prepare_session(web: &ICoreWebView2, session: &str, tab: Tab) {
     let extra = include_str!("extra.js").replace("TAB;", &format!("{tab};")).replace("BARS", &Value::from(include_str!("../bars.css")).to_string());
     let own = [extra, later(&format!("if (window === window.top) {{ {} }}", include_str!("../page.js"))), later(include_str!("../cookies.js"))].join("\n");
     engine::tell(web, session, "Page.enable", &json!({}));
-    engine::tell(web, session, "Runtime.addBinding", &json!({ "name": "companionTell", "executionContextName": APART }));
     engine::tell(web, session, "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": own, "worldName": APART, "runImmediately": !session.is_empty() }));
     engine::tell(web, session, "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": include_str!("../frames.js"), "runImmediately": !session.is_empty() }));
     // The engine would open a window of its own to print.
@@ -1233,10 +1259,13 @@ fn prepare_session(web: &ICoreWebView2, session: &str, tab: Tab) {
     engine::tell(web, session, "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": print, "runImmediately": !session.is_empty() }));
     engine::tell(web, session, "Page.setInterceptFileChooserDialog", &json!({ "enabled": true }));
     // Parts of a page that belong to another website are kept in a program of their own.
-    engine::tell(web, session, "Target.setAutoAttach", &json!({ "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true }));
+    engine::tell(web, session, "Target.setAutoAttach", &json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true }));
 }
 
 fn cookie_rule(web: &ICoreWebView2, session: &str, allow: bool) {
+    // The rule only reaches what is sent and fetched while this is on. Nothing is
+    // kept in memory for it, and pages can't tell.
+    engine::tell(web, session, "Network.enable", &json!({ "maxTotalBufferSize": 0, "maxResourceBufferSize": 0 }));
     engine::tell(web, session, "Network.setCookieControls", &json!({ "enableThirdPartyCookieRestriction": !allow, "disableThirdPartyCookieMetadata": !allow, "disableThirdPartyCookieHeuristics": !allow }));
 }
 

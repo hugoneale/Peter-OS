@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+companion_core.workspace = true
 krilla = "0.8"
 skrifa = "0.42"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "pnm"] }

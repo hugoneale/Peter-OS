@@ -15,6 +15,7 @@ pub mod games;
 pub mod guides;
 pub mod intent;
 pub mod letters;
+pub mod log;
 pub mod map;
 pub mod money;
 pub mod office;

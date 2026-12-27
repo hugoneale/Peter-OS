@@ -297,6 +297,13 @@ pub fn open_file(path: &Path) -> Result<()> {
     if launch(open) { Ok(()) } else { Err("I could not find an app that opens this file.".into()) }
 }
 
+/// Shows a file that has just been saved, in the usual files program.
+pub fn show_in_folder(path: &Path) -> Result<()> {
+    let mut open = command("xdg-open");
+    open.arg(path.parent().unwrap_or(path));
+    if launch(open) { Ok(()) } else { Err("I could not open the folder.".into()) }
+}
+
 pub fn open_web(address: &str) -> Result<()> {
     if !is_safe_address(address) {
         return Err("That web address does not look right, so I have not opened it.".into());

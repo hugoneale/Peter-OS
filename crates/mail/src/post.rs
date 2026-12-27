@@ -1,5 +1,6 @@
 //! One mailbox, looked after on its own thread so that the screen never waits.
 
+use companion_core::log;
 use crate::{
     account::{Account, Apps, Secret, Trouble, said},
     door::{self, Line},
@@ -315,6 +316,7 @@ fn is_lost(error: &imap::Error) -> bool {
 }
 
 fn trouble(error: imap::Error, account: &Account) -> Trouble {
+    log::fault("reading email", &error);
     match error {
         imap::Error::No(no) => Trouble::Other(said(&no.information)),
         imap::Error::Bad(bad) => Trouble::Other(said(&bad.information)),
@@ -930,7 +932,7 @@ fn sign_in_to(account: &Account, pass: Option<&str>, plug: &mut Option<TcpStream
             client.authenticate("XOAUTH2", &Bearer { text, said: false.into() })
         }
     };
-    result.map_err(|(error, _)| match (error, &account.secret) {
+    result.inspect_err(|(error, _)| log::fault("signing in to email", error)).map_err(|(error, _)| match (error, &account.secret) {
         (error, _) if is_lost(&error) => away(),
         (_, Secret::Token { company, .. }) => Trouble::SignInAgain(*company),
         _ => Trouble::Refused,

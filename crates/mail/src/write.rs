@@ -1,3 +1,4 @@
+use companion_core::log;
 use crate::{
     account::{Account, Safety, Secret, Trouble, said},
     post::Place,
@@ -260,6 +261,11 @@ fn door(account: &Account, pass: Option<&str>) -> Result<SmtpTransport, Trouble>
 }
 
 fn trouble(error: &lettre::transport::smtp::Error, account: &Account) -> Trouble {
+    if let Some(code) = error.status() {
+        log::number("FAILED sending email, and the server answered with", u16::from(code));
+    } else {
+        log::fault("sending email", error);
+    }
     let host = account.outgoing.host.clone();
     match error.status().map(|code| u16::from(code)) {
         Some(530 | 534 | 535 | 538) => match account.secret {

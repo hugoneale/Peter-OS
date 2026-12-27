@@ -1,2 +1,5 @@
 /target
+# Reports about faults are for whoever is mending them, and never for here.
+Companion report*.txt
+*.log
 /dist

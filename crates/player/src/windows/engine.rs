@@ -3,7 +3,7 @@
 use crate::{
     LARGEST_COVER, clean,
     effect::{Effect, Wish},
-    language, say,
+    inside, language, say,
 };
 use companion_core::player::{Command, Event, Line, lines, plain};
 use std::{
@@ -187,9 +187,10 @@ struct Player {
     fresh: bool,
     /// The screen is still looking at the last one.
     busy: bool,
-    /// Words from a file beside the film, and whether they are wanted.
-    beside: Vec<Line>,
-    wanted: bool,
+    /// Words that we show ourselves, from a file beside the film and from inside
+    /// it, each with its name, and which of them are wanted.
+    own: Vec<(String, Vec<Line>)>,
+    wanted: Option<usize>,
     saying: Option<usize>,
 }
 
@@ -219,8 +220,8 @@ impl Player {
             sounds: Vec::new(),
             fresh: false,
             busy: false,
-            beside: Vec::new(),
-            wanted: true,
+            own: Vec::new(),
+            wanted: None,
             saying: None,
         })
     }
@@ -272,8 +273,13 @@ impl Player {
     fn open(&mut self, path: &Path, at: f64, words: Option<&Path>) {
         self.close();
         self.path = path.into();
-        self.beside = words.and_then(|path| std::fs::read(path).ok()).map(|bytes| lines(&bytes)).unwrap_or_default();
-        (self.wanted, self.saying) = (true, None);
+        let beside = words.and_then(|path| std::fs::read(path).ok()).map(|bytes| lines(&bytes)).filter(|lines| !lines.is_empty());
+        self.own = beside.map(|lines| ("From the file beside it".into(), lines)).into_iter().collect();
+        for words in File::open(path).map(|mut film| inside::words(&mut film)).unwrap_or_default() {
+            let name = if words.language == "und" { format!("Words {}", self.own.len() + 1) } else { language(&words.language) };
+            self.own.push((name, words.lines));
+        }
+        (self.wanted, self.saying) = ((!self.own.is_empty()).then_some(0), None);
         (self.begin, self.playing) = (Some(at), true);
         if let Err(error) = self.engine(path) {
             self.fail(if [ERROR_FILE_NOT_FOUND.to_hresult(), ERROR_PATH_NOT_FOUND.to_hresult()].contains(&error.code()) { GONE } else { "I could not start it. It may be damaged." });
@@ -333,10 +339,9 @@ impl Player {
             title.or(code.filter(|code| !code.is_empty() && code != "und").map(|code| language(&code))).unwrap_or(plain)
         };
         let sounds = self.sounds.iter().enumerate().map(|(index, stream)| named(self.part(*stream, &MF_SD_STREAM_NAME, text), self.part(*stream, &MF_SD_LANGUAGE, text), format!("Sound {}", index + 1))).collect();
-        let mut words: Vec<String> = self.tracks().iter().enumerate().map(|(index, track)| unsafe { named(track.GetLabel().ok().map(|text| ours(text)), track.GetLanguage().ok().map(|text| ours(text)), format!("Words {}", index + 1)) }).collect();
-        if !self.beside.is_empty() {
-            words.insert(0, "From the file beside it".into());
-        }
+        let more = self.own.len();
+        let more = self.tracks().iter().enumerate().map(|(index, track)| unsafe { named(track.GetLabel().ok().map(|text| ours(text)), track.GetLanguage().ok().map(|text| ours(text)), format!("Words {}", more + index + 1)) }).collect::<Vec<_>>();
+        let words = self.own.iter().map(|(name, _)| name.clone()).chain(more).collect();
         say(&Event::Opened { length: self.length(), film: picture, sounds, words });
         if kinds.contains(&MFMediaType_Video) && !picture {
             say(&Event::Missing("picture".into()));
@@ -344,7 +349,7 @@ impl Player {
         if !self.sounds.is_empty() && !sound {
             say(&Event::Missing("sound".into()));
         }
-        self.choose(if self.beside.is_empty() { Some(0) } else { None });
+        self.choose(if self.own.is_empty() { Some(0) } else { None });
         // SAFETY: tells it one thing.
         let _ = unsafe { engine.SetPlaybackRate(self.speed) };
         if at > 0.5 {
@@ -456,15 +461,13 @@ impl Player {
         say(&Event::Frame { width, height });
     }
 
-    /// Shows the words from beside the film when their time has come.
+    /// Shows the words that Windows leaves to us when their time has come.
     fn read(&mut self, now: f64) {
-        if !self.wanted || self.beside.is_empty() {
-            return;
-        }
-        let next = self.beside.partition_point(|line| line.from <= now).checked_sub(1).filter(|index| self.beside[*index].until > now);
+        let Some((_, lines)) = self.wanted.and_then(|which| self.own.get(which)) else { return };
+        let next = lines.partition_point(|line| line.from <= now).checked_sub(1).filter(|index| lines[*index].until > now);
         if next != self.saying {
             self.saying = next;
-            if let Some(line) = next.map(|index| &self.beside[index]) {
+            if let Some(line) = next.map(|index| &lines[index]) {
                 say(&Event::Say { text: line.text.clone(), until: line.until });
             }
         }
@@ -507,8 +510,8 @@ impl Player {
                 self.fresh = self.open;
             }
             Command::Words(which) => {
-                let more = usize::from(!self.beside.is_empty());
-                self.wanted = which == Some(0);
+                let more = self.own.len();
+                self.wanted = which.filter(|which| *which < more);
                 self.saying = None;
                 self.choose(which.and_then(|which| which.checked_sub(more)));
                 say(&Event::Say { text: String::new(), until: 0.0 });
@@ -624,15 +627,20 @@ fn one_picture(player: &mut Player, heard: &Receiver<Heard>, film: &Path) -> Opt
     if !unsafe { player.engine.as_ref()?.HasVideo() }.as_bool() {
         return None;
     }
-    player.moved();
     // Films often begin in the dark.
     player.go(player.length() / 6.0);
-    wait(MF_MEDIA_ENGINE_EVENT_SEEKED)?;
-    while !player.moved() {
+    // Windows does not get there until it is asked for pictures.
+    let (mut there, mut seen) = (false, false);
+    while !(there && seen) {
         if Instant::now() > until {
             return None;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        match heard.recv_timeout(Duration::from_millis(10)) {
+            Ok(Heard::Engine { what: MF_MEDIA_ENGINE_EVENT_SEEKED, .. }) => there = true,
+            Ok(Heard::Engine { what: MF_MEDIA_ENGINE_EVENT_ERROR, .. }) => return None,
+            _ => {}
+        }
+        seen |= player.moved();
     }
     player.picture()
 }

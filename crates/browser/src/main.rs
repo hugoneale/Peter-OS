@@ -2,6 +2,7 @@
 //! CompanionDesktop.exe, which starts itself again to show them.
 
 fn main() {
+    companion_core::log::start_part("pages");
     let args: Vec<String> = std::env::args().skip(1).collect();
     companion_browser::run(&args);
 }

@@ -6,6 +6,7 @@ pub mod news;
 pub mod norway;
 pub mod weather;
 
+use companion_core::log;
 use std::time::Duration;
 
 /// Why something did not come, in words for the user.
@@ -28,5 +29,5 @@ fn agent(redirects: u32) -> ureq::Agent {
 }
 
 fn body(mut answer: ureq::http::Response<ureq::Body>) -> Result<String, Trouble> {
-    answer.body_mut().with_config().limit(4_000_000).lossy_utf8(true).read_to_string().map_err(|_| NO_ANSWER)
+    answer.body_mut().with_config().limit(4_000_000).lossy_utf8(true).read_to_string().inspect_err(log::because("reading an answer from the internet")).map_err(|_| NO_ANSWER)
 }
