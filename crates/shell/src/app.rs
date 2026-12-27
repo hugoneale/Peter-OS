@@ -174,6 +174,8 @@ pub struct App {
     /// The lesson being shown and the step it has reached.
     pub lesson: Option<(usize, usize)>,
     pub scam: crate::pages::scam::ScamCheck,
+    /// Help for people who find something hard: see `helps`.
+    pub helps: crate::helps::Helps,
     pub report: crate::report::Report,
     pub setup_step: usize,
     pub settings_part: Option<Part>,
@@ -300,6 +302,7 @@ impl App {
             player: crate::player::Player::new(&store, data.join("stills"), web),
             lesson: None,
             scam: Default::default(),
+            helps: crate::helps::Helps::new(&store),
             report: Default::default(),
             setup_step: 0,
             settings_part: None,
@@ -965,6 +968,7 @@ impl App {
         self.print_work(ctx);
         self.weather_work(ctx);
         self.calendar_work(ctx);
+        self.helps_work(ctx);
         self.around_work(ctx);
         self.people_work(ctx);
         self.map_work(ctx);
@@ -1239,7 +1243,8 @@ impl App {
                 if !self.settings.setup_done {
                     return self.setup_page(ui);
                 }
-                if self.settings.guided {
+                // The simpler Home needs no instructions.
+                if self.settings.guided && !(self.settings.simple.on && self.page == Page::Home) {
                     self.guide(ui);
                 }
                 match self.page {
@@ -1357,8 +1362,10 @@ impl App {
             let ctx = ui.ctx().clone();
             self.open_companion(roomy, &ctx);
         }
-        let height = ((ui.available_height() - 24.0) / 13.0 - 4.0).clamp(34.0, 52.0);
-        for (icon, page) in PLACES {
+        // With fewer places each has more room.
+        let (count, most) = if self.settings.simple.on { (self.places().len(), 72.0) } else { (PLACES.len(), 52.0) };
+        let height = ((ui.available_height() - 24.0) / (count + 2) as f32 - 4.0).clamp(34.0, most);
+        for (icon, page) in self.places() {
             self.place(ui, icon, page, height);
         }
         // The ways out are kept apart, at the very bottom.
@@ -1378,7 +1385,7 @@ impl App {
     fn place(&mut self, ui: &mut Ui, icon: Icon, page: Page, height: f32) {
         let (look, ctx) = (self.look, ui.ctx().clone());
         // Spreadsheets and slides live inside Documents.
-        let here = self.page == page || page == Page::Documents && matches!(self.page, Page::Spreadsheets | Page::Presentations) || page == Page::Home && (self.page == Page::Scam || MORE.iter().any(|(_, more)| *more == self.page));
+        let here = self.page == page || page == Page::Documents && matches!(self.page, Page::Spreadsheets | Page::Presentations) || page == Page::Home && !self.places().iter().any(|(_, listed)| *listed == self.page) && (self.page == Page::Scam || MORE.iter().any(|(_, more)| *more == self.page));
         let shown = widgets::navigation(ui, &look, icon, page_name(page), look.menu_colour(page), here, height);
         self.parts.0.push(shown.id);
         if shown.clicked() {
@@ -1680,6 +1687,7 @@ impl App {
             _ => &[],
         };
         let modal = egui::Modal::new(egui::Id::unique("question")).frame(frame).backdrop_color(Color32::from_black_alpha(200)).show(ctx, |ui| {
+            Self::is_the_page(ui);
             ui.set_width((if big || face.is_some() { 760.0f32 } else { 620.0 }).min(ctx.content_rect().width() - 90.0));
             if let Some(word) = face {
                 crate::pages::companion::asking(ui, &look, word);

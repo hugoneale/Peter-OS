@@ -356,6 +356,9 @@ impl App {
     // ---- Asking -----------------------------------------------------------
 
     pub fn request(&mut self, text: &str, ctx: &Context) {
+        if self.ask_memory(text) {
+            return;
+        }
         let known = intent::understand(text, intent::today());
         // Quick, private and free, so it comes first when the request is simple.
         let simple = known != Intent::Unknown && intent::words(text).len() <= 6;

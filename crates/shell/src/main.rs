@@ -20,6 +20,7 @@ mod find;
 mod games;
 mod guides;
 mod layout;
+mod helps;
 mod keeper;
 mod links;
 mod lookout;
@@ -39,6 +40,7 @@ mod sheets;
 mod suggest;
 mod theme;
 mod tree;
+mod turns;
 mod typing;
 mod update;
 mod weather;
@@ -47,6 +49,8 @@ mod widgets;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod helps_tests;
 
 use app::App;
 use companion_core::{log, supervise::Graphics};

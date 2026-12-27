@@ -197,7 +197,7 @@ impl App {
 
     /// Answers from what is on this computer. False when it can't.
     pub fn answer_here(&mut self, text: &str, ctx: &Context) -> bool {
-        if self.ask_contacts(text, ctx) {
+        if self.ask_memory(text) || self.ask_contacts(text, ctx) {
             return true;
         }
         let Some(asked) = ask::understand(text, &self.known_people(), today()) else { return false };

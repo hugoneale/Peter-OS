@@ -9,8 +9,8 @@ use companion_platform as platform;
 use eframe::egui::{Align, Layout, RichText, Ui};
 
 /// The same screens as Settings, one at a time.
-const STEPS: [Option<Part>; 7] =
-    [None, Some(Part::Reading), Some(Part::Looks), Some(Part::Voice), Some(Part::Assistant), Some(Part::Privacy), Some(Part::Starting)];
+const STEPS: [Option<Part>; 8] =
+    [None, Some(Part::Hard), Some(Part::Reading), Some(Part::Looks), Some(Part::Voice), Some(Part::Assistant), Some(Part::Privacy), Some(Part::Starting)];
 
 impl App {
     /// Shown once, the first time Companion is opened.
@@ -23,6 +23,7 @@ impl App {
                 widgets::heading(ui, &look, "Welcome to Companion Desktop");
                 widgets::words(ui, &look, "Let us set this up together. There are a few short questions, and you can change every answer later in Settings.");
                 widgets::words(ui, &look, "If you are not sure about one, just press Next.");
+                widgets::words(ui, &look, "If you can't see this screen, press the space bar.");
                 ui.add_space(10.0);
                 widgets::field(ui, &look, "What should I call you? You can leave this empty.", &mut self.settings.name, 460.0, true);
             });
@@ -30,6 +31,17 @@ impl App {
         };
         widgets::heading(ui, &look, part.title());
         self.settings_part_page(ui, part);
+    }
+
+    /// Which step this is, for somebody who hears it.
+    pub fn setup_said(&self) -> String {
+        let step = self.setup_step.min(STEPS.len() - 1);
+        let title = STEPS[step].map_or("Welcome to Companion Desktop", Part::title);
+        let keys = match STEPS[step] {
+            Some(Part::Hard) => " Press Tab to hear each one, and Enter to choose it.",
+            _ => "",
+        };
+        format!("Step {} of {}. {title}.{keys} Next is the last button.", step + 1, STEPS.len())
     }
 
     /// Always in the same place, so nobody has to scroll to carry on.

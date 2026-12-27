@@ -53,7 +53,9 @@ mod engine {
 
     fn chosen(voice: &str, rate: i32) -> (i32, f32) {
         let voice = VOICES.iter().find(|v| v.name == voice).unwrap_or(&VOICES[0]);
-        (voice.id, 1.0 + rate.clamp(-10, 10) as f32 * 0.04)
+        // Whoever listens all day follows speech at twice the usual speed.
+        let step = if rate > 0 { 0.1 } else { 0.04 };
+        (voice.id, 1.0 + rate.clamp(-10, 10) as f32 * step)
     }
 
     pub struct Speech {
