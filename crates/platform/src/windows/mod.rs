@@ -1,6 +1,7 @@
 mod around;
 mod own;
 mod devices;
+mod portable;
 mod printers;
 mod registry;
 mod setup;

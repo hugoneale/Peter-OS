@@ -433,7 +433,12 @@ by name, by meaning and by what is inside documents.
   drive you choose, once a day while it is plugged in. Older copies are kept in
   `Companion Backup/Older copies` on the drive. The files there are ordinary
   files, so they can be opened on any computer.
-- Phones and cameras need `gvfs-mtp`, `gvfs-gphoto2` and, for iPhones,
+- A camera or phone opens at its pictures, newest first, and one button copies the
+  ones that are not in Pictures yet. Nothing on it is ever changed or deleted. A
+  phone has to be unlocked, and asks on its own screen first. On Windows this uses
+  Windows' own part for cameras and phones, opened for reading only. Pictures in a
+  camera's RAW format are not shown or copied.
+- On Fedora, phones and cameras need `gvfs-mtp`, `gvfs-gphoto2` and, for iPhones,
   `gvfs-afc`. Fedora Workstation has these already.
 
 ## The realistic voice and talking
