@@ -549,7 +549,10 @@ impl Player {
                     eprintln!("the engine says {code:?}, {about}");
                 }
                 let missing = [MF_E_TOPO_CODEC_NOT_FOUND, MF_E_UNSUPPORTED_BYTESTREAM_TYPE, MF_E_INVALIDMEDIATYPE].contains(&code) || about == MF_MEDIA_ENGINE_ERR_SRC_NOT_SUPPORTED.0 as usize && self.is_known();
+                // A film goes on without sound, but a song has nothing else.
+                let no_sound = [MF_E_NO_AUDIO_PLAYBACK_DEVICE, MF_E_AUDIO_PLAYBACK_DEVICE_INVALIDATED, MF_E_AUDIO_SERVICE_NOT_RUNNING].contains(&code);
                 self.fail(match missing {
+                    _ if no_sound => "I can't find any loudspeakers or headphones to play this through. Please check that they are plugged in and switched on.",
                     true => "This computer does not have the part that plays this kind of file. A helper can add it: the guide that came with Companion says how.",
                     false if !self.path.exists() => GONE,
                     false => "I could not play this one. It may be damaged, or not finished downloading.",
