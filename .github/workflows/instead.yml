@@ -1,13 +1,13 @@
 name: Try instead of Windows
 
-# Switches on whole pretend computers, with Windows 11 Home and Pro, where
+# Switches on whole pretend computers, with Windows 11 Home, 11 Pro and 10 Pro, where
 # Companion takes the place of the desktop. It takes about two hours, so it runs
 # only when it is asked for, or when these files change.
 on:
   workflow_dispatch:
   push:
     branches: [claude/project-thread-cnidv6]
-    paths: [crates/platform/**, crates/shell/src/keeper.rs, crates/update/**, scripts/computer/**, .github/workflows/instead.yml]
+    paths: [crates/platform/**, crates/shell/src/keeper.rs, crates/shell/src/guard.rs, crates/update/**, scripts/computer/**, .github/workflows/instead.yml]
 
 permissions:
   contents: read
@@ -61,33 +61,15 @@ jobs:
           path: try
           retention-days: 2
 
-  probe:
-    name: What Windows ${{ matrix.edition }} does by itself
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        edition: [home, pro]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          sudo apt-get install -y -q python3-pil
-          sudo chmod a+rw /dev/kvm
-      - run: /usr/bin/python3 -u scripts/computer/probe.py ${{ matrix.edition }} "$RUNNER_TEMP/computer"
-
   computer:
-    name: Windows 11 ${{ matrix.edition }} without its desktop
+    name: Without the desktop (${{ matrix.edition }})
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
-        edition: [home, pro]
+        edition: [home, pro, ten]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

@@ -37,9 +37,9 @@ struct Keeper {
     folder: Folder,
 }
 
-/// `as_shell` is whether Windows opened this in place of its desktop. Then
-/// anything but success makes Windows open Companion again, or the desktop.
-pub fn watch(in_window: bool, as_shell: bool) -> ExitCode {
+/// `guarded` is whether this is in place of the normal desktop. Then anything but
+/// success makes the guard open Companion again, or the desktop.
+pub fn watch(in_window: bool, guarded: bool) -> ExitCode {
     // Safe mode is for mending the computer, so the normal desktop is wanted.
     if platform::rescue_key_held() || platform::is_safe_mode() {
         return show_windows();
@@ -61,7 +61,7 @@ pub fn watch(in_window: bool, as_shell: bool) -> ExitCode {
     }
     log::start(&report::folder(), "start");
     platform::mend_start();
-    if as_shell {
+    if guarded {
         log::note("opened in place of the normal desktop");
         // The watcher before this one stopped, and its screen is still there.
         platform::close_screen();

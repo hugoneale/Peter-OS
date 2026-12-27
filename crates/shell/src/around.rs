@@ -131,6 +131,7 @@ impl App {
 
     /// A volume key. The keys go up and down in small steps, as they do in Windows.
     pub fn sound_key(&mut self, pressed: platform::Pressed) {
+        companion_core::log::note("a volume key was pressed");
         let Some((loud, off)) = platform::volume() else { return };
         match pressed {
             platform::Pressed::Louder => self.set_sound(loud.saturating_add(4).min(100), false),

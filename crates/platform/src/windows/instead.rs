@@ -1,13 +1,14 @@
 //! Starting in place of the Windows desktop, and never leaving anybody at an
 //! empty screen because of it.
 //!
-//! Windows starts whatever its `Shell` setting names, and does nothing at all if
-//! that is missing or fails. So the setting names a program that is part of
-//! Windows. It opens Companion and waits. If Companion is gone, or stops with a
-//! fault more often than it should, it takes the setting away and opens the
-//! normal desktop. None of that needs any file of ours to be there or to work.
+//! What Windows 11 does, on Home and Pro alike, was tried on whole computers with
+//! `scripts/computer`. If the program that its `Shell` setting names is missing,
+//! the normal desktop comes. If that program stops, for any reason, nothing comes
+//! at all. So the setting names a copy of Companion that does nothing but open
+//! the real one and wait (`guard` in the shell). A long command there, or one that
+//! hides a window, does not start, so the setting is kept short and plain.
 
-use super::{EXE, installed_exe, registry, system_exe, windows_dir};
+use super::{EXE, installed_exe, registry, windows_dir};
 use crate::{Pressed, Result};
 use std::{
     path::Path,
@@ -23,8 +24,7 @@ use windows::{
         },
         UI::{
             Input::KeyboardAndMouse::{
-                HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_WIN, RegisterHotKey, VK_ADD, VK_HOME, VK_OEM_PLUS,
-                VK_RETURN, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
+                HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, VK_HOME, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
             },
             WindowsAndMessaging::{
                 FindWindowW, GetMessageW, GetSystemMetrics, GetWindowThreadProcessId, IDYES, IsHungAppWindow, MB_ICONQUESTION,
@@ -39,24 +39,15 @@ const WINLOGON: &str = "Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogo
 const SHELL: &str = "Shell";
 /// What a helper has to know before Companion takes the place of the desktop.
 pub const BEFORE_INSTEAD: &str = "For a helper to choose. The normal desktop, Start menu and taskbar will not open, and nor will messages from other apps. Set up the internet, the printer and any other apps first. To get normal Windows back, press Normal Windows, or press Ctrl, Alt and Home together, or hold Shift while signing in. If Companion ever fails, normal Windows comes back by itself.";
-/// Companion was opened as the shell, and something is waiting for it to close.
+/// Companion was opened by Windows as its shell.
 pub const AS_SHELL: &str = "--instead-of-windows";
+/// Companion was opened by the copy above, which is waiting for it to close.
+pub const GUARDED: &str = "--guarded";
 /// Asks the open screen to save everything and close.
 const LEAVE: PCWSTR = w!("Local\\CompanionDesktop.Leave");
 
-/// What Windows is told to start. `{}` is where Companion is.
 fn command(exe: &Path) -> String {
-    let (before, exe) = (exe.with_extension("previous.exe"), exe.display());
-    let run = |program: &str| format!("start \"\" /wait \"{program}\" {AS_SHELL}");
-    let normal = format!("(reg delete \"HKCU\\{WINLOGON}\" /v {SHELL} /f & start explorer.exe)");
-    let first = run(&exe.to_string());
-    format!(
-        "{} --headless {} /d /c \"if exist \"{exe}\" ({first} || {first} || {normal}) else if exist \"{}\" ({} || {normal}) else {normal}\"",
-        system_exe("conhost.exe").display(),
-        system_exe("cmd.exe").display(),
-        before.display(),
-        run(&before.display().to_string()),
-    )
+    format!("\"{}\" {AS_SHELL}", exe.display())
 }
 
 fn is_ours(value: &str) -> bool {
@@ -227,29 +218,15 @@ pub fn listen_for_helper(agreed: impl Fn() + Send + 'static) {
     });
 }
 
-/// Without the Windows desktop nothing answers the volume keys, or the keys that
-/// open Magnifier and Narrator. Does nothing while the desktop is there.
+/// Without the Windows desktop nothing answers the volume keys. Those that open
+/// Magnifier and Narrator still work. Does nothing while the desktop is there.
 pub fn listen_for_keys(call: impl Fn(Pressed) + Send + 'static) {
     std::thread::spawn(move || {
         if is_desktop_showing() {
             return;
         }
-        let keys = [
-            (HOT_KEY_MODIFIERS(0), VK_VOLUME_UP.0, Some(Pressed::Louder)),
-            (HOT_KEY_MODIFIERS(0), VK_VOLUME_DOWN.0, Some(Pressed::Quieter)),
-            (MOD_NOREPEAT, VK_VOLUME_MUTE.0, Some(Pressed::Mute)),
-            (MOD_WIN | MOD_NOREPEAT, VK_OEM_PLUS.0, None),
-            (MOD_WIN | MOD_NOREPEAT, VK_ADD.0, None),
-            (MOD_WIN | MOD_CONTROL | MOD_NOREPEAT, VK_RETURN.0, None),
-        ];
-        listen(&keys.map(|(with, key, _)| (with, key)), |number| match keys[number].2 {
-            Some(pressed) => call(pressed),
-            // Both are part of Windows, and have to be opened the way a person would.
-            None => {
-                let name = if keys[number].1 == VK_RETURN.0 { "Narrator.exe" } else { "Magnify.exe" };
-                super::shell_open(w!("open"), &HSTRING::from(system_exe(name).as_path()), None);
-            }
-        });
+        let keys = [(VK_VOLUME_UP, Pressed::Louder), (VK_VOLUME_DOWN, Pressed::Quieter), (VK_VOLUME_MUTE, Pressed::Mute)];
+        listen(&keys.map(|(key, _)| (HOT_KEY_MODIFIERS(0), key.0)), |number| call(keys[number].1));
     });
 }
 
@@ -258,15 +235,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn what_windows_starts_can_do_without_companion() {
-        let command = command(Path::new("C:\\Users\\Ann Lee\\AppData\\Local\\Programs\\Companion Desktop\\CompanionDesktop.exe"));
-        assert!(is_ours(&command) && !is_ours("explorer.exe"));
-        assert!(command.starts_with(&windows_dir().display().to_string()), "{command}");
-        assert!(command.contains("Companion Desktop\\CompanionDesktop.previous.exe\" "), "{command}");
-        // Every way through it ends at the normal desktop.
-        assert_eq!(command.matches("start explorer.exe").count(), 3);
-        assert_eq!(command.matches('(').count(), command.matches(')').count());
-        // Read back by `registry::text`, which has room for this many letters.
-        assert!(command.len() < 1023);
+    fn the_setting_is_plain_and_known_again() {
+        let command = command(Path::new("C:\\Users\\Ann Lee\\Programs\\Companion Desktop\\CompanionDesktop.exe"));
+        assert_eq!(command, "\"C:\\Users\\Ann Lee\\Programs\\Companion Desktop\\CompanionDesktop.exe\" --instead-of-windows");
+        assert!(is_ours(&command) && !is_ours("explorer.exe") && !is_ours(""));
     }
 }

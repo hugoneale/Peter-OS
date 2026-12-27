@@ -47,6 +47,8 @@ pub fn starts_instead_of_desktop() -> bool {
 // Companion never takes the place of the desktop here, so the desktop answers
 // all of these itself.
 pub const AS_SHELL: &str = "--instead-of-windows";
+pub const GUARDED: &str = "--guarded";
+pub fn open_other_programs() {}
 pub const BEFORE_INSTEAD: &str = "";
 pub fn mend_start() {}
 pub fn is_safe_mode() -> bool {

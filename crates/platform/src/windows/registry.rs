@@ -4,14 +4,14 @@
 use crate::Result;
 use windows::{
     Win32::{
-        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
+        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS},
         System::Registry::{
             HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD,
-            RRF_RT_REG_SZ, RegDeleteKeyValueW, RegCloseKey, RegDeleteTreeW, RegGetValueW, RegOpenKeyExW, KEY_READ,
+            RRF_RT_REG_SZ, RegDeleteKeyValueW, RegCloseKey, RegDeleteTreeW, RegEnumValueW, RRF_RT_REG_BINARY, RegGetValueW, RegOpenKeyExW, KEY_READ,
             RegSetKeyValueW,
         },
     },
-    core::HSTRING,
+    core::{HSTRING, PWSTR},
 };
 
 pub fn text(key: &str, name: &str) -> Option<String> {
@@ -21,6 +21,60 @@ pub fn text(key: &str, name: &str) -> Option<String> {
 /// Something about the whole computer, which is only ever read.
 pub fn machine_text(key: &str, name: &str) -> Option<String> {
     read_text(HKEY_LOCAL_MACHINE, key, name)
+}
+
+#[derive(Clone, Copy)]
+pub enum Whose {
+    User,
+    Computer,
+}
+
+impl Whose {
+    fn root(self) -> HKEY {
+        match self {
+            Self::User => HKEY_CURRENT_USER,
+            Self::Computer => HKEY_LOCAL_MACHINE,
+        }
+    }
+}
+
+/// Every text in a key, with its name. Names of folders such as `%USERPROFILE%`
+/// inside a text have been filled in.
+pub fn texts(whose: Whose, key: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut open = HKEY::default();
+    // SAFETY: each call is told how much room there is, and the key is closed.
+    unsafe {
+        if RegOpenKeyExW(whose.root(), &HSTRING::from(key), None, KEY_READ, &mut open) != ERROR_SUCCESS {
+            return found;
+        }
+        for number in 0.. {
+            let mut name = [0u16; 512];
+            let mut length = name.len() as u32;
+            match RegEnumValueW(open, number, Some(PWSTR(name.as_mut_ptr())), &mut length, None, None, None, None) {
+                ERROR_SUCCESS => {}
+                // A name that is too long is passed over.
+                ERROR_MORE_DATA => continue,
+                _ => break,
+            }
+            let name = String::from_utf16_lossy(&name[..length as usize]);
+            if let Some(text) = read_text(whose.root(), key, &name) {
+                found.push((name, text));
+            }
+        }
+        let _ = RegCloseKey(open);
+    }
+    found
+}
+
+pub fn bytes(whose: Whose, key: &str, name: &str) -> Option<Vec<u8>> {
+    let mut buffer = [0u8; 64];
+    let mut size = buffer.len() as u32;
+    // SAFETY: Windows writes at most `size` bytes.
+    let result = unsafe {
+        RegGetValueW(whose.root(), &HSTRING::from(key), &HSTRING::from(name), RRF_RT_REG_BINARY, None, Some(buffer.as_mut_ptr().cast()), Some(&mut size))
+    };
+    (result == ERROR_SUCCESS).then(|| buffer[..size as usize].to_vec())
 }
 
 pub fn machine_key_exists(key: &str) -> bool {

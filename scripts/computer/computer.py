@@ -7,9 +7,8 @@ from PIL import Image  # python3-pil
 
 IMAGE = "docker.io/dockurr/windows@sha256:16fd7c39a3e48bb946d29c59dc6015942e5b900a1fa5d7e5552053bfc48ee2ea"
 # Microsoft's own keys for choosing an edition during set-up. They activate nothing.
-EDITIONS = {"home": "YTMG3-N6DKC-DKB77-7M9GH-8HVX7", "pro": "VK7JG-NPHTM-C97JM-9MPGT-3V66T"}
+EDITIONS = {"home": "YTMG3-N6DKC-DKB77-7M9GH-8HVX7", "pro": "VK7JG-NPHTM-C97JM-9MPGT-3V66T", "ten": None}
 HERE = pathlib.Path(__file__).resolve().parent
-ANSWERS = "/run/assets/win11x64.xml"
 
 
 class Computer:
@@ -19,17 +18,20 @@ class Computer:
         self.pictures = self.work / "pictures"
         self.storage.mkdir(parents=True, exist_ok=True)
         self.pictures.mkdir(exist_ok=True)
-        self.heard = time.time()
+        self.heard, self.order = time.time(), None
         self.asks, self.answers = queue.Queue(), queue.Queue()
         self.serve(files)
-        found = subprocess.run(["docker", "run", "--rm", "--entrypoint", "cat", IMAGE, ANSWERS], check=True, capture_output=True, text=True).stdout
-        assert EDITIONS["pro"] in found, "the answers for Windows set-up have changed"
+        answers_at = f"/run/assets/win{10 if edition == 'ten' else 11}x64.xml"
+        found = subprocess.run(["docker", "run", "--rm", "--entrypoint", "cat", IMAGE, answers_at], check=True, capture_output=True, text=True).stdout
+        if EDITIONS[edition]:
+            assert EDITIONS["pro"] in found, "the answers for Windows set-up have changed"
+            found = found.replace(EDITIONS["pro"], EDITIONS[edition])
         answers = self.work / "answers.xml"
-        answers.write_text(found.replace(EDITIONS["pro"], EDITIONS[edition]).replace("<EnableLUA>false", "<EnableLUA>true"))
+        answers.write_text(found.replace("<EnableLUA>false", "<EnableLUA>true"))
         subprocess.run(["docker", "rm", "-f", "computer"], capture_output=True)
-        subprocess.run(["docker", "run", "-d", "--name", "computer", "-e", "VERSION=11", "-e", "RAM_SIZE=8G", "-e", "CPU_CORES=4", "-e", "DISK_SIZE=50G",
-                        "-e", "ARGUMENTS=-qmp unix:/storage/qmp.sock,server=on,wait=off", "--device=/dev/kvm", "--device=/dev/net/tun", "--cap-add", "NET_ADMIN",
-                        "-v", f"{self.storage}:/storage", "-v", f"{HERE}:/oem:ro", "-v", f"{answers}:{ANSWERS}:ro", "--stop-timeout", "60", IMAGE], check=True)
+        subprocess.run(["docker", "run", "-d", "--name", "computer", "-e", f"VERSION={10 if edition == 'ten' else 11}", "-e", "RAM_SIZE=8G", "-e", "CPU_CORES=4", "-e", "DISK_SIZE=50G",
+                        "-e", "ARGUMENTS=-qmp unix:/storage/qmp.sock,server=on,wait=off -audiodev none,id=quiet -device intel-hda -device hda-duplex,audiodev=quiet", "--device=/dev/kvm", "--device=/dev/net/tun", "--cap-add", "NET_ADMIN",
+                        "-v", f"{self.storage}:/storage", "-v", f"{HERE}:/oem:ro", "-v", f"{answers}:{answers_at}:ro", "--stop-timeout", "60", IMAGE], check=True)
 
     def serve(self, files):
         computer = self
@@ -40,7 +42,9 @@ class Computer:
                     return super().do_GET()
                 computer.heard = time.time()
                 try:
-                    body = computer.asks.get(timeout=20).encode()
+                    # Asking again before answering means that it never arrived.
+                    body = computer.order or computer.asks.get(timeout=20).encode()
+                    computer.order = body
                     self.send_response(200)
                 except queue.Empty:
                     body = b""
@@ -52,6 +56,7 @@ class Computer:
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["Content-Length"]))
+                computer.order = None
                 computer.answers.put(body.decode("utf-8", "replace").strip())
                 self.send_response(200)
                 self.send_header("Content-Length", "0")
@@ -60,7 +65,11 @@ class Computer:
             def log_message(self, *_):
                 pass
 
-        server = http.server.ThreadingHTTPServer(("0.0.0.0", 8099), functools.partial(Site, directory=str(files)))
+        class Server(http.server.ThreadingHTTPServer):
+            def handle_error(self, *_):
+                pass  # the computer went off in the middle of asking
+
+        server = Server(("0.0.0.0", 8099), functools.partial(Site, directory=str(files)))
         threading.Thread(target=server.serve_forever, daemon=True).start()
 
     def ask(self, script, seconds=120):
@@ -70,7 +79,7 @@ class Computer:
         self.asks.put("$ProgressPreference='SilentlyContinue'\n" + script)
         return self.answers.get(timeout=seconds)
 
-    def wait_until_on(self, seconds):
+    def wait_until_on(self, seconds, stuck_after=None):
         end = time.time() + seconds
         since = time.time()
         while time.time() < end:
@@ -78,7 +87,12 @@ class Computer:
                 since = time.time()
                 print(f"last heard from {time.time() - self.heard:.0f} seconds ago", flush=True)
                 self.picture("waiting")
-            if self.asks.empty():
+                if stuck_after and time.time() - self.heard > stuck_after:
+                    # Now and then a machine inside a machine stops at its first picture.
+                    print("it is stuck while starting, so it is switched off and on", flush=True)
+                    self.heard = time.time()
+                    self.told("system_reset")
+            if self.asks.empty() and not self.order:
                 self.asks.put("'here'")
             try:
                 if self.answers.get(timeout=30) == "here":
@@ -122,16 +136,23 @@ class Computer:
     def key(self, *names, hold=100):
         self.told("send-key", keys=[{"type": "qcode", "data": name} for name in names], **{"hold-time": hold})
 
+    def type(self, text):
+        """Letters, numbers and dashes only."""
+        for letter in text:
+            name = {"-": "minus"}.get(letter, letter.lower())
+            self.key(*(["shift", name] if letter.isupper() else [name]))
+            time.sleep(0.2)
+
     def hold(self, name, down):
         self.told("input-send-event", events=[{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}])
 
-    def restart(self, seconds=300):
+    def restart(self, seconds=600):
         before = self.ask("(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.Ticks")
-        self.ask("shutdown /r /f /t 1")
+        self.ask("shutdown /r /f /t 3")
         end = time.time() + seconds
         while time.time() < end:
             time.sleep(8)
-            self.wait_until_on(seconds)
+            self.wait_until_on(seconds, 170)
             if self.ask("(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.Ticks") != before:
                 return
         sys.exit("the computer did not restart")

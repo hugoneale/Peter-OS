@@ -1,7 +1,7 @@
 """Starts a whole pretend computer with Companion instead of the Windows desktop,
 then breaks it in every way that could leave somebody at an empty screen.
 
-    python3 try-instead.py home|pro WORK FILES
+    python3 try-instead.py home|pro|ten WORK FILES
 
 FILES holds old.exe and new.exe, built as in try-updates.py, and a folder `site`
 with version 0.99.0 published and signed in it.
@@ -24,9 +24,11 @@ function AsUser($program, $words) {
   Start-ScheduledTask asuser
 }
 function Mine { Get-CimInstance Win32_Process | ? { $_.SessionId -ne 0 } }
-function Screens { @(Mine | ? { $_.CommandLine -match '--screen' }) }
-function Watchers { @(Mine | ? { $_.Name -like 'CompanionDesktop*' -and $_.CommandLine -notmatch '--screen|--stop|--start-|--save|--uninstall' }) }
-# Explorer only makes this helper window's process its own once the taskbar is there.
+# The comma keeps a list of one a list.
+function Screens { ,@(Mine | ? { $_.CommandLine -match '--screen' }) }
+function Watchers { ,@(Mine | ? { $_.CommandLine -match '--guarded' }) }
+function Guards { ,@(Mine | ? { $_.CommandLine -match '--instead-of-windows' }) }
+function Kill($those) { $those | % { Stop-Process -Id $_.ProcessId -Force } }
 function Desktop { @(Mine | ? { $_.Name -eq 'explorer.exe' }).Count -gt 0 }
 function Shell { "$((Get-ItemProperty $wl -ErrorAction SilentlyContinue).Shell)" }
 """
@@ -54,7 +56,7 @@ def check(what, script, seconds=90):
         print(ask("Shell; Mine | % { \"$($_.Name)[$($_.ProcessId)<$($_.ParentProcessId)] $($_.CommandLine)\" }; Get-Content (Get-ChildItem \"$data\\logs\" -File | sort LastWriteTime | select -Last 1).FullName -Tail 25"), flush=True)
 
 
-COMPANION = "(Screens).Count -eq 1 -and (Watchers).Count -eq 1 -and -not (Desktop)"
+COMPANION = "(Screens).Count -eq 1 -and (Watchers).Count -eq 1 -and (Guards).Count -eq 1 -and -not (Desktop)"
 INSTEAD = "(Shell) -match 'CompanionDesktop.exe'"
 NORMAL = "(Desktop) -and (Screens).Count -eq 0"
 
@@ -95,30 +97,51 @@ ask("Mine | ? { $_.Name -like 'old*' } | % { Stop-Process -Id $_.ProcessId -Forc
 choose()
 
 # Faults while it is open.
-ask("Stop-Process -Id (Screens)[0].ProcessId -Force")
+ask("Kill (Screens)")
 time.sleep(3)
 check("a screen that stops is opened again", COMPANION)
+for turn in ("once", "twice"):
+    time.sleep(12)
+    ask("Kill (Watchers)")
+    time.sleep(12)
+    check(f"a watcher that stops {turn} is opened again, with one screen", COMPANION)
 time.sleep(12)
-ask("Stop-Process -Id (Watchers)[0].ProcessId -Force")
-time.sleep(12)
-check("a watcher that stops is opened again, with one screen", COMPANION)
-time.sleep(12)
-ask("Stop-Process -Id (Watchers)[0].ProcessId -Force; (Screens) | % { Stop-Process -Id $_.ProcessId -Force }")
-check("the second time, the normal desktop comes", NORMAL)
-check("and it stays", "-not (Shell)")
+ask("Kill (Watchers)")
+check("the third time, the normal desktop comes", NORMAL)
+check("and it stays for good", "-not (Shell)")
 choose()
+ask("$all = Mine | ? { $_.Name -like 'CompanionDesktop*' }; Kill ($all | sort { $_.CommandLine -notmatch '--instead' })")
+time.sleep(5)
+c.picture("everything stopped at the same moment")
+c.restart()
+check("switching off and on brings Companion back", COMPANION, 180)
+
+# What else starts with the computer.
+ask(r"""$run = "Registry::HKEY_USERS\$sid\Software\Microsoft\Windows\CurrentVersion"
+Set-ItemProperty "$run\Run" Wanted 'cmd.exe /c echo x > %USERPROFILE%\wanted.txt' -Type ExpandString
+Set-ItemProperty "$run\Run" Unwanted 'cmd.exe /c echo x > C:\Users\grandpa\unwanted.txt'
+New-Item -Force "$run\Explorer\StartupApproved\Run" -ErrorAction SilentlyContinue | Out-Null
+Set-ItemProperty "$run\Explorer\StartupApproved\Run" Unwanted ([byte[]](3,0,0,0,0,0,0,0,0,0,0,0)) -Type Binary""")
+c.restart()
+check("other programs start too", "Test-Path C:\Users\grandpa\wanted.txt", 180)
+check("but not one that was turned off", "-not (Test-Path C:\Users\grandpa\unwanted.txt)")
+check("Companion is in front of them", COMPANION)
 
 # The keys.
-if yes("Get-CimInstance Win32_SoundDevice"):
-    c.key("volumeup")
-    time.sleep(2)
-    c.picture("volume key")
+time.sleep(10)
+ask("Get-CimInstance Win32_SoundDevice | select -Expand Name; $data")
+for key in ("volumedown", "volumeup", "volumemute"):
+    c.key(key)
+    time.sleep(3)
+    c.picture(f"after {key}")
+check("Companion heard the volume keys", "(Get-Content (Get-ChildItem \"$data\\logs\" -File).FullName -Raw) -match 'volume key'", 10)
 c.key("meta_l", "equal")
 check("the Magnifier key works", "Get-Process Magnify -ErrorAction SilentlyContinue", 20)
 ask("Get-Process Magnify | Stop-Process -Force")
 c.key("ctrl", "meta_l", "ret")
 check("the Narrator key works", "Get-Process Narrator -ErrorAction SilentlyContinue", 20)
 ask("Get-Process Narrator | Stop-Process -Force")
+time.sleep(3)
 c.key("ctrl", "alt", "home")
 time.sleep(4)
 c.picture("the helper is asked")
@@ -139,20 +162,24 @@ $script = (Get-Process -Id (Screens)[0].ProcessId); $first = $script.Threads | s
 [W.T]::SuspendThread([W.T]::OpenThread(2, $false, $first.Id)); Set-Content C:\try\frozen $script.Id""")
 check("a frozen screen is opened again", COMPANION + " -and (Screens)[0].ProcessId -ne (Get-Content C:\\try\\frozen)", 200)
 
-# Shift while signing in.
-ask("shutdown /r /f /t 1")
-time.sleep(5)
-end = time.time() + 150
+# Shift while signing in, with the password typed as somebody would.
+ask("Set-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon' AutoAdminLogon 0")
+c.restart()
+time.sleep(25)
+c.key("ret")
+time.sleep(6)
+c.type("Garden-1940")
+c.picture("signing in")
+c.hold("shift", True)
+c.key("ret")
+end = time.time() + 40
 while time.time() < end:
-    try:
-        c.hold("shift", True)
-    except Exception:
-        pass
-    time.sleep(1)
+    c.hold("shift", True)
+    time.sleep(0.5)
 c.hold("shift", False)
-c.wait_until_on(300)
 check("holding Shift while signing in brings the normal desktop", NORMAL, 60)
 check("but it is still chosen for next time", INSTEAD)
+ask("Set-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon' AutoAdminLogon 1")
 c.restart()
 check("Companion opens again at the next sign-in", COMPANION, 180)
 
@@ -167,28 +194,26 @@ check("the new version opens by itself", COMPANION, 180)
 check("and it is still chosen", INSTEAD)
 
 # Files that are missing or spoiled.
-ask("Remove-Item $exe -Force; Mine | ? { $_.Name -like 'Companion*' } | % { Stop-Process -Id $_.ProcessId -Force }; Remove-Item $exe -Force -ErrorAction SilentlyContinue; Test-Path $exe")
-c.restart()
-check("without the program, the version before opens", "(Screens).Count -ge 1", 180)
-ask("Mine | ? { $_.Name -like 'cmd*' -or $_.Name -like 'Companion*' } | % { Stop-Process -Id $_.ProcessId -Force }; sleep 2; Remove-Item $folder -Recurse -Force")
-c.restart()
-check("with nothing left, the normal desktop comes", "Desktop", 120)
-check("and it stays", "-not (Shell)")
+GONE = "Kill (Mine | ? { $_.Name -like 'CompanionDesktop*' } | sort { $_.CommandLine -notmatch '--instead' }); sleep 2; "
+ask(GONE + "Remove-Item $folder -Recurse -Force; Test-Path $exe")
+for turn in ("first", "second"):
+    c.restart()
+    check(f"with the program gone, the normal desktop comes the {turn} time", "Desktop", 120)
 choose()
-ask("Mine | ? { $_.Name -like 'cmd*' -or $_.Name -like 'Companion*' } | % { Stop-Process -Id $_.ProcessId -Force }; sleep 2; Set-Content $exe ('not a program ' * 9999); Remove-Item \"$folder\\*.previous.exe\" -Force -ErrorAction SilentlyContinue")
+ask(GONE + "[IO.File]::WriteAllText($exe, 'not a program ' * 9999)")
 c.restart()
-time.sleep(40)
-c.picture("a spoiled program")
-c.key("ret")
-time.sleep(5)
-c.key("ret")
 check("with a spoiled program, the normal desktop comes", "Desktop", 120)
+ask("Remove-Item $exe -Force")
+choose()
+ask(GONE + "[IO.File]::WriteAllBytes($exe, [IO.File]::ReadAllBytes($exe)[0..200000])")
+c.restart()
+check("with half a program, the normal desktop comes", "Desktop", 120)
 ask("Remove-Item $exe -Force")
 choose()
 
 # A program that can never stay open.
 for _ in range(4):
-    ask("(Screens) | % { Stop-Process -Id $_.ProcessId -Force }")
+    ask("Kill (Screens)")
     time.sleep(6)
 check("after four faults, the normal desktop comes", "Desktop", 120)
 check("and it stays", "-not (Shell)")

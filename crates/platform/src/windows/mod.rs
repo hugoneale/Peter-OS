@@ -1,5 +1,6 @@
 mod around;
 mod instead;
+mod others;
 mod own;
 mod devices;
 mod portable;
@@ -11,6 +12,7 @@ mod speech;
 pub use around::*;
 pub use devices::*;
 pub use instead::*;
+pub use others::*;
 pub use own::*;
 pub use printers::*;
 pub use setup::*;

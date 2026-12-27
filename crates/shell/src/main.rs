@@ -18,6 +18,7 @@ mod email;
 mod finish;
 mod find;
 mod games;
+mod guard;
 mod guides;
 mod layout;
 mod keeper;
@@ -114,7 +115,10 @@ fn main() -> ExitCode {
         let graphics = if has("--alternative-graphics") { Graphics::Alternative } else { Graphics::OpenGl };
         return screen(graphics, has("--window"), has("--trial"));
     }
-    keeper::watch(has("--window"), has(platform::AS_SHELL))
+    if has(platform::AS_SHELL) {
+        return guard::guard();
+    }
+    keeper::watch(has("--window"), has(platform::GUARDED))
 }
 
 fn show_windows() -> ExitCode {
