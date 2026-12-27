@@ -123,8 +123,8 @@ Set-ItemProperty "$run\Run" Unwanted 'cmd.exe /c echo x > C:\Users\grandpa\unwan
 New-Item -Force "$run\Explorer\StartupApproved\Run" -ErrorAction SilentlyContinue | Out-Null
 Set-ItemProperty "$run\Explorer\StartupApproved\Run" Unwanted ([byte[]](3,0,0,0,0,0,0,0,0,0,0,0)) -Type Binary""")
 c.restart()
-check("other programs start too", "Test-Path C:\Users\grandpa\wanted.txt", 180)
-check("but not one that was turned off", "-not (Test-Path C:\Users\grandpa\unwanted.txt)")
+check("other programs start too", r"Test-Path C:\Users\grandpa\wanted.txt", 180)
+check("but not one that was turned off", r"-not (Test-Path C:\Users\grandpa\unwanted.txt)")
 check("Companion is in front of them", COMPANION)
 
 # The keys.
