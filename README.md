@@ -649,7 +649,20 @@ Needs Rust 1.95 or newer (`rustc --version`). Use rustup if Fedora's is older.
 - Alt+F4 asks to go back to the normal desktop. The Super key still shows GNOME.
 - `companion-desktop --stop-starting` stops it opening by itself.
 - If it fails four times in two minutes it closes and stops starting by itself.
-- Notes about faults are in `~/.local/share/companion-desktop/problems.txt`.
+- **Help**, then **Something is not working**, saves one file with everything needed to
+  find the fault: `Companion report <date>.txt`, in Downloads. "Copy it" puts the same on
+  the clipboard, and "See what is in it" shows it first.
+- If Companion can't open at all it saves that report by itself, and says where. To make
+  one by hand, run `companion-desktop --save-report`, or `CompanionDesktop.exe --save-report`
+  on Windows.
+- The notes it is made from are in `~/.local/share/companion-desktop/logs`, or
+  `%LOCALAPPDATA%\CompanionDesktop\logs` on Windows. They never go anywhere by themselves,
+  and the oldest are dropped, so they stay below about 1.2 MB.
+- The notes hold the screens and pop-ups that were opened, what Companion said when those
+  words are part of the program, and the computer's own reasons for a fault. They do not
+  hold names, amounts, searches, addresses, passwords or anything from a letter, an email
+  or a file. `crates/core/src/log.rs` is where that is made sure of. This repository is
+  public, so reports are kept out of it by `.gitignore`.
 - If the screen is slow, start it from a terminal with
   `COMPANION_TIMES=times.csv companion-desktop`, use it for a minute, and send the file
   to whoever is helping. It holds only times and the names of screens: when, which

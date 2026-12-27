@@ -147,6 +147,13 @@ pub fn open_file(path: &Path) -> Result<()> {
     Err("Windows could not find an app that opens this file.".into())
 }
 
+/// Shows a file that has just been saved, with it picked out in its folder.
+pub fn show_in_folder(path: &Path) -> Result<()> {
+    // Names on Windows can't have a quote in them, so this can't be broken out of.
+    let shown = path.is_file() && shell_open(w!("open"), &HSTRING::from(windows_dir().join("explorer.exe").as_path()), Some(&format!("/select,\"{}\"", path.display())));
+    if shown { Ok(()) } else { Err("I could not open the folder.".into()) }
+}
+
 /// Opens a secure web address in Microsoft Edge, or the usual browser.
 pub fn open_web(address: &str) -> Result<()> {
     if !is_safe_address(address) {

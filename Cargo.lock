@@ -1115,6 +1115,7 @@ dependencies = [
 name = "companion_paper"
 version = "0.17.3"
 dependencies = [
+ "companion_core",
  "crc32fast",
  "image",
  "krilla",
@@ -1192,6 +1193,7 @@ name = "companion_voice"
 version = "0.17.3"
 dependencies = [
  "bzip2 0.6.1",
+ "companion_core",
  "cpal",
  "loqui-g2p",
  "sha2 0.10.9",

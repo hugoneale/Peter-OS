@@ -1789,7 +1789,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
             app.circle.who_open = open;
         })));
     }
-    for sheet in [Sheet::Whose, Sheet::AddKin(companion_core::family::ME), Sheet::Families, Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::TryPaper, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Relate, Sheet::With, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Join, Sheet::Addon(companion_core::guides::Guide::Plants), Sheet::Jobs, Sheet::Recipe] {
+    for sheet in [Sheet::Whose, Sheet::AddKin(companion_core::family::ME), Sheet::Families, Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::TryPaper, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Relate, Sheet::With, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Report, Sheet::Join, Sheet::Addon(companion_core::guides::Guide::Plants), Sheet::Jobs, Sheet::Recipe] {
         all.push((format!("Sheet-{sheet:?}").replace(['(', ')'], ""), Box::new(move |app, ctx| {
             app.go(Page::Settings, ctx);
             app.open_sheet(sheet);
@@ -4377,4 +4377,47 @@ fn a_real_form_is_filled_in_and_never_sent() {
     assert!(h.state().web.offer.is_none());
     assert!(h.state_mut().open_logins());
     assert_eq!(h.state().web.logins.as_ref().unwrap().0[0].user, "margaret@example.org");
+}
+
+/// The notes belong to the whole program, so other tests may add to these too.
+#[test]
+fn a_report_says_what_went_wrong_and_nothing_private() {
+    let computer = Computer::new(ready());
+    let downloads = computer.dir.path().join("Downloads");
+    fs::create_dir_all(&downloads).unwrap();
+    assert!(companion_core::log::open(&computer.data().join("logs"), "screen"));
+    let mut harness = computer.open();
+    harness.state_mut().folders.downloads = Some(downloads.clone());
+    let ctx = harness.ctx.clone();
+    // Private things are written, looked for and found.
+    press(&mut harness, "My Money");
+    let app = harness.state_mut();
+    app.ledger.add(companion_core::intent::today(), "Zebedee the plumber", 98_765, Direction::Out);
+    app.money_changed();
+    app.request("find my zebedee letter", &ctx);
+    app.new_letter(&ctx);
+    app.letter = Some(crate::pages::letter::Letter::new("Dear Zebedee, my password is swordfish.".into()));
+    app.save_letter();
+    app.say(format!("You owe {} to Zebedee.", companion_core::money::pounds(98_765)));
+    app.open_elsewhere(Path::new("/nowhere/Zebedee.exe"));
+    settle(&mut harness);
+    // Something fails.
+    companion_core::log::fault("saving", &std::io::Error::new(std::io::ErrorKind::StorageFull, "/home/zebedee/swordfish.txt"));
+
+    press(&mut harness, "Help");
+    press(&mut harness, "Something is not working. Saves a report to send to whoever helps you");
+    harness.state_mut().report.happened = "The pages went blank".into();
+    press(&mut harness, "See what is in it");
+    press(&mut harness, "Hide it");
+    press(&mut harness, "Save the report");
+    assert!(harness.query_by_label_contains("Saved in Downloads as").is_some());
+    let saved: Vec<_> = fs::read_dir(&downloads).unwrap().flatten().map(|file| file.path()).collect();
+    assert_eq!(saved.len(), 1);
+    let report = fs::read_to_string(&saved[0]).unwrap();
+    for wanted in ["The pages went blank", "Companion 0.", "Screen: 1280 by 760", "page Money", "page Help", "pop-up Report", "said something [crates/shell/src/", "FAILED saving: Custom { kind: StorageFull"] {
+        assert!(report.contains(wanted), "{wanted} is not in {report}");
+    }
+    for private in ["zebedee", "swordfish", "987.65", "98765"] {
+        assert!(!report.to_lowercase().contains(private), "{private} is in {report}");
+    }
 }
