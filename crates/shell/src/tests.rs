@@ -611,7 +611,7 @@ fn pictures_of_every_screen() {
         snap(&mut harness, &format!("{profile:?}-letter"));
         use crate::pages::settings::Part;
         let ctx = harness.ctx.clone();
-        for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting] {
+        for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting, Part::Updates] {
             harness.state_mut().open_settings(part, &ctx);
             settle(&mut harness);
             snap(&mut harness, &format!("{profile:?}-Settings-{part:?}"));
@@ -1740,7 +1740,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
             }
         })));
     }
-    for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting] {
+    for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting, Part::Updates] {
         all.push((format!("Settings-{part:?}"), Box::new(move |app, ctx| app.open_settings(part, ctx))));
     }
     for (name, place) in [("Weather-first", false), ("Weather-waiting", true), ("Weather-refused-key", true)] {

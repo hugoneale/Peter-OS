@@ -28,6 +28,22 @@ pub const HOW_TO_REMOVE: &str = "You can turn it off again in Settings.";
 pub const CAN_LISTEN: bool = false;
 /// A separate login session is planned. For now Companion opens over the desktop.
 pub const CAN_REPLACE_DESKTOP: bool = false;
+/// Here new versions come as a package, which needs an administrator.
+pub const CAN_UPDATE: bool = false;
+
+pub fn installed() -> Option<PathBuf> {
+    None
+}
+pub fn is_installed_copy() -> bool {
+    false
+}
+pub fn installed_version() -> Option<String> {
+    None
+}
+pub fn set_installed_version(_: &str) {}
+pub fn starts_instead_of_desktop() -> bool {
+    false
+}
 
 const APP: &str = "companion-desktop";
 const ICON: &[u8] = include_bytes!("../../../assets/icon.png");

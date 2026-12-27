@@ -245,6 +245,9 @@ impl App {
             let about = format!("Plug in “{}” for a new backup", plan.drive_name);
             notices.push((Icon::Backup, "Your backup is getting old".into(), about, Some(To::Part(Part::Backups))));
         }
+        if self.updates.ready().is_some() {
+            notices.push((Icon::Star, "A new version is ready".into(), "It takes about a minute".into(), Some(To::Part(Part::Updates))));
+        }
         if self.brain.services.on && !self.brain.is_connected() && !self.brain.is_checking() {
             notices.push((Icon::Assistant, "Finish connecting the AI".into(), format!("{} still needs something", self.brain.name()), Some(To::Part(Part::Assistant))));
         }

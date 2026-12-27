@@ -3,7 +3,8 @@
 //!
 //! The program runs as two processes. The first one, started by Windows, only
 //! watches. It opens the second one, which draws the screen, and makes sure the
-//! user always ends up at a working desktop if that one closes or fails.
+//! user always ends up at a working desktop if that one closes or fails. It also
+//! changes to new versions (`keeper`).
 
 mod aloud;
 mod app;
@@ -19,6 +20,7 @@ mod find;
 mod games;
 mod guides;
 mod layout;
+mod keeper;
 mod links;
 mod map;
 mod map_paper;
@@ -37,6 +39,7 @@ mod theme;
 mod touch;
 mod tree;
 mod typing;
+mod update;
 mod weather;
 mod web;
 mod widgets;
@@ -45,14 +48,10 @@ mod widgets;
 mod tests;
 
 use app::App;
-use companion_core::supervise::{EXIT_TO_WINDOWS, Graphics, Next, Supervisor};
+use companion_core::supervise::Graphics;
 use companion_platform as platform;
 use eframe::egui::{IconData, ViewportBuilder};
-use std::{
-    io::Write,
-    process::{Command, ExitCode},
-    time::{Duration, Instant},
-};
+use std::{io::Write, process::ExitCode};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -89,58 +88,9 @@ fn main() -> ExitCode {
     }
     if has("--screen") {
         let graphics = if has("--alternative-graphics") { Graphics::Alternative } else { Graphics::OpenGl };
-        return screen(graphics, has("--window"));
+        return screen(graphics, has("--window"), has("--trial"));
     }
-    watch(has("--window"))
-}
-
-fn watch(in_window: bool) -> ExitCode {
-    if platform::rescue_key_held() {
-        return show_windows();
-    }
-    if !platform::only_copy_running() {
-        platform::bring_to_front();
-        return ExitCode::SUCCESS;
-    }
-    let mut supervisor = Supervisor::default();
-    loop {
-        let started = Instant::now();
-        let mut command = Command::new(std::env::current_exe().unwrap_or_else(|_| "CompanionDesktop.exe".into()));
-        command.arg("--screen");
-        if supervisor.graphics() == Graphics::Alternative {
-            command.arg("--alternative-graphics");
-        }
-        if in_window {
-            command.arg("--window");
-        }
-        platform::prepare_screen(&mut command);
-        let code = command.status().ok().and_then(|status| status.code());
-        if code != Some(EXIT_TO_WINDOWS) {
-            // Signing out also ends the screen. Without this check that would
-            // look like a fault, and stop Companion starting next time.
-            std::thread::sleep(Duration::from_secs(1));
-            if !platform::desktop_is_running() {
-                return ExitCode::SUCCESS;
-            }
-        }
-        match supervisor.closed(code, started.elapsed(), Instant::now()) {
-            Next::ShowWindows => return show_windows(),
-            Next::TryAgain(_) => {
-                log(&format!("The screen closed unexpectedly with code {code:?}. Trying again."));
-            }
-            Next::GiveUp => {
-                log("Too many failures. Going back to the normal desktop.");
-                // Also stops Companion starting next time, so a fault cannot repeat.
-                let _ = platform::set_starts_with_computer(false, false);
-                let _ = platform::show_windows_desktop();
-                platform::show_message(
-                    "Companion Desktop",
-                    "Companion could not start, so the normal desktop is showing instead. Nothing has been lost.\n\nTo try again, open Companion Desktop like any other app.",
-                );
-                return ExitCode::FAILURE;
-            }
-        }
-    }
+    keeper::watch(has("--window"))
 }
 
 fn show_windows() -> ExitCode {
@@ -166,7 +116,7 @@ fn uninstall() -> ExitCode {
     }
 }
 
-fn screen(graphics: Graphics, in_window: bool) -> ExitCode {
+fn screen(graphics: Graphics, in_window: bool, trial: bool) -> ExitCode {
     std::panic::set_hook(Box::new(|info| log(&info.to_string())));
     let mut viewport = ViewportBuilder::default()
         .with_title("Companion Desktop")
@@ -195,14 +145,17 @@ fn screen(graphics: Graphics, in_window: bool) -> ExitCode {
         "Companion Desktop",
         options,
         Box::new(|cc| {
-            let app = App::new(&cc.egui_ctx, &platform::data_dir(), platform::folders(), true);
-            if app.settings.setup_done {
+            let mut app = App::new(&cc.egui_ctx, &platform::data_dir(), platform::folders(), true);
+            app.updates.trial = trial;
+            // A version on trial is not put in place until it has worked.
+            if app.settings.setup_done && !trial {
                 std::thread::spawn(platform::update_installed_copy);
             }
             Ok(Box::new(app))
         }),
     );
     match result {
+        Ok(()) if update::is_leaving() => ExitCode::from(companion_update::EXIT_TO_UPDATE as u8),
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             log(&error.to_string());

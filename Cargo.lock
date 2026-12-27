@@ -1176,6 +1176,7 @@ dependencies = [
  "companion_platform",
  "companion_player",
  "companion_sense",
+ "companion_update",
  "companion_voice",
  "eframe",
  "egui_extras",
@@ -1185,6 +1186,19 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "companion_update"
+version = "0.17.3"
+dependencies = [
+ "chrono",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "ureq 3.6.0",
 ]
 
 [[package]]
