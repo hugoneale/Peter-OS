@@ -164,7 +164,7 @@ address, checks that both reading and sending work, and only then keeps it.
 | Address | How you sign in |
 | --- | --- |
 | BT, Sky, TalkTalk and most others | Your ordinary email password |
-| Gmail | An app password, or Google's own page once Companion is registered |
+| Gmail | **Sign in with Google**, once Companion is registered, or an app password |
 | Yahoo, AOL, iCloud, Virgin Media | A separate password they make for you. Companion shows the steps |
 | Outlook, Hotmail, Live | Microsoft's own page, once Companion is registered |
 | Work, club or family names | Looked up. If that fails, choose Google, Microsoft or type the settings |
