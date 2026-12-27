@@ -1107,6 +1107,7 @@ version = "0.17.3"
 dependencies = [
  "chrono",
  "companion_core",
+ "encoding_rs",
  "image",
  "krilla",
  "quick-xml",

@@ -2,6 +2,7 @@
 
 use crate::{
     editor::Editor,
+    older,
     pack::{Pack, Trouble},
     sheet::Sheets,
     slides::Slides,
@@ -11,7 +12,10 @@ use companion_core::office::Sort;
 use std::path::Path;
 
 pub fn open(bytes: &[u8], _: &Path) -> Result<(Box<dyn Editor>, Sort), Trouble> {
-    let pack = Pack::read(bytes)?;
+    let pack = match older::made_new(bytes) {
+        Some(made) => made?,
+        None => Pack::read(bytes)?,
+    };
     // What is inside says what it is, whatever the file is called.
     let main = pack.linked("", "officeDocument").unwrap_or_default();
     if main.starts_with("xl/") || pack.has("xl/workbook.xml") {

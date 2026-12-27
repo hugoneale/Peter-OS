@@ -648,7 +648,8 @@ impl Book {
         look.underline = false;
         if own.kind == "bullet" {
             let symbol = own.text.chars().next().map(|c| if look.font.starts_with("Courier") && c == 'o' { '○' } else { crate::fonts::plain_symbol(c) }).unwrap_or('•');
-            look.font = para.end.look.font.clone();
+            // The dot of some letters is too small to see.
+            look.font = "Arial".into();
             return Some((symbol.to_string(), look, false));
         }
         let mut text = String::new();
