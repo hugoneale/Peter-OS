@@ -1,15 +1,33 @@
-//! Letters, spreadsheets and slides, by LibreOffice's own engine but without any
-//! of its windows. The main screen draws the buttons, and tells this program
-//! what to do through a pipe.
+//! Letters, spreadsheets and slides, all of it Companion's own: nothing else has
+//! to be on the computer. The main screen draws the buttons, and tells this
+//! program what to do through a pipe.
 
-#[cfg(any(target_os = "linux", windows))]
+mod canvas;
+mod docx;
+mod editor;
 mod engine;
-#[cfg(any(target_os = "linux", windows))]
-mod kit;
+mod flow;
+mod fonts;
+mod numbers;
+mod open;
+mod pack;
+mod story;
+mod text;
+mod words;
+mod xml;
 
-pub fn run(arguments: Vec<std::path::PathBuf>) {
-    #[cfg(any(target_os = "linux", windows))]
-    engine::run(arguments);
-    #[cfg(not(any(target_os = "linux", windows)))]
-    let _ = arguments;
+use std::path::PathBuf;
+
+/// With one argument, works on documents for the screen. With "pages", a document
+/// and a place, makes a PDF of it.
+pub fn run(arguments: Vec<PathBuf>) {
+    match arguments.as_slice() {
+        [what, from, to] if what.as_os_str() == "pages" => std::process::exit(i32::from(!pages(from, to))),
+        arguments => engine::run(arguments),
+    }
+}
+
+fn pages(from: &std::path::Path, to: &std::path::Path) -> bool {
+    let opened = std::fs::read(from).ok().and_then(|bytes| open::open(&bytes, from).ok());
+    opened.and_then(|(editor, _)| editor.print()).is_some_and(|bytes| pack::swap_in(to, &bytes))
 }
