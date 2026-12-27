@@ -60,7 +60,30 @@ pub fn can_float_windows() -> bool {
 }
 pub fn when_called_back(_: impl Fn() + Send + 'static) {}
 
+/// For trying Companion out on somebody's own computer: every folder is inside
+/// this one, so nothing of theirs is read or changed. Windows itself can't be
+/// asked for that, as OneDrive moves Documents and Pictures to a fixed place.
+fn test_folder() -> Option<PathBuf> {
+    std::env::var_os("COMPANION_TEST_FOLDER").map(PathBuf::from).filter(|folder| folder.is_absolute())
+}
+
+fn inside_test_folder(test: &Path, id: &GUID) -> PathBuf {
+    let places = [
+        (FOLDERID_LocalAppData, "AppData\\Local"),
+        (FOLDERID_Documents, "Documents"),
+        (FOLDERID_Pictures, "Pictures"),
+        (FOLDERID_Downloads, "Downloads"),
+        (FOLDERID_Desktop, "Desktop"),
+        (FOLDERID_Music, "Music"),
+        (FOLDERID_Videos, "Videos"),
+    ];
+    test.join(places.iter().find(|(place, _)| place == id).map_or("Other", |(_, name)| name))
+}
+
 fn known_folder(id: &GUID) -> Option<PathBuf> {
+    if let Some(test) = test_folder() {
+        return Some(inside_test_folder(&test, id));
+    }
     // SAFETY: Windows returns a string that we copy and then free, as documented.
     unsafe {
         let text = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
@@ -222,4 +245,18 @@ pub fn battery() -> Option<Battery> {
         percent: status.BatteryLifePercent,
         charging: status.ACLineStatus == 1,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_being_tried_out_keeps_to_its_own_folder() {
+        let test = Path::new("E:\\try");
+        assert_eq!(inside_test_folder(test, &FOLDERID_LocalAppData), test.join("AppData\\Local"));
+        assert_eq!(inside_test_folder(test, &FOLDERID_Documents), test.join("Documents"));
+        // Any other place is inside it too, and never the real one.
+        assert_eq!(inside_test_folder(test, &windows::Win32::UI::Shell::FOLDERID_Programs), test.join("Other"));
+    }
 }

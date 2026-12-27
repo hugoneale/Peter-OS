@@ -674,6 +674,9 @@ Needs Rust 1.95 or newer (`rustc --version`). Use rustup if Fedora's is older.
   to whoever is helping. It holds only times and the names of screens: when, which
   screen, milliseconds for our part and for the whole picture, and how many pictures of
   web pages there have been.
+- To try Companion out on somebody's own Windows computer, set `COMPANION_TEST_FOLDER`
+  to an empty folder first, such as `E:\try`. Every letter, picture and record is then
+  kept in there, theirs are not looked at, and starting with the computer is refused.
 
 ## How it is arranged
 

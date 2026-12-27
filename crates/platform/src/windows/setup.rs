@@ -121,6 +121,9 @@ pub fn starts_with_computer() -> bool {
 /// Chooses how Companion starts. `instead_of_windows` makes Windows start it in
 /// place of Explorer, for this user only.
 pub fn set_starts_with_computer(on: bool, instead_of_windows: bool) -> Result<()> {
+    if super::test_folder().is_some() {
+        return if on { Err("This copy is only being tried out, so it can't start with the computer.".into()) } else { Ok(()) };
+    }
     if on {
         install()?;
         let command = format!("\"{}\"", installed_exe().ok_or("I could not find your programs folder.")?.display());
@@ -202,6 +205,9 @@ pub fn show_windows_desktop() -> Result<()> {
 
 /// Removes the program and every setting it made. Letters and money records stay.
 pub fn uninstall() -> Result<()> {
+    if super::test_folder().is_some() {
+        return Err("This copy is only being tried out, so there is nothing to remove.".into());
+    }
     set_starts_with_computer(false, false)?;
     for link in shortcuts() {
         let _ = fs::remove_file(link);
