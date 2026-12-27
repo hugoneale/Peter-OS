@@ -1,5 +1,6 @@
 //! OpenAI's newer way of asking, used with a key and with a ChatGPT sign-in.
 
+use companion_core::log;
 use crate::{Service, agent, chat::{Problem, Reply, make_reply, plain, status}};
 use serde_json::{Value, json};
 
@@ -14,9 +15,9 @@ pub fn ask(service: &Service, key: &str, instructions: &str, said: &[Value], too
         "stream": true,
     });
     let request = agent().post(format!("{}/responses", service.address)).header("Authorization", format!("Bearer {key}"));
-    let mut answer = request.send_json(body).map_err(|_| Problem::Offline)?;
+    let mut answer = request.send_json(body).inspect_err(log::because("asking OpenAI")).map_err(|_| Problem::Offline)?;
     let code = answer.status().as_u16();
-    let text = answer.body_mut().with_config().limit(8_000_000).read_to_string().map_err(|_| Problem::Offline)?;
+    let text = answer.body_mut().with_config().limit(8_000_000).read_to_string().inspect_err(log::because("reading the answer of OpenAI")).map_err(|_| Problem::Offline)?;
     if code != 200 {
         return Err(status(code));
     }

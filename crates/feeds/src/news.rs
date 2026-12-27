@@ -2,6 +2,7 @@
 //! gives out for this. Only headlines and summaries are shown here. The story
 //! itself is always read on the outlet's own website.
 
+use companion_core::log;
 use crate::{NO_ANSWER, Trouble, agent, body};
 use chrono::{DateTime, Utc};
 use companion_core::browse::host;
@@ -171,7 +172,7 @@ pub fn stories(choice: &Choice) -> Result<(Vec<Story>, Vec<Outlet>), Trouble> {
 }
 
 fn fetch(outlet: Outlet, address: &str) -> Result<Vec<Story>, Trouble> {
-    let answer = agent(3).get(address).call().map_err(|_| NO_ANSWER)?;
+    let answer = agent(3).get(address).call().inspect_err(log::because("asking for the news")).map_err(|_| NO_ANSWER)?;
     if answer.status().as_u16() != 200 {
         return Err(NO_ANSWER);
     }

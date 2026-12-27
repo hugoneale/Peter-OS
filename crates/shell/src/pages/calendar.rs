@@ -246,12 +246,12 @@ impl App {
                 if let Some(event) = self.days.all.events.iter_mut().find(|event| event.id == id) {
                     event.not_on.insert(from);
                 }
-                self.event_gone(&format!("It is no longer {}. The others are still there.", day_said(from, today())));
+                self.event_gone(format!("It is no longer {}. The others are still there.", day_said(from, today())));
             }
             if widgets::button(ui, &look, None, if repeats { "Take them all out" } else { "Take it out" }, Style::Outline).clicked() {
                 let title = self.days.form.event.title.clone();
                 self.days.all.remove(id);
-                self.event_gone(&format!("{title} is no longer in your calendar. Type it again if that was a mistake."));
+                self.event_gone(format!("{title} is no longer in your calendar. Type it again if that was a mistake."));
             }
         });
     }
@@ -307,10 +307,11 @@ impl App {
         }
     }
 
-    fn event_gone(&mut self, said: &str) {
+    fn event_gone(&mut self, said: impl Into<std::borrow::Cow<'static, str>>) {
         self.sheets.retain(|sheet| *sheet != Sheet::Event);
         let kept = self.keep_calendar();
-        self.say(if kept { said } else { "I could not save that. Please check that the disk is not full." });
+        let words: std::borrow::Cow<'static, str> = if kept { said.into() } else { "I could not save that. Please check that the disk is not full.".into() };
+        self.say(words);
     }
 
     pub fn save_event(&mut self) {

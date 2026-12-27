@@ -1,4 +1,4 @@
-use crate::{LARGEST_COVER, clean, language, say};
+use crate::{film::Disc, LARGEST_COVER, clean, language, say};
 use companion_core::player::{Command, Event, Line, lines, plain};
 use gst::prelude::*;
 use std::{
@@ -427,10 +427,11 @@ pub fn run(arguments: Vec<PathBuf>) {
     }
     // Tests have no loudspeaker.
     let silent = std::env::var_os("COMPANION_SILENT").is_some();
-    let mut player = match Player::new(first, silent) {
+    let mut player = match Player::new(first.clone(), silent) {
         Ok(player) => player,
         Err(_) => return say(&Event::Failed("A part that plays music and films is missing from this computer. A helper can add it.".into())),
     };
+    let mut film_disc = Disc::new(first, silent);
     let (send, commands) = channel();
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -444,12 +445,19 @@ pub fn run(arguments: Vec<PathBuf>) {
     let Some(bus) = player.bin.bus() else { return };
     let mut told = (f64::NAN, false);
     loop {
-        match commands.recv_timeout(Duration::from_millis(40)) {
+        match commands.recv_timeout(Duration::from_millis(if film_disc.is_on() { 8 } else { 40 })) {
+            // A film on a disc has a player of its own.
+            Ok(command) if film_disc.takes(&command) => {
+                if matches!(command, Command::Open { .. }) {
+                    player.close();
+                }
+            }
             Ok(command) => player.told(command),
             Err(RecvTimeoutError::Timeout) => {}
             // The screen has gone.
             Err(RecvTimeoutError::Disconnected) => return player.close(),
         }
+        film_disc.work();
         while let Some(message) = bus.pop() {
             player.heard(&message);
         }

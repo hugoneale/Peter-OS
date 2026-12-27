@@ -4,6 +4,7 @@
 //! them, never ask again before the time they give, and name them beside the
 //! forecast.
 
+use companion_core::log;
 use crate::{NO_ANSWER, Trouble, agent, body};
 use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone, Timelike, Utc};
 use companion_core::weather::{Day, Forecast, Hour, Maker, Place};
@@ -43,7 +44,7 @@ fn forecast_from(service: &str, contact: &str, place: &Place, before: Option<&Fo
     if let Some(made) = before.and_then(|before| before.made.as_deref()) {
         request = request.header("if-modified-since", made);
     }
-    let answer = request.call().map_err(|_| NO_ANSWER)?;
+    let answer = request.call().inspect_err(log::because("asking MET Norway")).map_err(|_| NO_ANSWER)?;
     let header = |name: &str| answer.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_owned);
     let until = header("expires").and_then(|text| DateTime::parse_from_rfc2822(&text).ok()).map(|time| time.to_utc());
     let made = header("last-modified");
@@ -51,7 +52,7 @@ fn forecast_from(service: &str, contact: &str, place: &Place, before: Option<&Fo
     let mut forecast = match (answer.status().as_u16(), before) {
         // 203 means that this address will be replaced one day.
         (200 | 203, _) => {
-            let answer = serde_json::from_str(&body(answer)?).map_err(|_| STRANGE)?;
+            let answer = serde_json::from_str(&body(answer)?).inspect_err(log::because("understanding MET Norway")).map_err(|_| STRANGE)?;
             let mut forecast = read(place, &answer, &Local, now).ok_or(STRANGE)?;
             if let Some(before) = before {
                 forecast.keep_today(before, Local::now().date_naive());

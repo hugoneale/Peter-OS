@@ -3,11 +3,13 @@
 //! from the list of what is plugged in.
 
 use super::around::Com;
-use crate::{Device, DeviceKind, JoinStep, Result, wireless_kind};
+use super::portable::Portable;
+use companion_core::log;
+use crate::{Device, DeviceKind, DiscMusic, DiscSong, JoinStep, Result, UNREADABLE_DISC, portable, wireless_kind};
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use windows::{
@@ -107,6 +109,19 @@ impl Open {
 }
 
 /// Whether it is on a USB lead, a memory card, or something else.
+/// The drives inside the computer, such as "D:\\". One that can be unplugged has
+/// its own page, and must be free to be taken out.
+pub(super) fn inside_drives() -> Vec<std::path::PathBuf> {
+    // SAFETY: takes no arguments.
+    let letters = unsafe { GetLogicalDrives() };
+    let is_fixed = |letter: &char| {
+        // SAFETY: the string outlives the call.
+        let kind = unsafe { GetDriveTypeW(&HSTRING::from(format!("{letter}:\\"))) };
+        kind == FIXED && joined_by(*letter) != Some(BY_USB)
+    };
+    (0..26u8).filter(|n| letters & (1 << n) != 0).map(|n| char::from(b'A' + n)).filter(is_fixed).map(|letter| format!("{letter}:\\").into()).collect()
+}
+
 fn joined_by(letter: char) -> Option<i32> {
     let drive = open(&format!("\\\\.\\{letter}:"), 0)?;
     let ask = STORAGE_PROPERTY_QUERY { PropertyId: StorageDeviceProperty, QueryType: PropertyStandardQuery, ..Default::default() };
@@ -145,6 +160,7 @@ fn drive(letter: char) -> Option<Device> {
         Err(_) => return None,
     };
     let name = String::from_utf16_lossy(&name).trim_end_matches('\0').to_owned();
+    let kind = if kind == DeviceKind::Disc && has_music(letter, &root, serial) { DeviceKind::MusicDisc } else { kind };
     let mut device = Device::new(format!("drive:{letter}"), kind, if name.is_empty() { kind.name().into() } else { name });
     if trouble.is_none() {
         let (mut free, mut size) = (0u64, 0u64);
@@ -156,9 +172,36 @@ fn drive(letter: char) -> Option<Device> {
         device.drive = Some(format!("{serial:08X}"));
     }
     // The second is Windows' mark for a volume that cannot be written to.
-    device.read_only = kind == DeviceKind::Disc || flags & 0x0008_0000 != 0;
+    device.read_only = matches!(kind, DeviceKind::Disc | DeviceKind::MusicDisc) || flags & 0x0008_0000 != 0;
     device.trouble = trouble;
     Some(device)
+}
+
+/// Each disc is only asked once, so that a song is not disturbed every few seconds.
+fn has_music(letter: char, root: &str, serial: u32) -> bool {
+    static LAST: Mutex<Option<(char, u32, bool)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|broken| broken.into_inner());
+    match *last {
+        Some((drive, disc, music)) if (drive, disc) == (letter, serial) => music,
+        _ => {
+            // One that is not ready to answer is asked again next time.
+            let Ok(music) = companion_disc::is_music(Path::new(root)) else { return false };
+            *last = Some((letter, serial, music));
+            music
+        }
+    }
+}
+
+/// The songs on a music disc that is open here.
+pub fn disc_music(place: &Path) -> Result<DiscMusic> {
+    let disc = companion_disc::songs(place).map_err(|_| UNREADABLE_DISC.to_owned())?;
+    let songs = disc.songs.into_iter().map(|song| DiscSong {
+        path: companion_disc::path_of(place, song.number),
+        seconds: song.seconds(),
+        title: if song.title.is_empty() { format!("Song {}", song.number) } else { song.title },
+        by: song.by,
+    });
+    Ok(DiscMusic { songs: songs.collect(), title: disc.title, by: disc.by })
 }
 
 pub fn free_space(place: &Path) -> Option<u64> {
@@ -173,13 +216,17 @@ pub fn open_device(device: &Device) -> Result<PathBuf> {
     if let Some(why) = &device.trouble {
         return Err(why.clone());
     }
+    if let Some(id) = device.id.strip_prefix("phone:") {
+        return open_portable(device, id);
+    }
     device.place.clone().ok_or_else(|| "There are no files on this device.".into())
 }
 
 /// Makes a device safe to pull out.
 pub fn remove_device(device: &Device) -> Result<()> {
-    // Nothing of a phone or camera is held open, so there is nothing to close.
+    // They are only ever read, so letting go of them is enough.
     if device.id.starts_with("phone:") {
+        portable::close(|open| open != device.id);
         return Ok(());
     }
     let Some(letter) = device.id.strip_prefix("drive:").and_then(|letter| letter.chars().next()) else { return Err("This can simply be unplugged.".into()) };
@@ -195,7 +242,7 @@ pub fn remove_device(device: &Device) -> Result<()> {
         }
     }
     // One drive can hold several parts, and all of them must be closed.
-    let disc = device.kind == DeviceKind::Disc;
+    let disc = matches!(device.kind, DeviceKind::Disc | DeviceKind::MusicDisc);
     let same = |other: char| other == letter || !disc && number.is_some() && open(&volume(other), 0).and_then(|drive| drive.number()) == number;
     // SAFETY: takes no arguments.
     let letters = unsafe { GetLogicalDrives() };
@@ -352,7 +399,7 @@ fn wired_controls() -> Vec<Device> {
 
 // ---- Phones and cameras ----------------------------------------------------
 
-/// They have no drive letter, so they are only listed, with where to find them.
+/// They have no drive letter, and are read by `portable` once they are opened.
 fn phones_and_cameras() -> Vec<Device> {
     let all = DeviceInformation::FindAllAsyncDeviceClass(DeviceClass::PortableStorageDevice).and_then(|finding| finding.join());
     let Ok(all) = all else { return Vec::new() };
@@ -363,12 +410,35 @@ fn phones_and_cameras() -> Vec<Device> {
             return None;
         }
         let name = about.Name().ok()?.to_string_lossy();
-        let kind = if name.to_lowercase().contains("camera") { DeviceKind::Camera } else { DeviceKind::Phone };
+        let kind = if portable::is_camera(&id, &name) { DeviceKind::Camera } else { DeviceKind::Phone };
         let mut device = Device::new(format!("phone:{id}"), kind, name);
-        device.trouble = Some("I can't open phones and cameras yet. Unlock it, then look for it in File Explorer, under This PC.".to_owned());
+        device.read_only = true;
         Some(device)
     };
-    all.into_iter().filter_map(one).collect()
+    let found: Vec<Device> = all.into_iter().filter_map(one).collect();
+    // One that was unplugged is let go of.
+    portable::close(|open| found.iter().any(|device| device.id == open));
+    found
+}
+
+fn open_portable(device: &Device, id: &str) -> Result<PathBuf> {
+    let camera = device.kind == DeviceKind::Camera;
+    let silent = || {
+        if camera {
+            format!("“{}” is not answering. Check that it is switched on and set to look at pictures. If another camera program is open, close it. Then press Open again.", device.name)
+        } else {
+            format!("“{}” is not answering. Unlock the phone, then press Open again.", device.name)
+        }
+    };
+    let store = Portable::open(id).inspect_err(log::because("opening a camera or phone")).map_err(|_| silent())?;
+    let top = portable::add(&device.id, Arc::new(store));
+    // A locked phone opens, but shows nothing inside.
+    match portable::list(&top).inspect_err(log::because("looking inside a camera or phone")) {
+        Ok(inside) if !inside.is_empty() => Ok(top),
+        Ok(_) if camera => Err(format!("“{}” has no memory card that I can see. Check that the card is in and the camera is switched on, then press Open again.", device.name)),
+        Ok(_) => Err(format!("“{}” has not agreed yet. Unlock the phone, look at its screen, and press Allow or Trust. On an Android phone, choose File transfer. Then press Open again.", device.name)),
+        Err(_) => Err(silent()),
+    }
 }
 
 // ---- Wireless ---------------------------------------------------------------

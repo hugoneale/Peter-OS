@@ -2,6 +2,7 @@
 //! of its own, by Poppler on Linux and PDFium on Windows: a damaged or hostile
 //! file can only stop that program, and never the desktop.
 
+use companion_core::log;
 use crate::Paragraph;
 use image::RgbImage;
 use std::path::{Path, PathBuf};
@@ -82,7 +83,7 @@ mod engine {
     /// Runs one of the tools, but never for longer than a minute.
     fn run(mut command: Command, input: &[u8]) -> Result<(bool, Vec<u8>, String), Trouble> {
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = command.spawn().map_err(|_| Trouble::Missing)?;
+        let mut child = command.spawn().inspect_err(log::because("starting the part that reads PDFs")).map_err(|_| Trouble::Missing)?;
         if let Some(mut pipe) = child.stdin.take() {
             let _ = pipe.write_all(input);
         }
@@ -110,6 +111,9 @@ mod engine {
                 }
             }
         };
+        if !ok {
+            log::note("FAILED reading or changing a PDF");
+        }
         Ok((ok, read.join().unwrap_or_default(), read_complaints.join().unwrap_or_default()))
     }
 

@@ -55,6 +55,14 @@ pub fn was_part(args: &[String]) -> bool {
     if first != "--part" {
         return false;
     }
+    companion_core::log::start_part(match which.as_str() {
+        "pages" => "pages",
+        "whole" => "call",
+        "player" => "player",
+        "office" => "office",
+        "pdf" => "pdf",
+        _ => "part",
+    });
     #[cfg(windows)]
     match which.as_str() {
         "pages" => companion_browser::run(rest),

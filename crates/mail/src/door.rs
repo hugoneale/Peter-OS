@@ -1,6 +1,7 @@
 //! Private connections to mail servers. The server must prove who it is before
 //! a password or a single word of an email is sent.
 
+use companion_core::log;
 use crate::account::{Safety, Server, Trouble};
 use rustls::{ClientConfig, ClientConnection, StreamOwned, pki_types::ServerName};
 use rustls_platform_verifier::BuilderVerifierExt;
@@ -112,7 +113,7 @@ fn line(stream: &mut impl Read) -> io::Result<String> {
 pub fn open(server: &Server, sending: bool) -> Result<Line, Trouble> {
     let away = |_| Trouble::Offline(server.host.clone());
     let closed = || Trouble::NotPrivate(server.host.clone());
-    let mut stream = plain(&server.host, server.port).map_err(away)?;
+    let mut stream = plain(&server.host, server.port).inspect_err(log::because("reaching the email company")).map_err(away)?;
     if server.safety == Safety::Upgraded {
         upgrade(&mut stream, sending).map_err(away)?.then_some(()).ok_or_else(closed)?;
     }
@@ -121,8 +122,10 @@ pub fn open(server: &Server, sending: bool) -> Result<Line, Trouble> {
     while talk.is_handshaking() {
         match talk.complete_io(&mut stream) {
             Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::InvalidData => return Err(closed()),
-            Err(error) => return Err(away(error)),
+            Err(error) => {
+                log::fault("making the connection to the email company private", &error);
+                return Err(if error.kind() == io::ErrorKind::InvalidData { closed() } else { away(error) });
+            }
         }
     }
     Ok(Line(StreamOwned::new(talk, stream)))

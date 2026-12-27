@@ -1118,7 +1118,7 @@ impl App {
                         widgets::words(ui, &look, &format!("You sign in on {}'s own page, so Companion never sees your password.", company.name()));
                     }
                     ui.horizontal_wrapped(|ui| {
-                        if widgets::button(ui, &look, None, &format!("Sign in to {}", company.name()), Style::Main).clicked() {
+                        if widgets::button(ui, &look, None, &format!("Sign in with {}", company.name()), Style::Main).clicked() {
                             self.sign_in_on_page(company, &ctx);
                         }
                         if or_app_password && widgets::button(ui, &look, None, "Use an app password instead", Style::Outline).clicked() {

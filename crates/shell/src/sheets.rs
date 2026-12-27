@@ -8,6 +8,7 @@ use crate::{
     pages::settings::Group,
     widgets::{self, Style},
 };
+use companion_core::log;
 use eframe::egui::{self, Color32, Frame, Margin, ScrollArea, Stroke, Ui};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -74,6 +75,12 @@ pub enum Sheet {
     AskHelp(u64),
     /// For whoever is helping: how the computer is.
     ForHelper,
+    /// The notes about faults, for whoever is mending Companion.
+    Report,
+    /// The folders that are looked in for the user's files.
+    LookIn,
+    /// Choosing another one.
+    PickFolder,
     /// The password of a wireless network.
     Join,
     /// The name of a new document.
@@ -96,6 +103,9 @@ pub enum Sheet {
     NameFace,
     /// Speed, words and everything else about what is playing.
     PlayerMore,
+    /// More to do with the picture that is open.
+    PhotoMore,
+    AboutPhoto,
     /// What would go into the form on a website.
     FillForm,
     /// How a new puzzle should be.
@@ -132,6 +142,7 @@ impl App {
     /// Opens a pop-up, on top of the one it was asked for from.
     pub fn open_sheet(&mut self, sheet: Sheet) {
         self.sheets.retain(|open| *open != sheet);
+        log::choice("pop-up", &sheet);
         self.sheets.push(sheet);
     }
 
@@ -185,6 +196,9 @@ impl App {
             Sheet::Families => ("Whose family?".into(), 860.0),
             Sheet::AskHelp(_) => ("What do you need help with?".into(), 900.0),
             Sheet::ForHelper => ("How this computer is".into(), 900.0),
+            Sheet::Report => ("Something is not working".into(), 900.0),
+            Sheet::LookIn => ("Where I look for your files".into(), 1000.0),
+            Sheet::PickFolder => ("Which folder?".into(), 960.0),
             Sheet::Join => (format!("Join “{}”", self.around.joining.as_ref().map_or("", |network| network.name.as_str())), 760.0),
             Sheet::Addon(guide) => (guide.name().into(), 860.0),
             Sheet::Entry | Sheet::Step => (self.guides.entry.as_ref().map_or_else(String::new, |entry| entry.name.clone()), 1080.0),
@@ -197,6 +211,8 @@ impl App {
             Sheet::NewGame(kind) => (format!("A new one: {}", kind.name()), 980.0),
             Sheet::Clues => ("All the clues".into(), 1000.0),
             Sheet::FillForm => ("Shall I fill this in?".into(), 860.0),
+            Sheet::PhotoMore => ("More choices".into(), 860.0),
+            Sheet::AboutPhoto => ("About this picture".into(), 860.0),
             Sheet::PlayerMore => ("How it plays".into(), 960.0),
             Sheet::MapFind => (self.map_find_title().into(), 860.0),
             Sheet::MapSpot => (self.map.chosen.as_ref().map_or_else(String::new, |place| companion_core::map::short(&place.name).to_owned()), 860.0),
@@ -281,6 +297,8 @@ impl App {
             Sheet::TryPaper => self.try_paper_sheet(ui),
             Sheet::ConnectAi => self.connect_ai(ui),
             Sheet::EditAi => self.edit_ai(ui),
+            Sheet::LookIn => self.look_in_sheet(ui),
+            Sheet::PickFolder => self.pick_folder_sheet(ui),
             Sheet::AiModel => self.choose_model(ui),
             Sheet::AiSees => self.ai_may_see(ui),
             Sheet::AiKnows => self.ai_knows(ui),
@@ -303,6 +321,8 @@ impl App {
             Sheet::NewGame(kind) => self.new_game_sheet(ui, kind),
             Sheet::Clues => self.clues_sheet(ui),
             Sheet::FillForm => self.fill_form_sheet(ui),
+            Sheet::PhotoMore => self.photo_more_sheet(ui),
+            Sheet::AboutPhoto => self.about_photo_sheet(ui),
             Sheet::PlayerMore => self.player_sheet(ui),
             Sheet::Outlets => self.outlets_sheet(ui),
             Sheet::Story => self.story_sheet(ui),
@@ -318,6 +338,7 @@ impl App {
             Sheet::Families => self.families_sheet(ui),
             Sheet::AskHelp(id) => self.ask_help_sheet(ui, id),
             Sheet::ForHelper => self.for_helper_sheet(ui),
+            Sheet::Report => self.report_sheet(ui),
             Sheet::Join => self.join_sheet(ui),
             Sheet::Addon(guide) => self.addon_sheet(ui, guide),
             Sheet::Entry => self.entry_sheet(ui),

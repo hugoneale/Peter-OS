@@ -2,6 +2,8 @@
 //! program never calls Windows directly, and there is no general way to run a
 //! command from here: each function does one named thing.
 
+pub mod portable;
+
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -80,6 +82,22 @@ pub struct Folders {
     pub desktop: Option<PathBuf>,
     pub music: Option<PathBuf>,
     pub films: Option<PathBuf>,
+    /// Finds anywhere else that the user's own files may be. It may have to wake
+    /// a disk, so it is not for the thread that draws the screen.
+    pub also: Option<fn() -> Vec<PathBuf>>,
+}
+
+/// What people call the folders they keep their things in.
+fn is_familiar(name: &str) -> bool {
+    const NAMES: [&str; 17] = ["documents", "my documents", "pictures", "my pictures", "photos", "photographs", "my photos", "music", "my music", "videos", "my videos", "films", "movies", "downloads", "desktop", "scans", "letters"];
+    let name = name.trim().to_lowercase();
+    NAMES.contains(&name.as_str()) || name.starts_with("onedrive")
+}
+
+/// The folders straight inside one that sound like somebody's own things.
+fn familiar_in(folder: &std::path::Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    entries.filter(|entry| is_familiar(&entry.file_name().to_string_lossy()) && entry.file_type().is_ok_and(|kind| kind.is_dir())).map(|entry| entry.path()).collect()
 }
 
 impl Folders {
@@ -172,6 +190,80 @@ impl Device {
         }
     }
 }
+
+/// One song on a music disc, or one film on a film disc.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DiscSong {
+    /// What the player is told to open. It is not always a real file.
+    pub path: PathBuf,
+    pub title: String,
+    pub by: String,
+    pub seconds: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct DiscMusic {
+    /// Empty when the disc does not say, as most do not.
+    pub title: String,
+    pub by: String,
+    pub songs: Vec<DiscSong>,
+}
+
+/// A disc made for a television player.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FilmDisc {
+    Dvd,
+    BluRay,
+}
+
+impl FilmDisc {
+    /// What is on the disc that is open here, if it is one of these.
+    pub fn at(root: &std::path::Path) -> Option<Self> {
+        [("VIDEO_TS", Self::Dvd), ("BDMV", Self::BluRay)].into_iter().find(|(folder, _)| root.join(folder).is_dir()).map(|(_, kind)| kind)
+    }
+
+    /// What VLC is asked for. It stops at the end, and leaves the screen as it was.
+    fn for_vlc(self, root: &std::path::Path) -> [String; 4] {
+        let kind = if self == Self::Dvd { "dvd" } else { "bluray" };
+        let place = root.to_string_lossy().replace('\\', "/");
+        // Only what every VLC knows, because it will not start with anything else.
+        ["--fullscreen".into(), "--play-and-exit".into(), "--no-video-title-show".into(), format!("{kind}:///{}", place.trim_start_matches('/'))]
+    }
+}
+
+/// The films on a disc that is open here, when Companion can play them itself.
+/// `None` when the disc is locked, or can't be read. This can take some seconds.
+pub fn disc_films(root: &std::path::Path, name: &str) -> Option<DiscMusic> {
+    let films = companion_disc::film::films(root).ok()?;
+    let one = films.len() == 1;
+    let songs = films.into_iter().enumerate().map(|(index, film)| DiscSong {
+        path: film.path,
+        title: if one { name.replace('_', " ") } else { format!("Film {}", index + 1) },
+        by: String::new(),
+        seconds: film.seconds as u32,
+    });
+    Some(DiscMusic { songs: songs.collect(), ..DiscMusic::default() })
+}
+
+/// VLC, while it plays a film disc.
+pub struct Film(std::process::Child);
+
+impl Film {
+    pub fn is_on(&mut self) -> bool {
+        matches!(self.0.try_wait(), Ok(None))
+    }
+
+    /// Nothing is lost by this, as VLC only reads.
+    pub fn stop(mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+const NO_VLC: &str = "VLC, the free program that plays film discs, is not on this computer.";
+const VLC_FAILED: &str = "VLC did not start. Please try again, or ask a helper to look at it.";
+
+const UNREADABLE_DISC: &str = "I could not read the music on this disc. Try wiping it with a soft cloth.";
 
 /// What a wireless device needs before it will join.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -371,9 +463,10 @@ pub type Result<T> = std::result::Result<T, String>;
 fn allow(path: &std::path::Path) -> Result<()> {
     const SAFE: &[&str] = &[
         "doc", "docx", "rtf", "odt", "txt", "pdf", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp",
-        "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic",
-        "mp4", "m4v", "mov", "avi", "mkv", "webm", "mts", "mpg", "mpeg", "3gp",
-        "mp3", "m4a", "ogg", "oga", "opus", "flac", "wav",
+        "wps", "wpd", "xps", "oxps", "pps", "ppsx",
+        "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "avif", "tif", "tiff", "jfif", "jpe",
+        "mp4", "m4v", "mov", "avi", "mkv", "webm", "mts", "mpg", "mpeg", "3gp", "wmv", "asf",
+        "mp3", "m4a", "ogg", "oga", "opus", "flac", "wav", "wma", "aac",
     ];
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
     if !SAFE.contains(&ext.as_str()) {
@@ -425,6 +518,14 @@ mod tests {
         assert!(wifi_profile("a", b"a", Lock::Wpa2, &"0f".repeat(32)).contains("networkKey"));
         let open = wifi_profile("a", b"a", Lock::Open, "");
         assert!(open.contains("<encryption>none</encryption>") && !open.contains("sharedKey"));
+    }
+
+    #[test]
+    fn vlc_is_given_the_whole_disc() {
+        let last = |kind: FilmDisc, root: &str| kind.for_vlc(std::path::Path::new(root))[3].clone();
+        assert_eq!(last(FilmDisc::Dvd, "D:\\"), "dvd:///D:/");
+        assert_eq!(last(FilmDisc::BluRay, "E:\\"), "bluray:///E:/");
+        assert_eq!(last(FilmDisc::Dvd, "/run/media/ann/A FILM"), "dvd:///run/media/ann/A FILM");
     }
 
     #[test]

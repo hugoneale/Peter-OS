@@ -76,13 +76,15 @@ impl App {
         let mut tiles = vec![
             Tile { icon: Some(Icon::Home), title: "What was I doing?", about: "Goes back to the last thing you had open", kind: Kind::Open },
             Tile { icon: Some(Icon::Shield), title: "Is this a scam?", about: "Check a message, a call or a website", kind: Kind::Open },
+            Tile { icon: Some(Icon::Help), title: "Something is not working", about: "Saves a report to send to whoever helps you", kind: Kind::Open },
         ];
         tiles.extend(LESSONS.iter().map(|lesson| Tile { icon: Some(lesson.icon), title: lesson.title, about: lesson.about, kind: Kind::Open }));
         match layout::tiles(ui, &look, 270.0, 3, &tiles) {
             Some(0) => return self.what_was_i_doing(&ctx),
             Some(1) => return self.check_for_scam(Default::default(), None, &ctx),
+            Some(2) => self.open_report(),
             Some(index) => {
-                self.open_lesson(index - 2);
+                self.open_lesson(index - 3);
             }
             None => {}
         }
@@ -93,6 +95,12 @@ impl App {
         if let Some(index) = layout::tiles(ui, &look, 270.0, 3, &tiles) {
             self.request(ASK[index], &ctx);
         }
+    }
+
+    pub fn open_report(&mut self) {
+        self.report = Default::default();
+        self.open_sheet(crate::sheets::Sheet::Report);
+        self.say("Tell me what happened, if you like. Then press Save the report.");
     }
 
     fn show_lesson(&mut self, ui: &mut Ui, index: usize, step: usize) {

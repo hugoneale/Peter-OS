@@ -2,10 +2,12 @@
 
 use crate::{
     LARGEST_COVER, clean,
+    disc,
     effect::{Effect, Wish},
+    film::{Disc, picture::fit},
     inside, language, say,
 };
-use companion_core::player::{Command, Event, Line, lines, plain};
+use companion_core::player::{Command, Event, Line, is_on_disc, lines, plain};
 use std::{
     fs::File,
     io::BufRead,
@@ -242,7 +244,12 @@ impl Player {
         // SAFETY: these are made and filled in on this thread, and the engine
         // keeps what it is given for as long as it needs it.
         unsafe {
-            let film = MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, &HSTRING::from(path))?;
+            let (film, name) = if is_on_disc(path) {
+                // Windows chooses how to play it by the ending of its name.
+                (MFCreateMFByteStreamOnStream(&disc::stream(path)?)?, "song.wav".into())
+            } else {
+                (MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, &HSTRING::from(path))?, path.to_string_lossy())
+            };
             let mut about = None;
             MFCreateAttributes(&mut about, 3)?;
             let about = about.ok_or_else(windows::core::Error::empty)?;
@@ -266,7 +273,7 @@ impl Player {
                 let _ = text.SetInBandEnabled(true);
                 self.text = Some(text);
             }
-            engine.SetSourceFromByteStream(&film, &BSTR::from(path.to_string_lossy().as_ref()))
+            engine.SetSourceFromByteStream(&film, &BSTR::from(name.as_ref()))
         }
     }
 
@@ -275,14 +282,14 @@ impl Player {
         self.path = path.into();
         let beside = words.and_then(|path| std::fs::read(path).ok()).map(|bytes| lines(&bytes)).filter(|lines| !lines.is_empty());
         self.own = beside.map(|lines| ("From the file beside it".into(), lines)).into_iter().collect();
-        for words in File::open(path).map(|mut film| inside::words(&mut film)).unwrap_or_default() {
+        for words in Some(path).filter(|path| !is_on_disc(path)).and_then(|path| File::open(path).ok()).map(|mut film| inside::words(&mut film)).unwrap_or_default() {
             let name = if words.language == "und" { format!("Words {}", self.own.len() + 1) } else { language(&words.language) };
             self.own.push((name, words.lines));
         }
         (self.wanted, self.saying) = ((!self.own.is_empty()).then_some(0), None);
         (self.begin, self.playing) = (Some(at), true);
         if let Err(error) = self.engine(path) {
-            self.fail(if [ERROR_FILE_NOT_FOUND.to_hresult(), ERROR_PATH_NOT_FOUND.to_hresult()].contains(&error.code()) { GONE } else { "I could not start it. It may be damaged." });
+            self.fail(if is_on_disc(path) { UNREADABLE } else if [ERROR_FILE_NOT_FOUND.to_hresult(), ERROR_PATH_NOT_FOUND.to_hresult()].contains(&error.code()) { GONE } else { "I could not start it. It may be damaged." });
         }
     }
 
@@ -375,6 +382,10 @@ impl Player {
 
     /// Its name, who made it, and its cover, as Windows knows them.
     fn about(&self, film: bool) {
+        // The screen has read the names on a disc already.
+        if is_on_disc(&self.path) {
+            return;
+        }
         // SAFETY: each answer is ours, and is freed after it was read.
         let found = unsafe {
             let Ok(about) = SHGetPropertyStoreFromParsingName::<_, _, IPropertyStore>(&HSTRING::from(self.path.as_path()), None, GPS_DEFAULT) else { return };
@@ -544,8 +555,18 @@ impl Player {
                 say(&Event::End);
             }
             MF_MEDIA_ENGINE_EVENT_ERROR => {
+                companion_core::log::fault("playing a film or song", &code);
+                if cfg!(debug_assertions) {
+                    eprintln!("the engine says {code:?}, {about}");
+                }
                 let missing = [MF_E_TOPO_CODEC_NOT_FOUND, MF_E_UNSUPPORTED_BYTESTREAM_TYPE, MF_E_INVALIDMEDIATYPE].contains(&code) || about == MF_MEDIA_ENGINE_ERR_SRC_NOT_SUPPORTED.0 as usize && self.is_known();
+                // A film goes on without sound, but a song has nothing else.
+                let no_sound = [MF_E_NO_AUDIO_PLAYBACK_DEVICE, MF_E_AUDIO_PLAYBACK_DEVICE_INVALIDATED, MF_E_AUDIO_SERVICE_NOT_RUNNING].contains(&code)
+                    // Windows says only that there is no way out for the sound. SAFETY: only counts.
+                    || code == MF_E_CANNOT_CREATE_SINK && unsafe { windows::Win32::Media::Audio::waveOutGetNumDevs() } == 0;
                 self.fail(match missing {
+                    _ if no_sound => "I can't find any loudspeakers or headphones to play this through. Please check that they are plugged in and switched on.",
+                    _ if is_on_disc(&self.path) => UNREADABLE,
                     true => "This computer does not have the part that plays this kind of file. A helper can add it: the guide that came with Companion says how.",
                     false if !self.path.exists() => GONE,
                     false => "I could not play this one. It may be damaged, or not finished downloading.",
@@ -563,19 +584,8 @@ impl Player {
     }
 }
 
+const UNREADABLE: &str = "I can't read this disc. Take it out, wipe it from the middle outwards with a soft cloth, and put it in again.";
 const GONE: &str = "I can't find that any more. It may have been moved or taken out.";
-
-/// The largest size of the film's own shape that fits in the room, without making it larger.
-fn fit((wide, high): (u32, u32), (across, down): (u32, u32), room: (u32, u32)) -> Option<(u32, u32)> {
-    if wide == 0 || high == 0 {
-        return None;
-    }
-    // The dots of some films, such as those from discs, are not square.
-    let shape = if across > 0 && down > 0 { f64::from(across) / f64::from(down) } else { f64::from(wide) / f64::from(high) };
-    let (wide, high) = (f64::from(high) * shape, f64::from(high));
-    let scale = (f64::from(room.0) / wide).min(f64::from(room.1) / high).min(1.0);
-    Some(((wide * scale).round().max(1.0) as u32, (high * scale).round().max(1.0) as u32))
-}
 
 fn all_of(stream: &IStream) -> Option<Vec<u8>> {
     let (mut all, mut part) = (Vec::new(), vec![0u8; 65_536]);
@@ -660,10 +670,11 @@ pub fn run(arguments: Vec<PathBuf>) {
     let (send, heard) = channel();
     // Tests have no loudspeaker.
     let silent = std::env::var_os("COMPANION_SILENT").is_some();
-    let mut player = match Player::new(first, silent, send.clone()) {
+    let mut player = match Player::new(first.clone(), silent, send.clone()) {
         Ok(player) => player,
         Err(_) => return say(&Event::Failed("A part that plays music and films is missing from this computer. A helper can add it.".into())),
     };
+    let mut film_disc = Disc::new(first, silent);
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines().map_while(std::result::Result::ok) {
             if let Ok(command) = serde_json::from_str::<Command>(&line)
@@ -677,14 +688,21 @@ pub fn run(arguments: Vec<PathBuf>) {
     let mut told = (f64::NAN, false);
     loop {
         // A film has a new picture many times a second.
-        let wait = Duration::from_millis(if player.open && player.playing { 8 } else { 40 });
+        let wait = Duration::from_millis(if player.open && player.playing || film_disc.is_on() { 8 } else { 40 });
         match heard.recv_timeout(wait) {
+            // A film on a disc has a player of its own.
+            Ok(Heard::Told(command)) if film_disc.takes(&command) => {
+                if matches!(command, Command::Open { .. }) {
+                    player.close();
+                }
+            }
             Ok(Heard::Told(command)) => player.told(command),
             Ok(Heard::Engine { film, what, about, code }) if film == player.film => player.heard(what, about, code),
             Ok(Heard::Words { film, text, until }) if film == player.film => say(&Event::Say { text, until }),
             Ok(Heard::Alone) | Err(RecvTimeoutError::Disconnected) => return player.close(),
             Ok(_) | Err(RecvTimeoutError::Timeout) => {}
         }
+        film_disc.work();
         player.paint();
         if player.open {
             let length = player.length();
@@ -701,18 +719,5 @@ pub fn run(arguments: Vec<PathBuf>) {
                 say(&Event::At { seconds: now.0, playing: now.1 });
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pictures_keep_their_shape() {
-        assert_eq!(fit((640, 360), (16, 9), (320, 200)), Some((320, 180)));
-        assert_eq!(fit((720, 576), (16, 9), (1920, 1080)), Some((1024, 576)), "a disc's dots are wide");
-        assert_eq!(fit((640, 360), (0, 0), (1920, 1080)), Some((640, 360)), "never larger");
-        assert_eq!(fit((0, 0), (0, 0), (100, 100)), None);
     }
 }
