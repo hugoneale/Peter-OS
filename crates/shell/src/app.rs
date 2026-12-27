@@ -27,7 +27,7 @@ use companion_core::{
     storage::{Loaded, Store},
     vault::Vault,
 };
-use companion_platform::{self as platform, Battery, Folders, Listener, OfficeApp, Power, Voice};
+use companion_platform::{self as platform, Battery, Folders, Listener, Power, Voice};
 use companion_voice::{Speech, download::Download};
 use eframe::egui::{self, Align, Color32, Frame, Layout, Margin, Panel, RichText, ScrollArea, Stroke, Ui, ViewportCommand, vec2};
 use std::{
@@ -160,7 +160,7 @@ pub struct App {
     /// The moment on which leaving was refused, so that whatever asked for it
     /// does not then say that it has happened.
     stayed_at: Option<u64>,
-    /// Letters, spreadsheets and slides, by LibreOffice's engine.
+    /// Letters, spreadsheets and slides.
     pub desk: crate::office::Desk,
     pub player: crate::player::Player,
     pub games: crate::games::Games,
@@ -634,13 +634,6 @@ impl App {
                 self.note(Task::File(path.into()), format!("looking at “{name}”"));
                 self.say(format!("I am opening “{name}”. Press the Home button on the screen to come back here."));
             }
-            Err(why) => self.say(why),
-        }
-    }
-
-    pub fn open_office(&mut self, app: OfficeApp) {
-        match platform::open_office(app) {
-            Ok(()) => self.say(format!("I am opening {}. Press the Home button on the screen to come back here.", app.name())),
             Err(why) => self.say(why),
         }
     }
@@ -1254,8 +1247,8 @@ impl App {
                     Page::Internet => {}
                     Page::Money => self.money_page(ui),
                     Page::Documents => self.documents_page(ui),
-                    Page::Spreadsheets => self.office_page(ui, OfficeApp::Excel),
-                    Page::Presentations => self.office_page(ui, OfficeApp::PowerPoint),
+                    Page::Spreadsheets => self.office_page(ui, companion_core::office::Sort::Sheet),
+                    Page::Presentations => self.office_page(ui, companion_core::office::Sort::Slides),
                     Page::Photos => self.photos_page(ui),
                     Page::Email => self.email_page(ui),
                     Page::Files => self.files_page(ui),

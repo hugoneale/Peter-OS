@@ -171,6 +171,14 @@ impl App {
         }
     }
 
+    /// What has just happened in a document, for somebody who hears the screen.
+    pub fn tell_blind(&mut self, words: String, asked: bool) {
+        if asked || self.settings.needs.point_to_hear {
+            self.speak(&words);
+            self.show(words);
+        }
+    }
+
     fn name_line(&mut self, line: &Line) {
         self.show(line.words.clone());
         self.speak(&line.words);

@@ -1112,10 +1112,16 @@ dependencies = [
 name = "companion_office"
 version = "0.18.0"
 dependencies = [
+ "chrono",
  "companion_core",
- "libc",
+ "encoding_rs",
+ "image",
+ "krilla",
+ "quick-xml",
  "serde_json",
- "windows 0.101.0",
+ "skrifa 0.42.1",
+ "tiny-skia",
+ "zip",
 ]
 
 [[package]]

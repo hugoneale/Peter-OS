@@ -14,7 +14,6 @@ use companion_core::{
     letters,
     office::Sort,
 };
-use companion_platform::{OfficeApp, has_office};
 use eframe::egui::{Frame, Margin, Role, Ui};
 use std::{
     collections::HashSet,
@@ -298,7 +297,7 @@ impl App {
         let look = self.look;
         let ctx = ui.ctx().clone();
         widgets::header(ui, &look, "Documents", "Write something new, or open something you have already written.", |ui| {
-            self.office_button(ui, OfficeApp::Word, Style::Plain);
+            self.office_button(ui, Sort::Words, Style::Plain);
             if widgets::button(ui, &look, Some(Icon::Add), "Write a letter", Style::Main).clicked() {
                 self.new_letter(&ctx);
             }
@@ -321,44 +320,29 @@ impl App {
         }
     }
 
-    pub fn office_page(&mut self, ui: &mut Ui, app: OfficeApp) {
+    pub fn office_page(&mut self, ui: &mut Ui, sort: Sort) {
         let look = self.look;
-        let (title, kind) = match app {
-            OfficeApp::PowerPoint => ("Slides", Kind::Presentation),
+        let (title, kind) = match sort {
+            Sort::Slides => ("Slides", Kind::Presentation),
             _ => ("Spreadsheets", Kind::Spreadsheet),
         };
-        widgets::header(ui, &look, title, "Open one you already have, or start a new one.", |ui| self.office_button(ui, app, Style::Main));
+        widgets::header(ui, &look, title, "Open one you already have, or start a new one.", |ui| self.office_button(ui, sort, Style::Main));
         self.document_kinds(ui);
         self.file_rows(ui, kind);
     }
 
-    fn office_button(&mut self, ui: &mut Ui, app: OfficeApp, style: Style) {
+    fn office_button(&mut self, ui: &mut Ui, sort: Sort, style: Style) {
         let look = self.look;
         if self.desk.is_possible() {
-            let (name, sort) = match app {
-                OfficeApp::Word => ("New document", Sort::Words),
-                OfficeApp::Excel => ("New spreadsheet", Sort::Sheet),
-                OfficeApp::PowerPoint => ("New slides", Sort::Slides),
+            let name = match sort {
+                Sort::Words => "New document",
+                Sort::Sheet => "New spreadsheet",
+                Sort::Slides => "New slides",
             };
             if widgets::button(ui, &look, Some(crate::office::icon_of(sort)), name, style).clicked() {
                 let ctx = ui.ctx().clone();
                 self.ask_for_name(sort, &ctx);
             }
-            return;
-        }
-        // Checked once a minute at most, because it asks Windows each time.
-        let key = eframe::egui::Id::unique(("office", app.name(), ui.input(|i| i.time) as u64 / 60));
-        let installed = ui.data(|data| data.get_temp(key)).unwrap_or_else(|| {
-            let found = has_office(app);
-            ui.data_mut(|data| data.insert_temp(key, found));
-            found
-        });
-        if installed {
-            if widgets::button(ui, &look, None, &format!("Open {}", app.name()), style).clicked() {
-                self.open_office(app);
-            }
-        } else if app != OfficeApp::Word {
-            widgets::words(ui, &look, &format!("{} is not on this computer. A helper can install it{}.", app.name(), if cfg!(windows) { ", or LibreOffice from libreoffice.org, which is free and opens inside Companion" } else { "" }));
         }
     }
 

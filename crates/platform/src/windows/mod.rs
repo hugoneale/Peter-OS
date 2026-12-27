@@ -14,7 +14,7 @@ pub use printers::*;
 pub use setup::*;
 pub use speech::{Listener, Voice};
 
-use crate::{Battery, Film, FilmDisc, Folders, NO_VLC, OfficeApp, Power, Result, VLC_FAILED, allow, is_safe_address};
+use crate::{Battery, Film, FilmDisc, Folders, NO_VLC, Power, Result, VLC_FAILED, allow, is_safe_address};
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -208,36 +208,6 @@ pub fn open_web(address: &str) -> Result<()> {
         Ok(())
     } else {
         Err("I could not open the internet browser.".into())
-    }
-}
-
-fn office_exe(app: OfficeApp) -> &'static str {
-    match app {
-        OfficeApp::Word => "winword.exe",
-        OfficeApp::Excel => "excel.exe",
-        OfficeApp::PowerPoint => "powerpnt.exe",
-    }
-}
-
-pub fn has_office(app: OfficeApp) -> bool {
-    let key = format!("Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{}", office_exe(app));
-    registry::exists_anywhere(&key)
-}
-
-/// Microsoft Office has no safe way to do this without opening its own window.
-pub fn can_make_pdf() -> bool {
-    false
-}
-
-pub fn to_pdf(_: &Path, _: &Path) -> Option<PathBuf> {
-    None
-}
-
-pub fn open_office(app: OfficeApp) -> Result<()> {
-    if has_office(app) && shell_open(w!("open"), &HSTRING::from(office_exe(app)), None) {
-        Ok(())
-    } else {
-        Err(format!("{} is not installed on this computer.", app.name()))
     }
 }
 

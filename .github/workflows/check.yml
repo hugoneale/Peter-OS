@@ -37,7 +37,7 @@ jobs:
           persist-credentials: false
       - name: Turn sound on, which a server leaves off
         run: Start-Service Audiosrv; Get-Service Audiosrv, AudioEndpointBuilder
-      - run: cargo test --locked -p companion_update -p companion_core -p companion_disc -p companion_paper -p companion_player --no-fail-fast
+      - run: cargo test --locked -p companion_update -p companion_core -p companion_disc -p companion_office -p companion_paper -p companion_player --no-fail-fast
 
   updates:
     name: Try updates on Windows

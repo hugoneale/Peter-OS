@@ -1,39 +1,23 @@
-//! One document at a time. All of LibreOffice is used from one thread, and
-//! everything it wants to say is put in the same queue as what the screen asks.
+//! One document at a time. What the screen asks for comes in on a pipe, and the
+//! pictures go in a file that the two share.
 
-use crate::kit::{Document, Office, address};
+use crate::{
+    canvas::{Area, Screen},
+    editor::{Editor, Told},
+    open::{self, open},
+    pack::{Trouble, swap_in},
+};
 use companion_core::{
     browse::{Key, Mouse},
-    office::{Command, Event, Place, Sort, installed},
+    office::{Act, Command, Event, List, Move, Place, Side, Sort, Writing},
 };
 use std::{
-    ffi::{CStr, c_char, c_int, c_void},
     fs::File,
     io::{BufRead, Write},
-    path::{Path, PathBuf},
-    sync::{
-        OnceLock,
-        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
-    },
+    path::PathBuf,
+    sync::mpsc::{Receiver, RecvTimeoutError, channel},
     time::{Duration, Instant},
 };
-
-enum Told {
-    Command(Command),
-    /// From the engine: which kind, and its words.
-    Engine(i32, String),
-    Gone,
-}
-
-static QUEUE: OnceLock<Sender<Told>> = OnceLock::new();
-
-/// Called on LibreOffice's own thread, so it only passes the words on.
-unsafe extern "C" fn called(kind: c_int, words: *const c_char, _: *mut c_void) {
-    let words = if words.is_null() { String::new() } else { unsafe { CStr::from_ptr(words) }.to_string_lossy().into_owned() };
-    if let Some(queue) = QUEUE.get() {
-        let _ = queue.send(Told::Engine(kind, words));
-    }
-}
 
 fn tell(event: &Event) {
     let mut out = std::io::stdout().lock();
@@ -41,32 +25,34 @@ fn tell(event: &Event) {
     let _ = writeln!(out, "{line}").and_then(|()| out.flush());
 }
 
-/// Settings that matter for safety and calm: nothing in a document runs, nothing
-/// is fetched from the internet, and no window of LibreOffice asks anything.
-const SETTINGS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>
-<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop></item>
-<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="DisableActiveContent" oor:op="fuse"><value>true</value></prop></item>
-<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop></item>
-<item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="FirstRun" oor:op="fuse"><value>false</value></prop></item>
-<item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="ShowTipOfTheDay" oor:op="fuse"><value>false</value></prop></item>
-<item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="CrashReport" oor:op="fuse"><value>false</value></prop></item>
-<item oor:path="/org.openoffice.Office.Common/Save/Document"><prop oor:name="WarnAlienFormat" oor:op="fuse"><value>false</value></prop></item>
-<item oor:path="/org.openoffice.Office.Writer/Content/Update"><prop oor:name="Link" oor:op="fuse"><value>2</value></prop></item>
-<item oor:path="/org.openoffice.Office.Calc/Content/Update"><prop oor:name="Link" oor:op="fuse"><value>2</value></prop></item>
-<item oor:path="/org.openoffice.Office.Linguistic/SpellChecking"><prop oor:name="IsSpellAuto" oor:op="fuse"><value>true</value></prop></item>
-</oor:items>
-"#;
+fn write_at(file: &File, bytes: &[u8], place: u64) -> bool {
+    #[cfg(unix)]
+    return std::os::unix::fs::FileExt::write_all_at(file, bytes, place).is_ok();
+    #[cfg(windows)]
+    {
+        let (mut bytes, mut place) = (bytes, place);
+        while !bytes.is_empty() {
+            match std::os::windows::fs::FileExt::seek_write(file, bytes, place) {
+                Ok(count) if count > 0 => {
+                    bytes = &bytes[count..];
+                    place += count as u64;
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+}
 
+/// Twips, which is what the screen measures in.
+fn twips(area: Area) -> Place {
+    area.map(|side| (side * 20.0).round() as i64)
+}
+
+#[derive(Default)]
 struct Engine {
-    office: Office,
-    profile: PathBuf,
-    /// When a key was last passed on. LibreOffice deals with keys a moment
-    /// later, but with everything else at once.
-    typed: Option<Instant>,
-    open: Option<(Document, Sort)>,
-    canvas: File,
+    open: Option<(Box<dyn Editor>, Sort)>,
+    canvas: Option<File>,
     /// Width, height, left, top and scale of what is on the screen.
     view: Option<(u32, u32, i64, i64, f64)>,
     /// What the shared file holds now, and what it was drawn for.
@@ -74,133 +60,43 @@ struct Engine {
     waiting: bool,
     /// Something has changed since the last picture.
     stale: Option<Instant>,
-    /// The size, the sheets or the slides may be different.
-    reshaped: bool,
-    shape: Option<Event>,
     /// Something was really changed, so there is something to save.
     modified: bool,
-    cell: (Option<Place>, String, String),
-    /// The paragraph being typed in.
-    line: String,
-    heads: String,
+    /// The file it came from is of an older kind, which is never written over.
+    older: bool,
+    told: Told,
+    size: (f64, f64),
+    pressed: Option<(f64, f64)>,
 }
 
-/// The arguments are the folder for settings and the file for pictures.
-pub fn run(arguments: Vec<PathBuf>) {
-    let mut arguments = arguments.into_iter();
-    let (Some(profile), Some(canvas)) = (arguments.next(), arguments.next()) else { return };
-    let Some(program) = installed() else { return tell(&Event::Failed(String::new())) };
+/// The argument is the file for pictures.
+pub fn run(arguments: &[PathBuf]) {
+    let [canvas] = arguments else { return };
     let Ok(canvas) = File::options().write(true).open(canvas) else { return };
-    let user = profile.join("user");
-    let _ = std::fs::create_dir_all(&user);
-    let _ = std::fs::write(user.join("registrymodifications.xcu"), SETTINGS);
     let (send, queue) = channel();
-    let _ = QUEUE.set(send.clone());
-    let Some(office) = Office::start(&program, &profile) else { return tell(&Event::Failed(String::new())) };
-    tell(&Event::Ready);
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             if let Ok(command) = serde_json::from_str(&line) {
-                let _ = send.send(Told::Command(command));
+                let _ = send.send(command);
             }
         }
-        let _ = send.send(Told::Gone);
     });
-    let engine = Engine { office, profile, typed: None, open: None, canvas, view: None, drawn: Default::default(), waiting: false, stale: None, reshaped: false, shape: None, modified: false, cell: Default::default(), line: String::new(), heads: String::new() };
-    engine.work(&queue);
-    // LibreOffice can take long to close, and everything has been saved.
-    std::io::stdout().flush().ok();
-    leave()
-}
-
-#[cfg(unix)]
-fn leave() -> ! {
-    // SAFETY: nothing is left to be put away.
-    unsafe { libc::_exit(0) }
-}
-
-#[cfg(windows)]
-fn leave() {
-    use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
-    // SAFETY: nothing is left to be put away.
-    let _ = unsafe { TerminateProcess(GetCurrentProcess(), 0) };
-}
-
-#[cfg(unix)]
-fn write_at(file: &File, bytes: &[u8], place: u64) -> bool {
-    std::os::unix::fs::FileExt::write_all_at(file, bytes, place).is_ok()
-}
-
-#[cfg(windows)]
-fn write_at(file: &File, mut bytes: &[u8], mut place: u64) -> bool {
-    while !bytes.is_empty() {
-        match std::os::windows::fs::FileExt::seek_write(file, bytes, place) {
-            Ok(count) if count > 0 => {
-                bytes = &bytes[count..];
-                place += count as u64;
-            }
-            _ => return false,
-        }
-    }
-    true
-}
-
-/// "1, 2, 3, 4; 5, 6, 7, 8" as places.
-fn places(words: &str) -> Vec<Place> {
-    let one = |part: &str| {
-        let numbers: Vec<i64> = part.split(',').map_while(|number| number.trim().parse().ok()).collect();
-        numbers.first_chunk().copied()
-    };
-    words.split(';').filter_map(one).collect()
-}
-
-/// "531:0 1280:16383" is one of 531 and then all the rest of 1280.
-fn runs(words: &str) -> Vec<(i64, i64)> {
-    words.split_whitespace().filter_map(|run| run.split_once(':')).filter_map(|(size, last)| Some((size.parse().ok()?, last.parse().ok()?))).collect()
-}
-
-/// The number LibreOffice has for a key, and the letter it writes.
-fn key_code(key: &Key) -> (i32, i32) {
-    let held = i32::from(key.shift) * 0x1000 + i32::from(key.ctrl) * 0x2000 + i32::from(key.alt) * 0x4000;
-    let (letter, code) = match key.name.as_str() {
-        "Down" => (0, 1024),
-        "Up" => (0, 1025),
-        "Left" => (0, 1026),
-        "Right" => (0, 1027),
-        "Home" => (0, 1028),
-        "End" => (0, 1029),
-        "Page_Up" | "Prior" => (0, 1030),
-        "Page_Down" | "Next" => (0, 1031),
-        "Return" => (13, 1280),
-        "Escape" => (27, 1281),
-        "Tab" => (9, 1282),
-        "BackSpace" => (8, 1283),
-        "space" => (32, 1284),
-        "Insert" => (0, 1285),
-        "Delete" => (0, 1286),
-        "F2" => (0, 769),
-        name => match name.as_bytes() {
-            [letter] if letter.is_ascii_alphabetic() => (0, 512 + i32::from(letter.to_ascii_lowercase() - b'a')),
-            [digit] if digit.is_ascii_digit() => (0, 256 + i32::from(digit - b'0')),
-            _ => return (0, 0),
-        },
-    };
-    (letter, code + held)
+    tell(&Event::Ready);
+    Engine { canvas: Some(canvas), ..Engine::default() }.work(&queue);
 }
 
 impl Engine {
-    fn work(mut self, queue: &Receiver<Told>) {
+    fn work(mut self, queue: &Receiver<Command>) {
         loop {
             // A short wait, so that many small changes are drawn once.
             let wait = if self.waiting || self.view.is_none() { None } else { self.stale };
-            let told = match wait {
+            let command = match wait {
                 None => queue.recv().map_err(|_| RecvTimeoutError::Disconnected),
-                Some(since) => queue.recv_timeout(Duration::from_millis(12).saturating_sub(since.elapsed())),
+                Some(since) => queue.recv_timeout(Duration::from_millis(6).saturating_sub(since.elapsed())),
             };
-            match told {
-                Ok(Told::Command(command)) => self.command(command),
-                Ok(Told::Engine(kind, words)) => self.engine(kind, &words),
-                Ok(Told::Gone) | Err(RecvTimeoutError::Disconnected) => return,
+            match command {
+                Ok(command) => self.command(command),
+                Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => self.draw(),
             }
         }
@@ -209,249 +105,199 @@ impl Engine {
     fn command(&mut self, command: Command) {
         match command {
             Command::Open(path) => {
-                let Some(address) = address(&path) else { return };
-                self.start(&address);
+                let opened = std::fs::read(&path).map_err(|_| Trouble::Damaged).and_then(|bytes| open(&bytes, &path));
+                self.start(opened);
+                self.older = !Sort::can_keep(&path);
             }
-            Command::New(sort) => {
-                // Our own start has larger letters than LibreOffice's.
-                let (name, page) = match sort {
-                    Sort::Words => ("new.fodt", include_str!("new.fodt")),
-                    Sort::Sheet => ("new.fods", include_str!("new.fods")),
-                    Sort::Slides => return self.start("private:factory/simpress"),
-                };
-                let path = self.profile.join(name);
-                let address = std::fs::write(&path, page).ok().and_then(|()| address(&path)).unwrap_or_default();
-                self.start(&address);
-            }
+            Command::New(sort) => self.start(Ok((open::new(sort), sort))),
             Command::Taken => self.waiting = false,
             Command::Show { width, height, left, top, scale } => {
                 let view = (width.clamp(1, 8000), height.clamp(1, 8000), left, top, scale.clamp(1.0, 200.0));
                 if self.view != Some(view) {
                     self.view = Some(view);
                     self.stale = Some(Instant::now() - Duration::from_secs(1));
-                    if let Some((document, _)) = &self.open {
-                        document.zoom(256, (256.0 * view.4) as i32);
-                        document.visible([left as i32, top as i32, (f64::from(width) * scale) as i32, (f64::from(height) * scale) as i32]);
-                    }
                 }
             }
             command => self.in_document(command),
         }
     }
 
-    fn start(&mut self, address: &str) {
-        self.open = None;
-        (self.modified, self.shape, self.cell) = (false, None, Default::default());
-        self.drawn = Default::default();
-        self.heads.clear();
-        match self.office.open(address) {
-            Ok(document) => {
-                let sort = match document.kind() {
-                    0 => Sort::Words,
-                    1 => Sort::Sheet,
-                    2 => Sort::Slides,
-                    _ => return tell(&Event::Failed("I can't change this kind of document here.".into())),
-                };
-                document.prepare(called, r#"{".uno:HideWhitespace":{"type":"boolean","value":"false"},".uno:SpellOnline":{"type":"boolean","value":"true"},".uno:Author":{"type":"string","value":""}}"#);
-                if let Some((_, _, _, _, scale)) = self.view {
-                    document.zoom(256, (256.0 * scale) as i32);
-                }
-                document.say_words();
-                self.open = Some((document, sort));
+    fn start(&mut self, opened: Result<(Box<dyn Editor>, Sort), Trouble>) {
+        *self = Self { canvas: self.canvas.take(), view: self.view, waiting: self.waiting, ..Self::default() };
+        match opened {
+            Ok((editor, sort)) => {
+                self.open = Some((editor, sort));
                 tell(&Event::Opened { sort });
-                self.reshaped = true;
-                self.stale = Some(Instant::now());
-                self.tell_shape();
+                self.changed(true);
             }
-            Err(why) => {
-                let locked = why.to_lowercase().contains("password") || why.contains("encrypt");
-                tell(&Event::Failed(if locked { "This document needs a password, and I can't open that kind here." } else { "I could not open this document. It may be damaged." }.into()));
-            }
+            Err(trouble) => tell(&Event::Failed(
+                match trouble {
+                    Trouble::Locked => "This document needs a password, and I can't open that kind here.",
+                    Trouble::Damaged => "I could not open this document. It may be damaged.",
+                    Trouble::Other => "I can't change this kind of document here.",
+                }
+                .into(),
+            )),
         }
     }
 
     fn in_document(&mut self, command: Command) {
-        let Some((document, sort)) = &self.open else { return };
-        match command {
-            Command::Key(_) | Command::Type(_) => self.typed = Some(Instant::now()),
-            Command::Copy => {}
-            _ => {
-                if let Some(typed) = self.typed.take() {
-                    std::thread::sleep(Duration::from_millis(60).saturating_sub(typed.elapsed()));
-                }
-            }
-        }
+        let Some((editor, sort)) = &mut self.open else { return };
+        let sort = *sort;
+        let mut say = String::new();
+        let mut modified = false;
         match command {
             Command::Mouse { x, y, what, count, shift } => {
-                let held = if shift { 0x1000 } else { 0 };
-                let (x, y) = (x as i32, y as i32);
+                let (x, y) = (x as f64 / 20.0, y as f64 / 20.0);
                 match what {
-                    Mouse::Press => document.mouse(0, x, y, count, 1, held),
-                    Mouse::Release => document.mouse(1, x, y, count, 1, held),
-                    Mouse::Move => document.mouse(2, x, y, 1, count, held),
-                    _ => {}
+                    Mouse::Press => {
+                        editor.press(x, y, count, shift);
+                        self.pressed = Some((x, y));
+                    }
+                    Mouse::Release => {
+                        modified = editor.release(x, y);
+                        let still = self.pressed.take().is_some_and(|(from, down)| (from - x).abs() + (down - y).abs() < 4.0);
+                        if let Some(link) = editor.link_at(x, y).filter(|_| still && count == 1 && !shift) {
+                            tell(&Event::Link(link));
+                        }
+                    }
+                    Mouse::Move => editor.drag(x, y),
+                    _ => return,
                 }
             }
             Command::Key(key) => {
-                let (letter, code) = key_code(&key);
-                if code != 0 {
-                    document.key(key.down, letter, code);
+                if !key.down {
+                    return;
                 }
+                let Some((changed, said)) = press_key(editor.as_mut(), sort, &key, &self.told) else { return };
+                (modified, say) = (changed, said);
             }
             Command::Type(words) => {
-                for letter in words.chars().filter(|letter| !letter.is_control()) {
-                    document.key(true, letter as i32, 0);
-                    document.key(false, letter as i32, 0);
+                editor.type_in(&words);
+                modified = true;
+                // Each word is said when it is finished.
+                if sort != Sort::Sheet && words.ends_with(|c: char| c.is_whitespace() || ",.;:!?".contains(c)) {
+                    let told = editor.told();
+                    let before: String = told.line.chars().take(told.at).collect();
+                    say = before.split_whitespace().next_back().unwrap_or_default().to_owned();
                 }
             }
             Command::Paste(words) => {
-                document.paste("text/plain;charset=utf-8", words.as_bytes());
+                editor.paste(&words);
+                modified = true;
             }
             Command::Picture(path) => {
-                let kind = if path.extension().is_some_and(|ending| ending == "png") { "image/png" } else { "image/jpeg" };
-                if !std::fs::read(path).is_ok_and(|bytes| document.paste(kind, &bytes)) {
-                    tell(&Event::NoPicture);
+                modified = std::fs::read(path).is_ok_and(|bytes| editor.picture(&bytes));
+                if !modified {
+                    return tell(&Event::NoPicture);
                 }
+                let told = editor.told();
+                say = if told.spoken.is_empty() { "The picture is put in".into() } else { told.spoken };
             }
-            Command::Copy => tell(&Event::Copied(document.selected())),
-            Command::Do(name, with) => document.command(&name, &with),
+            Command::Copy => return tell(&Event::Copied(editor.copied())),
+            Command::Do(act) => {
+                editor.act(&act);
+                modified = !matches!(act, Act::MarkAll | Act::PickRow(_) | Act::PickColumn(_) | Act::GoTo(_) | Act::Next(_));
+                let told = editor.told();
+                // When something could not be done on a slide, it says why.
+                say = if sort == Sort::Slides && !told.spoken.is_empty() { told.spoken } else { done(&act, &told) };
+            }
             Command::Part(part) => {
-                document.set_part(part);
-                self.reshaped = true;
-                self.stale = Some(Instant::now());
-            }
-            Command::MovePart(to) => {
-                document.move_part(document.part(), to);
-                self.reshaped = true;
-                self.stale = Some(Instant::now());
+                editor.show_part(part.max(0) as usize);
+                say = editor.told().spoken;
             }
             Command::Find(words) => {
-                let words = serde_json::to_string(&words).unwrap_or_default();
-                document.command(
-                    ".uno:ExecuteSearch",
-                    &format!(r#"{{"SearchItem.SearchString":{{"type":"string","value":{words}}},"SearchItem.Backward":{{"type":"boolean","value":"false"}},"SearchItem.Command":{{"type":"long","value":"0"}}}}"#),
-                );
+                if !editor.find(&words) {
+                    return tell(&Event::NotFound);
+                }
+                let told = editor.told();
+                say = format!("Found. {}", place(&told, sort));
+            }
+            Command::PutRight(wrong, right) => {
+                editor.put_right(&wrong, &right);
+                modified = true;
+            }
+            Command::Where => {
+                let marked = editor.marked_words();
+                let told = editor.told();
+                let here = editor.whereabouts();
+                say = if marked.trim().is_empty() { if here.is_empty() { place(&told, sort) } else { here } } else { format!("Marked: {marked}") };
+                if sort == Sort::Words {
+                    say = format!("{say}. Page {} of {}.", told.page.0, told.page.1);
+                }
             }
             Command::Save(path) => {
-                let ok = !self.modified && path.exists() || save(document, &path);
+                // Only looking at an older one makes no new file.
+                let same = !self.modified && (path.exists() || self.older);
+                self.older &= same;
+                let ok = same || editor.bytes().is_some_and(|bytes| swap_in(&path, &bytes));
+                self.modified &= !ok;
                 tell(&Event::Saved { path, ok });
-                if ok && *sort != Sort::Slides {
-                    tell(&Event::Words(self.words()));
+                if ok {
+                    tell(&Event::Words(editor.words().chars().take(60_000).collect()));
                 }
+                return;
             }
             Command::SavePdf(path) => {
-                let ok = document.save(&path, "pdf");
-                tell(&Event::PdfSaved { path, ok });
+                let ok = editor.print().is_some_and(|bytes| swap_in(&path, &bytes));
+                return tell(&Event::PdfSaved { path, ok });
             }
-            _ => {}
+            Command::Open(_) | Command::New(_) | Command::Show { .. } | Command::Taken => return,
         }
-        // Moving about in slides and sheets can change which one is shown.
-        if *sort != Sort::Words {
-            self.reshaped = true;
-        }
-    }
-
-    /// The start of what the document says, for reading by the assistant when
-    /// the user allows it.
-    fn words(&self) -> String {
-        let Some((document, sort)) = &self.open else { return String::new() };
-        let kind = if *sort == Sort::Sheet { "csv" } else { "txt" };
-        let path = self.profile.join("words");
-        document.save(&path, kind);
-        let words = std::fs::read(&path).unwrap_or_default();
-        let _ = std::fs::remove_file(&path);
-        String::from_utf8_lossy(&words).trim_start_matches('\u{feff}').chars().take(12_000).collect()
-    }
-
-    fn engine(&mut self, kind: i32, words: &str) {
-        match kind {
-            0 => {
-                self.stale.get_or_insert_with(Instant::now);
-            }
-            1 => tell(&Event::Cursor(places(words).first().copied())),
-            2 => tell(&Event::Selected(places(words))),
-            5 if words == "false" => tell(&Event::Cursor(None)),
-            6 => tell(&Event::Object(places(words).first().copied())),
-            7 => tell(&Event::Link(words.to_owned())),
-            8 => {
-                let Some((name, value)) = words.strip_prefix(".uno:").and_then(|words| words.split_once('=')) else { return };
-                if name == "ModifiedStatus" {
-                    self.modified |= value == "true";
-                }
-                const WANTED: [&str; 17] = [
-                    "Bold", "Italic", "Underline", "LeftPara", "CenterPara", "RightPara", "JustifyPara", "DefaultBullet", "DefaultNumbering", "FontHeight", "CharFontName", "StyleApply", "Undo", "Redo",
-                    "ModifiedStatus", "AlignLeft", "AlignHorizontalCenter",
-                ];
-                if WANTED.contains(&name) {
-                    tell(&Event::Now { name: name.into(), value: value.into() });
-                }
-            }
-            12 => tell(&Event::NotFound),
-            13 | 14 | 50 => {
-                self.reshaped = true;
-                self.stale.get_or_insert_with(Instant::now);
-            }
-            17 | 19 | 34 => {
-                match kind {
-                    17 => self.cell.0 = places(words).first().copied(),
-                    19 => self.cell.2 = words.to_owned(),
-                    _ => self.cell.1 = words.to_owned(),
-                }
-                let (place, name, holds) = self.cell.clone();
-                tell(&Event::Cell { place, name, holds });
-            }
-            36 => {
-                let window: serde_json::Value = serde_json::from_str(words).unwrap_or_default();
-                let id = window["id"].as_str().and_then(|id| id.parse().ok()).or(window["id"].as_u64().map(|id| id as u32));
-                if let (Some((document, _)), Some(id), Some("created"), Some("dialog")) = (&self.open, id, window["action"].as_str(), window["type"].as_str()) {
-                    document.close_window(id);
-                }
-            }
-            62 | 63 => {
-                let line: serde_json::Value = serde_json::from_str(words).unwrap_or_default();
-                if let Some(words) = line["content"].as_str() {
-                    words.clone_into(&mut self.line);
-                }
-                let at = line["position"].as_str().and_then(|at| at.parse().ok()).unwrap_or(0);
-                tell(&Event::Line { text: self.line.clone(), at });
-            }
-            _ => {}
+        self.modified |= modified;
+        self.changed(false);
+        if !say.trim().is_empty() {
+            tell(&Event::Say(say));
         }
     }
 
-    fn tell_shape(&mut self) {
-        let Some((document, sort)) = self.open.as_ref().filter(|_| std::mem::take(&mut self.reshaped)) else { return };
-        let (width, height) = document.size();
-        let (parts, part) = if *sort == Sort::Words { (Vec::new(), 0) } else { (document.parts(), document.part()) };
-        let pages = if *sort == Sort::Words { places(&document.pages()) } else { Vec::new() };
-        if *sort == Sort::Sheet {
-            let heads = document.values(".uno:SheetGeometryData?columns=true&rows=true&sizes=true&hidden=false&filtered=false&groups=false");
-            if heads != self.heads {
-                let known: serde_json::Value = serde_json::from_str(&heads).unwrap_or_default();
-                let sizes = |of: &str| runs(known[of]["sizes"].as_str().unwrap_or_default());
-                tell(&Event::Heads { columns: sizes("columns"), rows: sizes("rows") });
-                self.heads = heads;
+    /// Tells the screen everything that is different now.
+    fn changed(&mut self, all: bool) {
+        let Some((editor, sort)) = &self.open else { return };
+        self.stale.get_or_insert_with(Instant::now);
+        let told = editor.told();
+        let size = editor.size();
+        let old = std::mem::replace(&mut self.told, told);
+        let new = &self.told;
+        if all || size != self.size || old.parts != new.parts || old.part != new.part {
+            tell(&Event::Shape { width: (size.0 * 20.0) as i64, height: (size.1 * 20.0) as i64, parts: new.parts.clone(), part: new.part as i32 });
+            self.size = size;
+        }
+        if *sort == Sort::Sheet && (all || old.columns != new.columns || old.rows != new.rows) {
+            let sizes = |runs: &[(f64, u32)]| runs.iter().map(|(size, last)| ((size * 20.0).round() as i64, i64::from(*last))).collect();
+            tell(&Event::Heads { columns: sizes(&new.columns), rows: sizes(&new.rows) });
+        }
+        if all || old.cursor != new.cursor {
+            tell(&Event::Cursor(new.cursor.map(twips)));
+        }
+        if all || old.marked != new.marked {
+            tell(&Event::Selected(new.marked.iter().copied().map(twips).collect()));
+        }
+        if all || old.object != new.object {
+            tell(&Event::Object(new.object.map(twips)));
+        }
+        if (all || old.cell != new.cell)
+            && let Some((area, name, holds)) = &new.cell {
+                tell(&Event::Cell { place: Some(twips(*area)), name: name.clone(), holds: holds.clone() });
             }
+        if all || old.now != new.now {
+            tell(&Event::Now(new.now.clone()));
         }
-        let shape = Event::Shape { width, height, parts, part, pages };
-        if self.shape.as_ref() != Some(&shape) {
-            tell(&shape);
-            self.shape = Some(shape);
+        if all || old.page != new.page {
+            tell(&Event::Page(new.page.0, new.page.1));
         }
+        // Always, because the screen waits for it after something was typed.
+        tell(&Event::Line { text: new.line.clone(), at: new.at });
     }
 
     fn draw(&mut self) {
         self.stale = None;
-        self.tell_shape();
-        let (Some((document, _)), Some((width, height, left, up, scale))) = (&self.open, self.view) else { return };
+        let (Some((editor, _)), Some((width, height, left, up, scale)), Some(canvas)) = (&self.open, self.view, &self.canvas) else { return };
+        let area = [left as f64 / 20.0, up as f64 / 20.0, f64::from(width) * scale / 20.0, f64::from(height) * scale / 20.0];
+        let Some(mut screen) = Screen::new(width, height, area[0], area[1], 20.0 / scale, crate::canvas::WHITE) else { return };
+        editor.paint(&mut screen, area);
+        let picture = screen.pixmap.take();
         let line = width as usize * 4;
-        let mut picture = vec![255; line * height as usize];
-        let area = [left as i32, up as i32, (f64::from(width) * scale).round() as i32, (f64::from(height) * scale).round() as i32];
-        document.paint(&mut picture, [width as i32, height as i32], area);
-        let blue_first = document.is_blue_first();
-        for pixel in picture.as_chunks_mut::<4>().0.iter_mut().filter(|_| blue_first) {
-            pixel.swap(0, 2);
-        }
         let whole = self.drawn.1 != (width, height);
         let (top, bottom) = if whole {
             (0, height as usize)
@@ -462,7 +308,7 @@ impl Engine {
             let top = (0..height as usize).find(differs).unwrap_or(0);
             (top, (top..height as usize).rfind(differs).map_or(top, |last| last + 1))
         };
-        if write_at(&self.canvas, &picture[top * line..bottom * line], (top * line) as u64) {
+        if write_at(canvas, &picture[top * line..bottom * line], (top * line) as u64) {
             self.drawn = (picture, (width, height));
             self.waiting = true;
             tell(&Event::Frame { top: top as u32, bottom: bottom as u32, width, height, left, up, scale, whole });
@@ -470,23 +316,185 @@ impl Engine {
     }
 }
 
-/// Written beside the real one first, so that a fault or a full disk never
-/// leaves half a document.
-fn save(document: &Document, path: &Path) -> bool {
-    let (Some(folder), Some(ending)) = (path.parent(), path.extension().and_then(|ending| ending.to_str())) else { return false };
-    let ending = ending.to_ascii_lowercase();
-    let part = folder.join(format!(".companion-saving-{}.{ending}", std::process::id()));
-    // A lock left behind by a full disk would stop every later try.
-    let lock = folder.join(format!(".~lock..companion-saving-{}.{ending}#", std::process::id()));
-    let _ = std::fs::remove_file(&lock);
-    let ok = document.save(&part, &ending) && part.metadata().is_ok_and(|about| about.len() > 0);
-    if ok && let Ok(before) = path.metadata() {
-        let _ = std::fs::set_permissions(&part, before.permissions());
+/// Does what a key is for. Returns whether something changed, and what to say.
+fn press_key(editor: &mut dyn Editor, sort: Sort, key: &Key, before: &Told) -> Option<(bool, String)> {
+    let to = match key.name.as_str() {
+        "Left" if key.ctrl => Move::WordLeft,
+        "Right" if key.ctrl => Move::WordRight,
+        "Up" if key.ctrl => Move::ParaUp,
+        "Down" if key.ctrl => Move::ParaDown,
+        "Left" => Move::Left,
+        "Right" => Move::Right,
+        "Up" => Move::Up,
+        "Down" => Move::Down,
+        "Home" if key.ctrl => Move::Start,
+        "End" if key.ctrl => Move::End,
+        "Home" => Move::LineStart,
+        "End" => Move::LineEnd,
+        "Page_Up" | "Prior" => Move::PageUp,
+        "Page_Down" | "Next" => Move::PageDown,
+        "Return" => {
+            editor.enter(key.shift);
+            let told = editor.told();
+            return Some((true, if sort == Sort::Sheet || !told.spoken.is_empty() { told.spoken } else { "New line".into() }));
+        }
+        "BackSpace" | "Delete" => {
+            let gone = taken(before, key.name == "BackSpace", key.ctrl);
+            editor.erase(key.name == "BackSpace", key.ctrl);
+            let said = editor.told().spoken;
+            return Some((true, if sort == Sort::Sheet || said.is_empty() { gone } else { said }));
+        }
+        "Tab" => {
+            let changed = editor.tab(key.shift);
+            let told = editor.told();
+            return Some((changed, if told.spoken.is_empty() && told.now.table.is_none() { String::new() } else { place(&told, sort) }));
+        }
+        "Escape" => {
+            editor.escape();
+            return Some((false, editor.told().spoken));
+        }
+        _ => return None,
+    };
+    let was = if key.shift { editor.marked_words() } else { String::new() };
+    editor.go(to, key.shift);
+    let told = editor.told();
+    // An arrow key moves what is chosen on a slide.
+    if sort == Sort::Slides && (before.object.is_some() || !told.spoken.is_empty()) {
+        return Some((before.object.is_some() && before.object != told.object && before.page == told.page, told.spoken));
     }
-    if ok && std::fs::rename(&part, path).is_ok() {
-        return true;
+    if key.shift && sort != Sort::Sheet {
+        let now = editor.marked_words();
+        // Only what is new, so that a long part is not read again each time.
+        let words = now.strip_prefix(&was).or_else(|| now.strip_suffix(&was)).filter(|words| !words.is_empty()).map(str::to_owned);
+        return Some((false, match words {
+            Some(words) => format!("{} marked", letter_name(&words)),
+            None if now.is_empty() => "Nothing marked".into(),
+            None => "Marked less".into(),
+        }));
     }
-    let _ = std::fs::remove_file(part);
-    let _ = std::fs::remove_file(lock);
-    false
+    let letters: Vec<char> = told.line.chars().collect();
+    let say = match to {
+        _ if !told.spoken.is_empty() => told.spoken,
+        Move::Left | Move::Right | Move::LineStart | Move::LineEnd if told.line == before.line => letters.get(told.at).map_or_else(|| "End of the line".into(), |letter| letter_name(&letter.to_string())),
+        Move::WordLeft | Move::WordRight if told.line == before.line => {
+            let word: String = letters[told.at.min(letters.len())..].iter().take_while(|letter| !letter.is_whitespace()).collect();
+            if word.is_empty() { "End of the line".into() } else { word }
+        }
+        _ => place(&told, sort),
+    };
+    Some((false, say))
+}
+
+/// What Backspace or Delete takes away.
+fn taken(told: &Told, before: bool, word: bool) -> String {
+    if !told.marked.is_empty() || told.object.is_some() || word {
+        return "Taken out".into();
+    }
+    let letters: Vec<char> = told.line.chars().collect();
+    let gone = if before { told.at.checked_sub(1).and_then(|at| letters.get(at)) } else { letters.get(told.at) };
+    gone.map_or_else(String::new, |letter| format!("{} taken out", letter_name(&letter.to_string())))
+}
+
+/// A letter as it is said, when it is alone.
+fn letter_name(words: &str) -> String {
+    let mut letters = words.chars();
+    let (Some(letter), None) = (letters.next(), letters.next()) else { return words.into() };
+    match letter {
+        ' ' | '\u{a0}' => "Space".into(),
+        '\t' => "Tab".into(),
+        '\n' | '\u{c}' => "New line".into(),
+        '.' => "Full stop".into(),
+        ',' => "Comma".into(),
+        ':' => "Colon".into(),
+        ';' => "Semicolon".into(),
+        '!' => "Exclamation mark".into(),
+        '?' => "Question mark".into(),
+        '\'' | '’' | '‘' => "Apostrophe".into(),
+        '"' | '“' | '”' => "Quote".into(),
+        '-' | '–' | '—' => "Dash".into(),
+        '(' => "Open bracket".into(),
+        ')' => "Close bracket".into(),
+        '/' => "Slash".into(),
+        letter if letter.is_uppercase() => format!("Capital {letter}"),
+        letter => letter.into(),
+    }
+}
+
+/// Where the cursor is, for somebody who can't see it.
+fn place(told: &Told, sort: Sort) -> String {
+    if !told.spoken.is_empty() || sort == Sort::Sheet {
+        return told.spoken.clone();
+    }
+    let mut say = String::new();
+    if let Some((row, column, rows, columns)) = told.now.table {
+        say = format!("Table, row {row} of {rows}, column {column} of {columns}. ");
+    }
+    match told.now.heading {
+        0 => {}
+        1 => say.push_str("Heading. "),
+        level => say.push_str(&format!("Heading {level}. ")),
+    }
+    match told.now.label.as_str() {
+        "" => {}
+        label if label.chars().any(char::is_alphanumeric) => say.push_str(&format!("{label} ")),
+        _ => say.push_str("Dot. "),
+    }
+    say.push_str(if told.line.trim().is_empty() { "Empty line" } else { &told.line });
+    say
+}
+
+/// What a button has done, so that it is certain without looking.
+fn done(act: &Act, told: &Told) -> String {
+    let on = |name: &str, on: bool| format!("{name} {}", if on { "on" } else { "off" });
+    match act {
+        Act::Bold => on("Bold", told.now.bold),
+        Act::Italic => on("Italic", told.now.italic),
+        Act::Underline => on("Underline", told.now.underline),
+        Act::Undo => "Undone".into(),
+        Act::Redo => "Done again".into(),
+        Act::MarkAll => "Everything is marked".into(),
+        _ if !told.spoken.is_empty() => told.spoken.clone(),
+        Act::Size(size) => format!("Letters of size {size}"),
+        Act::Font(_) => "The letters are different now".into(),
+        Act::Colour(_) | Act::Behind(_) => "The colour is different now".into(),
+        Act::Side(side) => match side {
+            Side::Left => "At the left",
+            Side::Middle => "In the middle",
+            Side::Right => "At the right",
+        }
+        .into(),
+        Act::List(list) => match list {
+            List::None => "No list",
+            List::Dots => "A list with dots",
+            List::Numbers => "A list with numbers",
+        }
+        .into(),
+        Act::Apart(_) => "The lines are moved".into(),
+        Act::Writing(writing) => match writing {
+            Writing::Title => "A title",
+            Writing::Heading => "A heading",
+            Writing::Ordinary => "Ordinary writing",
+        }
+        .into(),
+        Act::NewPage => "A new page".into(),
+        Act::LineAcross => "A line across the page".into(),
+        Act::PictureSize(by) => if *by > 1.0 { "Larger" } else { "Smaller" }.into(),
+        Act::TakeTable => "The table is taken out".into(),
+        Act::TakeRow => format!("The row is taken out. {}", place(told, Sort::Words)),
+        Act::TakeColumn => format!("The column is taken out. {}", place(told, Sort::Words)),
+        Act::RowAbove | Act::RowBelow => format!("A new row. {}", place(told, Sort::Words)),
+        Act::ColumnBefore | Act::ColumnAfter => format!("A new column. {}", place(told, Sort::Words)),
+        Act::Table { across, down } => format!("A table with {across} across and {down} down. Press Tab to go to the next box."),
+        _ => told.spoken.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letters_have_names_when_they_are_alone() {
+        assert_eq!((letter_name("a"), letter_name("B"), letter_name(" "), letter_name("two words")), ("a".into(), "Capital B".into(), "Space".into(), "two words".into()));
+    }
 }

@@ -3304,7 +3304,7 @@ fn pictures_fill_the_screen_and_follow_one_another() {
     assert!(h.query_all_by_label_contains("600 by 400 points").next().is_some());
 }
 
-/// Waits for LibreOffice's engine, which is another program.
+/// Waits for the document engine, which is another program.
 fn until(h: &mut Harness<'_, App>, what: &str, done: impl Fn(&App) -> bool) {
     let start = std::time::Instant::now();
     while !done(h.state()) {
@@ -3330,7 +3330,7 @@ fn with_engine(computer: &Computer) -> Option<Harness<'static, App>> {
     if h.state().desk.is_possible() {
         return Some(h);
     }
-    eprintln!("LibreOffice is not here, so this was not tested");
+    eprintln!("companion-office has not been built, so this was not tested");
     None
 }
 
@@ -3408,7 +3408,7 @@ fn a_document_is_written_changed_and_put_back() {
     h.state_mut().open_item(&item, &ctx);
     until(&mut h, "opened again", |app| app.desk.work.as_ref().is_some_and(|work| work.opened) && app.desk.picture.is_some());
     rest(&mut h, 300);
-    assert!(!h.state().desk.work.as_ref().unwrap().can("Undo"));
+    assert!(!h.state().desk.work.as_ref().unwrap().now.undo);
     rest(&mut h, 2300);
     assert_eq!(fs::read(&path).unwrap(), before, "only looking at it changes nothing");
     types(&mut h, "Oops ");
@@ -3439,17 +3439,97 @@ fn a_spreadsheet_adds_up() {
     rest(&mut h, 300);
     press(&mut h, "Column B");
     rest(&mut h, 200);
+    press(&mut h, "Numbers…");
     press(&mut h, "Pounds £");
     rest(&mut h, 600);
     keep(&mut h, "Work-Sheet");
     let path = saved(&mut h);
-    until(&mut h, "the sum", |app| app.desk.work.as_ref().is_some_and(|work| work.words.contains("Total,111.5")));
+    until(&mut h, "the sum", |app| app.desk.work.as_ref().is_some_and(|work| work.words.contains("Total, £111.50")));
     assert!(path.extension().is_some_and(|ending| ending == "xlsx") && path.to_string_lossy().contains("My spreadsheet"));
-    for sheet in ["Rows…", "Numbers…", "Letters…"] {
+    for sheet in ["Rows…", "Work out…", "Numbers…", "Letters…"] {
         press(&mut h, sheet);
         keep(&mut h, &format!("Work-Sheet-{}", sheet.trim_end_matches('…')));
         press(&mut h, "Close");
     }
+}
+
+/// Opens a file as somebody would, and waits until it can be seen.
+fn opens(h: &mut Harness<'_, App>, path: &std::path::Path) {
+    let ctx = h.ctx.clone();
+    assert!(h.state_mut().work_on(path, &ctx));
+    until(h, "opened", |app| app.desk.work.as_ref().is_some_and(|work| work.opened) && app.desk.picture.is_some());
+    rest(h, 300);
+}
+
+#[test]
+fn an_older_document_is_saved_as_a_new_one_and_never_touched() {
+    let computer = Computer::new(ready());
+    let Some(mut h) = with_engine(&computer) else { return };
+    let folder = h.state().folders.documents.clone().unwrap();
+    fs::create_dir_all(&folder).unwrap();
+    let old = folder.join("Letter to Ann.rtf");
+    let words = br"{\rtf1\ansi Dear Ann,\par See you \b soon\b0 .\par}";
+    fs::write(&old, words).unwrap();
+    opens(&mut h, &old);
+    assert!(h.state().caption().contains("older kind"), "{}", h.state().caption());
+    // A key that changes nothing makes no new file.
+    h.key_press(egui::Key::ArrowDown);
+    h.state_mut().desk.work.as_mut().unwrap().touched();
+    rest(&mut h, 2600);
+    let new = folder.join("Letter to Ann.docx");
+    assert!(!new.exists() && h.state().desk.work.as_ref().unwrap().path.ends_with("Letter to Ann.rtf"));
+    types(&mut h, "Really: ");
+    until(&mut h, "saved as a new one", |app| app.desk.work.as_ref().is_some_and(|work| !work.saving && work.changed.is_none() && work.words.contains("Really")));
+    assert!(new.exists() && h.state().desk.work.as_ref().unwrap().path.ends_with("Letter to Ann.docx"));
+    assert_eq!(fs::read(&old).unwrap(), words);
+    press(&mut h, "Finish");
+    until(&mut h, "both are listed", |app| app.files.iter().filter(|item| item.name.starts_with("Letter to Ann")).count() == 2);
+}
+
+#[test]
+fn everything_in_a_document_is_said_for_somebody_who_cannot_see_it() {
+    let computer = Computer::new(Settings { needs: companion_core::settings::Needs { point_to_hear: true, ..Default::default() }, ..ready() });
+    let Some(mut h) = with_engine(&computer) else { return };
+    let said = |app: &App| app.desk.work.as_ref().map(|work| work.said.clone()).unwrap_or_default();
+    let keys = |h: &mut Harness<'_, App>, modifiers: egui::Modifiers, key: egui::Key| {
+        h.key_press_modifiers(modifiers, key);
+        rest(h, 250);
+    };
+    begin(&mut h, companion_core::office::Sort::Words, "Heard");
+    types(&mut h, "Milk ");
+    assert_eq!(said(h.state()), "Milk");
+    types(&mut h, "and tea");
+    keys(&mut h, egui::Modifiers::CTRL, egui::Key::B);
+    assert_eq!(said(h.state()), "Bold on");
+    assert_eq!(h.state().caption(), "Bold on");
+    keys(&mut h, egui::Modifiers::NONE, egui::Key::Home);
+    assert_eq!(said(h.state()), "Capital M");
+    keys(&mut h, egui::Modifiers::NONE, egui::Key::F9);
+    assert_eq!(said(h.state()), "Milk and tea. Page 1 of 1.");
+    // The buttons are reached without the mouse, and the page again after them.
+    keys(&mut h, egui::Modifiers::CTRL, egui::Key::Tab);
+    assert!(!h.get_by_label("Your document").is_focused());
+    let node = h.get_by_label("Your document").accesskit_node().value();
+    assert_eq!(node.as_deref(), Some("Milk and tea. Page 1 of 1."));
+    press(&mut h, "Finish");
+
+    begin(&mut h, companion_core::office::Sort::Sheet, "Sums");
+    types(&mut h, "12");
+    keys(&mut h, egui::Modifiers::NONE, egui::Key::Enter);
+    types(&mut h, "30");
+    keys(&mut h, egui::Modifiers::NONE, egui::Key::Enter);
+    press(&mut h, "Add up");
+    rest(&mut h, 300);
+    assert!(said(h.state()).contains("42"), "{}", said(h.state()));
+    keys(&mut h, egui::Modifiers::NONE, egui::Key::ArrowUp);
+    // Changed in the box above, and back to the page.
+    keys(&mut h, egui::Modifiers::NONE, egui::Key::F2);
+    h.event(egui::Event::Text("0".into()));
+    h.run_steps(2);
+    keys(&mut h, egui::Modifiers::NONE, egui::Key::Enter);
+    rest(&mut h, 300);
+    let path = saved(&mut h);
+    assert!(path.exists() && h.state().desk.work.as_ref().unwrap().words.contains("312"), "{}", h.state().desk.work.as_ref().unwrap().words);
 }
 
 #[test]
@@ -3457,20 +3537,11 @@ fn slides_are_made_and_shown() {
     let computer = Computer::new(ready());
     let Some(mut h) = with_engine(&computer) else { return };
     begin(&mut h, companion_core::office::Sort::Slides, "Holiday");
-    let at = h.get_by_label("Your document").rect();
-    let title = at.min + egui::vec2(at.width() * 0.5, at.height() * 0.12);
-    for _ in 0..2 {
-        for pressed in [true, false] {
-            h.event(egui::Event::PointerMoved(title));
-            h.event(egui::Event::PointerButton { pos: title, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
-            h.run_steps(1);
-        }
-    }
-    rest(&mut h, 400);
     types(&mut h, "Our holiday");
     press(&mut h, "New slide");
     until(&mut h, "two slides", |app| app.desk.work.as_ref().is_some_and(|work| work.parts.len() == 2));
-    press(&mut h, "Picture…");
+    press(&mut h, "Add…");
+    press(&mut h, "A picture");
     rest(&mut h, 300);
     keep(&mut h, "Work-Picture");
     press(&mut h, "Beach");

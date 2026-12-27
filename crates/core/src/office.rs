@@ -1,5 +1,5 @@
 //! What the screen and the document engine say to each other. The engine is a
-//! separate program that runs LibreOffice out of sight, so a fault in a document
+//! part of Companion that runs as a program of its own, so a fault in a document
 //! can never take the desktop down. Each message is one line of JSON over a
 //! private pipe. Places in a document are in twips: 1440 to an inch.
 
@@ -26,6 +26,12 @@ impl Sort {
         })
     }
 
+    /// Whether this file can be written over. An older kind is opened and saved as
+    /// a new one beside it, so that nothing in it is lost.
+    pub fn can_keep(path: &Path) -> bool {
+        path.extension().and_then(|ending| ending.to_str()).is_some_and(|ending| ["docx", "xlsx", "pptx"].contains(&ending.to_ascii_lowercase().as_str()))
+    }
+
     /// New ones are saved so that everybody's computer can open them.
     pub fn ending(self) -> &'static str {
         match self {
@@ -36,33 +42,162 @@ impl Sort {
     }
 }
 
-/// LibreOffice's own folder, if it has the part that other programs can use.
-#[cfg(not(windows))]
-pub fn installed() -> Option<PathBuf> {
-    let places = ["/usr/lib64/libreoffice/program", "/usr/lib/libreoffice/program", "/opt/libreoffice/program"];
-    places.into_iter().map(PathBuf::from).find(|folder| library(folder).is_some())
-}
-
-/// The one that belongs to the whole computer, or else Companion's own copy.
-#[cfg(windows)]
-pub fn installed() -> Option<PathBuf> {
-    let whole = std::env::var_os("ProgramFiles").map(|folder| Path::new(&folder).join("LibreOffice"));
-    whole.into_iter().chain(own_folder()).map(|folder| folder.join("program")).find(|folder| library(folder).is_some())
-}
-
-/// Where Companion keeps a copy of LibreOffice that nobody had to install.
-#[cfg(windows)]
-pub fn own_folder() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|folder| Path::new(&folder).join("CompanionDesktop").join("office"))
-}
-
-pub fn library(folder: &Path) -> Option<PathBuf> {
-    let names = if cfg!(windows) { ["mergedlo.dll", "sofficeapp.dll"] } else { ["libmergedlo.so", "libsofficeapp.so"] };
-    names.iter().map(|name| folder.join(name)).find(|path| path.is_file())
-}
-
 /// Left, top, width and height, in twips.
 pub type Place = [i64; 4];
+
+/// Something that a button does to a document.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub enum Act {
+    Undo,
+    Redo,
+    MarkAll,
+    Bold,
+    Italic,
+    Underline,
+    /// In points.
+    Size(f64),
+    Font(String),
+    Colour([u8; 3]),
+    Side(Side),
+    List(List),
+    /// How far apart lines are. 1 is close.
+    Apart(f64),
+    Writing(Writing),
+    NewPage,
+    LineAcross,
+    Table { across: usize, down: usize },
+    TakeTable,
+    /// Makes the picture that is marked larger or smaller.
+    PictureSize(f64),
+    // For a table in a letter as well as for a spreadsheet.
+    RowAbove,
+    RowBelow,
+    ColumnBefore,
+    ColumnAfter,
+    TakeRow,
+    TakeColumn,
+    /// Puts in the answer from the numbers above, or those that are marked.
+    Sum(Sum),
+    Show(Show),
+    Behind([u8; 3]),
+    Sort { up: bool },
+    FitColumn,
+    /// Fills the marked boxes with what is in the first of them.
+    CopyDown,
+    Wider(bool),
+    NewSheet(String),
+    NameSheet(String),
+    TakeSheet,
+    PickRow(u32),
+    PickColumn(u32),
+    /// Goes to a box by its name, such as B7.
+    GoTo(String),
+    /// Puts this in the box that is being used.
+    PutIn(String),
+    NewSlide,
+    Layout(Layout),
+    CopySlide,
+    TakeSlide,
+    /// Moves the slide that is shown: -1 is one nearer to the start.
+    MoveSlide(i32),
+    /// A new box of words on a slide.
+    NewBox,
+    /// Goes to the next thing on a slide, or the one before.
+    Next(bool),
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Side {
+    #[default]
+    Left,
+    Middle,
+    Right,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum List {
+    #[default]
+    None,
+    Dots,
+    Numbers,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Writing {
+    Title,
+    Heading,
+    #[default]
+    Ordinary,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sum {
+    Total,
+    Average,
+    Largest,
+    Smallest,
+    Count,
+}
+
+/// How the numbers in a spreadsheet are shown.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Show {
+    Ordinary,
+    Pounds,
+    Percent,
+    Date,
+    TwoPlaces,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Layout {
+    /// A large title, as on the first slide.
+    Opening,
+    Words,
+    TwoLists,
+    Title,
+    Nothing,
+}
+
+/// Where the keyboard goes to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Move {
+    Left,
+    Right,
+    WordLeft,
+    WordRight,
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    LineStart,
+    LineEnd,
+    Start,
+    End,
+    ParaUp,
+    ParaDown,
+}
+
+/// How the writing is where the cursor is.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+pub struct Now {
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub size: f64,
+    pub font: String,
+    pub side: Side,
+    pub list: List,
+    /// The number or the dot in front of this line.
+    pub label: String,
+    pub writing: Writing,
+    /// How important a heading it is, or 0.
+    pub heading: u8,
+    /// The row and the column in a table, and how many it has of each.
+    pub table: Option<(usize, usize, usize, usize)>,
+    pub undo: bool,
+    pub redo: bool,
+}
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub enum Command {
@@ -81,14 +216,15 @@ pub enum Command {
     Picture(PathBuf),
     /// Tells the screen what is selected, to be copied.
     Copy,
-    /// One of the engine's own commands, with what it needs as JSON.
-    Do(String, String),
+    Do(Act),
     /// Goes to another sheet or slide.
     Part(i32),
-    /// Puts the slide that is shown at another place.
-    MovePart(i32),
     /// Finds the next place with these words.
     Find(String),
+    /// Puts a word right everywhere: how it is written now, and how it should be.
+    PutRight(String, String),
+    /// Reads out what is marked, or else where the cursor is.
+    Where,
     Save(PathBuf),
     SavePdf(PathBuf),
 }
@@ -103,7 +239,9 @@ pub enum Event {
     /// These rows of the picture have changed in the shared file.
     Frame { top: u32, bottom: u32, width: u32, height: u32, left: i64, up: i64, scale: f64, whole: bool },
     /// How large it all is, and its sheets or slides.
-    Shape { width: i64, height: i64, parts: Vec<String>, part: i32, pages: Vec<Place> },
+    Shape { width: i64, height: i64, parts: Vec<String>, part: i32 },
+    /// Which page the cursor is on, and how many there are.
+    Page(usize, usize),
     /// Where typing goes, or nothing while it is hidden.
     Cursor(Option<Place>),
     Selected(Vec<Place>),
@@ -111,8 +249,10 @@ pub enum Event {
     Cell { place: Option<Place>, name: String, holds: String },
     /// A picture or a frame that is selected.
     Object(Option<Place>),
-    /// Whether something is on now, such as "Bold", or what it is.
-    Now { name: String, value: String },
+    /// How it is where the cursor is.
+    Now(Now),
+    /// What a person who can't see the screen has to be told.
+    Say(String),
     /// The paragraph being typed in, and how many letters are before the cursor.
     Line { text: String, at: usize },
     /// The start of all that it says, after it has been saved.
@@ -136,6 +276,7 @@ mod tests {
         assert_eq!(Sort::of(Path::new("/a/Letter.DOCX")), Some(Sort::Words));
         assert_eq!(Sort::of(Path::new("/a/Budget.xls")), Some(Sort::Sheet));
         assert!(["a.pdf", "a.csv", "a.docm", "a"].iter().all(|name| Sort::of(Path::new(name)).is_none()));
+        assert!(Sort::can_keep(Path::new("a.DOCX")) && !Sort::can_keep(Path::new("a.doc")));
         for sort in [Sort::Words, Sort::Sheet, Sort::Slides] {
             assert_eq!(Sort::of(Path::new(&format!("a.{}", sort.ending()))), Some(sort));
         }

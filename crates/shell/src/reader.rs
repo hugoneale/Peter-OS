@@ -11,7 +11,6 @@ use crate::{
 };
 use companion_core::{activity::Task, settings::Tint};
 use companion_paper::{Paragraph, Pdf, Source, Trouble, dark, stronger};
-use companion_platform as platform;
 use eframe::egui::{
     self, Align, Color32, ColorImage, Context, Frame, Margin, Rect, RichText, Role, ScrollArea, Sense, Stroke, TextureHandle, TextureOptions,
     Ui, WidgetInfo, vec2,
@@ -87,7 +86,7 @@ fn load(path: &Path, password: Option<&str>, scratch: &Path) -> Result<(Kind, Ve
             Ok((Kind::Pdf(Arc::new(pdf)), Vec::new()))
         }
         "doc" | "docx" | "odt" | "rtf" | "xls" | "xlsx" | "ods" | "ppt" | "pptx" | "odp" => {
-            let made = platform::to_pdf(path, scratch).ok_or(Trouble::Broken)?;
+            let made = crate::office::pages(path, scratch).ok_or(Trouble::Broken)?;
             Ok((Kind::Pdf(Arc::new(Pdf::open(&made)?)), Vec::new()))
         }
         _ => Ok((Kind::Picture, Vec::new())),
@@ -290,7 +289,7 @@ fn is_picture(path: &Path) -> bool {
 pub fn can_show(path: &Path) -> bool {
     match ending(path).as_str() {
         "pdf" | "txt" | "csv" => true,
-        "doc" | "docx" | "odt" | "rtf" | "xls" | "xlsx" | "ods" | "ppt" | "pptx" | "odp" => platform::can_make_pdf(),
+        "doc" | "docx" | "odt" | "rtf" | "xls" | "xlsx" | "ods" | "ppt" | "pptx" | "odp" => crate::parts::part(crate::parts::Part::Office).is_some(),
         _ => is_picture(path),
     }
 }
