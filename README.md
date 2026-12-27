@@ -417,8 +417,9 @@ make a large print copy.
   files are in it, switches one off, or adds another.
 - The list is kept in secret code between starts, so files are there at once. After
   that only folders where something changed are looked in again.
-- Pictures that OneDrive only keeps online show the small version that Windows has.
-  Opening one downloads it.
+- Pictures that OneDrive only keeps online show the small version if Windows gives
+  one, and otherwise their name and "Kept online". On the one computer this was tried
+  on, Windows gave none. Opening one downloads it.
 - It does not run as an administrator, and does not need to. Files that belong to
   somebody else's Windows account stay private to them.
 The kinds are down the side, each with how many there are: everything, documents,

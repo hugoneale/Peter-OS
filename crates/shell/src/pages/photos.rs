@@ -559,8 +559,13 @@ impl App {
                 egui::Image::new(texture).uv(widgets::crop(texture.resolution_vec2(), rect.size())).corner_radius(10).paint_at(ui, rect);
             }
             state => {
-                let text = if matches!(state, Picture::Loading) { "Loading…" } else { &item.name };
-                let words = ui.painter().layout(text.to_owned(), look.text(18.0), look.on_dark, size.x - 24.0);
+                let text = match state {
+                    Picture::Loading => "Loading…".to_owned(),
+                    // Nothing is wrong with it, and pressing it does show it.
+                    _ if item.online_only => format!("{}\n\nKept online. Open it to see it", item.name),
+                    _ => item.name.clone(),
+                };
+                let words = ui.painter().layout(text, look.text(18.0), look.on_dark, size.x - 24.0);
                 ui.painter().galley(rect.center() - words.size() / 2.0, words, look.on_dark);
             }
         }
