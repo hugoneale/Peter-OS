@@ -987,6 +987,7 @@ impl App {
         }
         if self.home_pressed.swap(false, Ordering::Relaxed) {
             self.go(Page::Home, ctx);
+            self.stop_film_disc();
             platform::bring_to_front();
             ctx.send_viewport_cmd(ViewportCommand::Focus);
         }

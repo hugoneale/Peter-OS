@@ -572,7 +572,14 @@ is passed over in silence. On Linux, GNOME's own file service reads it.
 * Say or type "play some music", "play the hymns", "pause", "next song" or "stop the film" anywhere.
   A film waits when another page is opened. Music goes on. Both go quiet while Companion speaks.
 
-Shop-bought film discs can't be played, because they are locked. Fedora leaves out the parts for
+**Film discs**, such as DVDs, are played by VLC, a free program that a helper adds from
+https://www.videolan.org and opens once to answer its first question. Companion then shows
+**Play the film** when the disc is opened, and the film fills the screen. Most shop-bought discs
+are locked, and Companion itself does not unlock them. VLC from its own website plays most DVDs.
+Many Linux versions of VLC leave that part out. Most shop-bought Blu-ray discs do not play. In the
+UK, the law restricts unlocking discs, so adding VLC is the helper's choice.
+
+Fedora leaves out the parts for
 some kinds of film. If one won't play, a helper can follow Fedora's own guide:
 https://docs.fedoraproject.org/en-US/quick-docs/installing-plugins-for-playing-movies-and-music/
 On Windows this is not ready yet, and music and films open in the usual program.
