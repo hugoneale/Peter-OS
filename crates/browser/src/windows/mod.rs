@@ -902,6 +902,19 @@ impl Browser {
             prepare_session(&page, session, tab);
             let allow = me.upgrade().is_some_and(|browser| browser.allowing.borrow().contains(&tab));
             cookie_rule(&page, session, allow);
+            // It may have opened before we were told about it.
+            let (part, own) = (page.clone(), session.to_owned());
+            engine::call(&page, session, "Page.getFrameTree", &json!({}), move |tree| {
+                if let Some(frame) = tree.as_ref().and_then(|tree| tree["frameTree"]["frame"]["id"].as_str()) {
+                    engine::hear(&part, &own, frame);
+                }
+            });
+        })?;
+        let page = web.clone();
+        engine::listen(web, "Page.frameNavigated", move |session, about| {
+            if let Some(frame) = about["frame"]["id"].as_str() {
+                engine::hear(&page, session, frame);
+            }
         })?;
         let (me, page) = (Rc::downgrade(self), web.clone());
         engine::listen(web, "Runtime.bindingCalled", move |session, about| {
@@ -1225,7 +1238,6 @@ fn prepare_session(web: &ICoreWebView2, session: &str, tab: Tab) {
     let extra = include_str!("extra.js").replace("TAB;", &format!("{tab};")).replace("BARS", &Value::from(include_str!("../bars.css")).to_string());
     let own = [extra, later(&format!("if (window === window.top) {{ {} }}", include_str!("../page.js"))), later(include_str!("../cookies.js"))].join("\n");
     engine::tell(web, session, "Page.enable", &json!({}));
-    engine::tell(web, session, "Runtime.addBinding", &json!({ "name": "companionTell", "executionContextName": APART }));
     engine::tell(web, session, "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": own, "worldName": APART, "runImmediately": !session.is_empty() }));
     engine::tell(web, session, "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": include_str!("../frames.js"), "runImmediately": !session.is_empty() }));
     // The engine would open a window of its own to print.
