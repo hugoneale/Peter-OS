@@ -53,7 +53,7 @@ pub fn installed_version() -> Option<String> {
 
 /// Windows lists it under Installed apps.
 pub fn set_installed_version(version: &str) {
-    if installed_version().is_some() {
+    if super::test_folder().is_none() && installed_version().is_some() {
         let _ = registry::set_text(UNINSTALL, "DisplayVersion", version);
     }
 }
@@ -72,6 +72,9 @@ fn shortcuts() -> Vec<PathBuf> {
 
 /// Copies the program to the user's own Programs folder and adds shortcuts.
 pub fn install() -> Result<()> {
+    if super::test_folder().is_some() {
+        return Err("This copy is only being tried out, so it is not installed.".into());
+    }
     let target = copy_program()?;
     for link in shortcuts() {
         make_shortcut(&target, &link).map_err(|_| "I could not add the shortcut to the desktop.")?;

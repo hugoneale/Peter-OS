@@ -1,7 +1,7 @@
 //! Where else the user's own files may be, and small pictures of those that
 //! are only kept online.
 
-use super::{around::Com, devices::inside_drives, known_folder, registry};
+use super::{around::Com, devices::inside_drives, known_folder, registry, test_folder};
 use crate::familiar_in;
 use std::{
     collections::BTreeSet,
@@ -33,6 +33,10 @@ fn onedrive() -> Vec<PathBuf> {
 /// often left behind, and Windows no longer shows it. That is looked in too, and
 /// so are the folders for everybody who uses the computer, and other drives.
 pub(super) fn also() -> Vec<PathBuf> {
+    // The registry and the other drives lead out of the folder for trying Companion.
+    if test_folder().is_some() {
+        return Vec::new();
+    }
     let mut all = onedrive();
     all.extend(known_folder(&FOLDERID_Profile).into_iter().flat_map(|own| familiar_in(&own)));
     all.extend([&FOLDERID_PublicDocuments, &FOLDERID_PublicPictures, &FOLDERID_PublicMusic, &FOLDERID_PublicVideos].into_iter().filter_map(known_folder).filter(|path| path.is_dir()));
@@ -42,6 +46,9 @@ pub(super) fn also() -> Vec<PathBuf> {
 
 /// Who else has an account here. Windows keeps their files private to them.
 pub fn other_people() -> Vec<String> {
+    if test_folder().is_some() {
+        return Vec::new();
+    }
     let Some(own) = known_folder(&FOLDERID_Profile) else { return Vec::new() };
     const NOBODY: [&str; 6] = ["public", "default", "default user", "all users", "wdagutilityaccount", "defaultapppool"];
     let everybody = own.parent().and_then(|users| std::fs::read_dir(users).ok());
@@ -51,6 +58,9 @@ pub fn other_people() -> Vec<String> {
 
 /// The folders to begin at, when choosing one.
 pub fn beginnings() -> Vec<PathBuf> {
+    if let Some(test) = test_folder() {
+        return vec![test];
+    }
     let all: BTreeSet<PathBuf> = inside_drives().into_iter().collect();
     known_folder(&FOLDERID_Profile).into_iter().chain(all).collect()
 }

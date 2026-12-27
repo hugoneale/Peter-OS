@@ -283,6 +283,12 @@ mod tests {
         let test = Path::new("E:\\try");
         assert_eq!(inside_test_folder(test, &FOLDERID_LocalAppData), test.join("AppData\\Local"));
         assert_eq!(inside_test_folder(test, &FOLDERID_Documents), test.join("Documents"));
+        // Nor does looking for more files lead out of it, and nothing is installed.
+        // SAFETY: changing these is safe on Windows, whatever else is running.
+        unsafe { std::env::set_var("COMPANION_TEST_FOLDER", test) };
+        assert!(also().is_empty() && other_people().is_empty() && beginnings() == [test]);
+        assert!(install().is_err() && set_starts_with_computer(true, false).is_err());
+        unsafe { std::env::remove_var("COMPANION_TEST_FOLDER") };
         // Any other place is inside it too, and never the real one.
         assert_eq!(inside_test_folder(test, &windows::Win32::UI::Shell::FOLDERID_Programs), test.join("Other"));
     }
