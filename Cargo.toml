@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/platform", "crates/player", "crates/voice", "crates/ai", "crates/browser", "crates/mail", "crates/paper", "crates/feeds", "crates/map", "crates/office", "crates/sense", "crates/shell"]
+members = ["crates/core", "crates/disc", "crates/platform", "crates/player", "crates/voice", "crates/ai", "crates/browser", "crates/mail", "crates/paper", "crates/feeds", "crates/map", "crates/office", "crates/sense", "crates/shell"]
 
 [workspace.package]
 version = "0.17.3"
@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 companion_core = { path = "crates/core" }
+companion_disc = { path = "crates/disc" }
 companion_platform = { path = "crates/platform" }
 companion_voice = { path = "crates/voice" }
 companion_ai = { path = "crates/ai" }

@@ -8,7 +8,7 @@ pub use around::*;
 pub use devices::*;
 pub use printers::*;
 
-use crate::{Battery, Folders, Heard, OfficeApp, Power, Result, allow, is_safe_address};
+use crate::{Battery, Film, FilmDisc, Folders, Heard, NO_VLC, OfficeApp, Power, Result, VLC_FAILED, allow, is_safe_address};
 use std::{
     env, fs,
     os::unix::net::{UnixListener, UnixStream},
@@ -328,6 +328,20 @@ pub fn open_file(path: &Path) -> Result<()> {
     let mut open = command("xdg-open");
     open.arg(path);
     if launch(open) { Ok(()) } else { Err("I could not find an app that opens this file.".into()) }
+}
+
+/// Whether there is a program for film discs, most of which are locked.
+pub fn has_vlc() -> bool {
+    on_path("vlc")
+}
+
+pub fn play_film_disc(kind: FilmDisc, root: &Path) -> Result<Film> {
+    if !has_vlc() {
+        return Err(NO_VLC.into());
+    }
+    let mut vlc = command("vlc");
+    vlc.args(kind.for_vlc(root));
+    vlc.spawn().map(Film).map_err(|_| VLC_FAILED.into())
 }
 
 /// Shows a file that has just been saved, in the usual files program.

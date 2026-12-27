@@ -189,6 +189,66 @@ impl Device {
     }
 }
 
+/// One song on a music disc.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DiscSong {
+    /// What the player is told to open. It is not always a real file.
+    pub path: PathBuf,
+    pub title: String,
+    pub by: String,
+    pub seconds: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct DiscMusic {
+    /// Empty when the disc does not say, as most do not.
+    pub title: String,
+    pub by: String,
+    pub songs: Vec<DiscSong>,
+}
+
+/// A disc made for a television player.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FilmDisc {
+    Dvd,
+    BluRay,
+}
+
+impl FilmDisc {
+    /// What is on the disc that is open here, if it is one of these.
+    pub fn at(root: &std::path::Path) -> Option<Self> {
+        [("VIDEO_TS", Self::Dvd), ("BDMV", Self::BluRay)].into_iter().find(|(folder, _)| root.join(folder).is_dir()).map(|(_, kind)| kind)
+    }
+
+    /// What VLC is asked for. It stops at the end, and leaves the screen as it was.
+    fn for_vlc(self, root: &std::path::Path) -> [String; 4] {
+        let kind = if self == Self::Dvd { "dvd" } else { "bluray" };
+        let place = root.to_string_lossy().replace('\\', "/");
+        // Only what every VLC knows, because it will not start with anything else.
+        ["--fullscreen".into(), "--play-and-exit".into(), "--no-video-title-show".into(), format!("{kind}:///{}", place.trim_start_matches('/'))]
+    }
+}
+
+/// VLC, while it plays a film disc.
+pub struct Film(std::process::Child);
+
+impl Film {
+    pub fn is_on(&mut self) -> bool {
+        matches!(self.0.try_wait(), Ok(None))
+    }
+
+    /// Nothing is lost by this, as VLC only reads.
+    pub fn stop(mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+const NO_VLC: &str = "VLC, the free program that plays film discs, is not on this computer.";
+const VLC_FAILED: &str = "VLC did not start. Please try again, or ask a helper to look at it.";
+
+const UNREADABLE_DISC: &str = "I could not read the music on this disc. Try wiping it with a soft cloth.";
+
 /// What a wireless device needs before it will join.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum JoinStep {
@@ -442,6 +502,14 @@ mod tests {
         assert!(wifi_profile("a", b"a", Lock::Wpa2, &"0f".repeat(32)).contains("networkKey"));
         let open = wifi_profile("a", b"a", Lock::Open, "");
         assert!(open.contains("<encryption>none</encryption>") && !open.contains("sharedKey"));
+    }
+
+    #[test]
+    fn vlc_is_given_the_whole_disc() {
+        let last = |kind: FilmDisc, root: &str| kind.for_vlc(std::path::Path::new(root))[3].clone();
+        assert_eq!(last(FilmDisc::Dvd, "D:\\"), "dvd:///D:/");
+        assert_eq!(last(FilmDisc::BluRay, "E:\\"), "bluray:///E:/");
+        assert_eq!(last(FilmDisc::Dvd, "/run/media/ann/A FILM"), "dvd:///run/media/ann/A FILM");
     }
 
     #[test]

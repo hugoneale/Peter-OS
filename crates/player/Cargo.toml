@@ -21,6 +21,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 
 # Media Foundation, which plays films in Windows itself.
 [target.'cfg(windows)'.dependencies]
+companion_disc.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 windows-core = "0.101.0"
 windows = { version = "0.101", features = [
