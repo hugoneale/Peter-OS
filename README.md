@@ -5,6 +5,25 @@ when the computer starts, and the normal desktop is always one button away.
 
 Fedora comes first. Windows 11 is built from the same code.
 
+## Get it for Windows 11 (early version)
+
+1. Download **[Companion-Windows.zip](https://github.com/hugoneale/Peter-OS/raw/downloads/Companion-Windows.zip)**.
+2. Open the zip and drag **CompanionDesktop.exe** out, for example onto the Desktop.
+3. Double-click it. Windows may say it "protected your PC", because the program is
+   not signed yet: press **More info**, then **Run anyway**.
+
+The first screen asks your name and takes you through the rest. Nothing else needs
+installing.
+
+This is an early version, put here so it can be tried while the testing goes on:
+
+- The Internet, music, films, PDFs and the PC's settings passed their checks on a real
+  Windows 11 PC. The full regression test is not finished.
+- Letters, spreadsheets and slides only open if LibreOffice is installed. Companion's
+  own editors are being built and will replace it.
+- The weather forecast is switched off in this build.
+- It cannot update itself yet. When the first full release comes out, replace it by hand.
+
 ## Install on Fedora
 
     sudo dnf install ./companion-desktop-0.17.3-1.x86_64.rpm
@@ -625,6 +644,12 @@ the end. Matching pairs is only for the screen.
 On Home you can type or say "play sudoku" or "make me a crossword". The puzzles
 and clues are made on the computer. Nothing is sent anywhere.
 
+## New versions
+
+A copy of Companion that is installed on Windows takes new versions by itself, once
+they are published. Each one is signed, and is tried before the old one is replaced.
+If it fails, the old one comes back. [How to send one](docs/updates.md).
+
 ## Build on Fedora
 
     sudo dnf install cargo rust gcc gcc-c++ alsa-lib-devel gtk3-devel webkit2gtk4.1-devel gstreamer1-devel gstreamer1-plugins-base-devel rpm-build
@@ -649,7 +674,20 @@ Needs Rust 1.95 or newer (`rustc --version`). Use rustup if Fedora's is older.
 - Alt+F4 asks to go back to the normal desktop. The Super key still shows GNOME.
 - `companion-desktop --stop-starting` stops it opening by itself.
 - If it fails four times in two minutes it closes and stops starting by itself.
-- Notes about faults are in `~/.local/share/companion-desktop/problems.txt`.
+- **Help**, then **Something is not working**, saves one file with everything needed to
+  find the fault: `Companion report <date>.txt`, in Downloads. "Copy it" puts the same on
+  the clipboard, and "See what is in it" shows it first.
+- If Companion can't open at all it saves that report by itself, and says where. To make
+  one by hand, run `companion-desktop --save-report`, or `CompanionDesktop.exe --save-report`
+  on Windows.
+- The notes it is made from are in `~/.local/share/companion-desktop/logs`, or
+  `%LOCALAPPDATA%\CompanionDesktop\logs` on Windows. They never go anywhere by themselves,
+  and the oldest are dropped, so they stay below about 1.2 MB.
+- The notes hold the screens and pop-ups that were opened, what Companion said when those
+  words are part of the program, and the computer's own reasons for a fault. They do not
+  hold names, amounts, searches, addresses, passwords or anything from a letter, an email
+  or a file. `crates/core/src/log.rs` is where that is made sure of. This repository is
+  public, so reports are kept out of it by `.gitignore`.
 - If the screen is slow, start it from a terminal with
   `COMPANION_TIMES=times.csv companion-desktop`, use it for a minute, and send the file
   to whoever is helping. It holds only times and the names of screens: when, which

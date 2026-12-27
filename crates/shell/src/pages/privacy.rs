@@ -111,7 +111,7 @@ impl App {
         }
     }
 
-    fn unlocked(&mut self, result: Unlock, wrong: &str, ctx: &eframe::egui::Context) {
+    fn unlocked(&mut self, result: Unlock, wrong: &'static str, ctx: &eframe::egui::Context) {
         match result {
             Unlock::Open => {
                 let forgotten = self.pin.forgotten;

@@ -1789,7 +1789,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
             app.circle.who_open = open;
         })));
     }
-    for sheet in [Sheet::Whose, Sheet::AddKin(companion_core::family::ME), Sheet::Families, Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::TryPaper, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Relate, Sheet::With, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Join, Sheet::Addon(companion_core::guides::Guide::Plants), Sheet::Jobs, Sheet::Recipe] {
+    for sheet in [Sheet::Whose, Sheet::AddKin(companion_core::family::ME), Sheet::Families, Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::TryPaper, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Relate, Sheet::With, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Report, Sheet::Join, Sheet::Addon(companion_core::guides::Guide::Plants), Sheet::Jobs, Sheet::Recipe] {
         all.push((format!("Sheet-{sheet:?}").replace(['(', ')'], ""), Box::new(move |app, ctx| {
             app.go(Page::Settings, ctx);
             app.open_sheet(sheet);
@@ -4377,4 +4377,139 @@ fn a_real_form_is_filled_in_and_never_sent() {
     assert!(h.state().web.offer.is_none());
     assert!(h.state_mut().open_logins());
     assert_eq!(h.state().web.logins.as_ref().unwrap().0[0].user, "margaret@example.org");
+}
+
+/// The notes belong to the whole program, so other tests may add to these too.
+#[test]
+fn a_report_says_what_went_wrong_and_nothing_private() {
+    let computer = Computer::new(ready());
+    let downloads = computer.dir.path().join("Downloads");
+    fs::create_dir_all(&downloads).unwrap();
+    assert!(companion_core::log::open(&computer.data().join("logs"), "screen"));
+    let mut harness = computer.open();
+    harness.state_mut().folders.downloads = Some(downloads.clone());
+    let ctx = harness.ctx.clone();
+    // Private things are written, looked for and found.
+    press(&mut harness, "My Money");
+    let app = harness.state_mut();
+    app.ledger.add(companion_core::intent::today(), "Zebedee the plumber", 98_765, Direction::Out);
+    app.money_changed();
+    app.request("find my zebedee letter", &ctx);
+    app.new_letter(&ctx);
+    app.letter = Some(crate::pages::letter::Letter::new("Dear Zebedee, my password is swordfish.".into()));
+    app.save_letter();
+    app.say(format!("You owe {} to Zebedee.", companion_core::money::pounds(98_765)));
+    app.open_elsewhere(Path::new("/nowhere/Zebedee.exe"));
+    settle(&mut harness);
+    // Something fails.
+    companion_core::log::fault("saving", &std::io::Error::new(std::io::ErrorKind::StorageFull, "/home/zebedee/swordfish.txt"));
+
+    press(&mut harness, "Help");
+    press(&mut harness, "Something is not working. Saves a report to send to whoever helps you");
+    harness.state_mut().report.happened = "The pages went blank".into();
+    press(&mut harness, "See what is in it");
+    press(&mut harness, "Hide it");
+    press(&mut harness, "Save the report");
+    assert!(harness.query_by_label_contains("Saved in Downloads as").is_some());
+    let saved: Vec<_> = fs::read_dir(&downloads).unwrap().flatten().map(|file| file.path()).collect();
+    assert_eq!(saved.len(), 1);
+    let report = fs::read_to_string(&saved[0]).unwrap();
+    for wanted in ["The pages went blank", "Companion 0.", "Screen: 1280 by 760", "page Money", "page Help", "pop-up Report", "said something [crates/shell/src/", "FAILED saving: Custom { kind: StorageFull"] {
+        assert!(report.contains(wanted), "{wanted} is not in {report}");
+    }
+    for private in ["zebedee", "swordfish", "987.65", "98765"] {
+        assert!(!report.to_lowercase().contains(private), "{private} is in {report}");
+    }
+}
+
+mod updates {
+    use super::*;
+    use crate::pages::settings::Part;
+    use companion_update::{Notice, RECORDS, State, Version, own, state::{Kept, own_copy}};
+
+    fn newer() -> Version {
+        Version(own().0 + 1, 0, 0)
+    }
+
+    fn waiting() -> State {
+        State { ready: Some(Notice { version: newer(), size: 1, sha256: "00".repeat(32), news: "Bigger buttons.".into() }), ..State::default() }
+    }
+
+    #[test]
+    fn a_waiting_version_is_shown_and_put_in_when_nobody_is_there() {
+        let computer = Computer::new(ready());
+        let mut harness = computer.open();
+        wait_for(&mut harness, |app| !app.is_looking_for_files());
+        harness.state_mut().updates.pretend(waiting());
+        settle(&mut harness);
+        assert!(harness.query_by_label_contains("New version ready").is_some());
+        // Somebody is writing, so it waits however long they stop to think.
+        press(&mut harness, "Documents");
+        press(&mut harness, "Write a letter");
+        harness.state_mut().updates.pretend_left_alone();
+        settle(&mut harness);
+        assert!(!harness.state().is_quiet() && !crate::update::is_leaving() && harness.state().letter.is_some());
+        press(&mut harness, "Home");
+        wait_for(&mut harness, |app| !app.is_looking_for_files());
+        assert!(harness.state().is_quiet() && !crate::update::is_leaving());
+        harness.state_mut().updates.pretend_left_alone();
+        settle(&mut harness);
+        assert!(crate::update::is_leaving());
+    }
+
+    #[test]
+    fn the_user_is_told_once_what_happened() {
+        let computer = Computer::new(ready());
+        let mut harness = computer.open();
+        let mut state = waiting();
+        state.refuse(newer(), "It stopped soon after it started.");
+        harness.state_mut().updates.pretend(state);
+        harness.state_mut().updates.pretend_left_alone();
+        settle(&mut harness);
+        let said = harness.state().caption().to_owned();
+        assert!(said.contains("went back to the one before") && said.contains("stopped soon"), "{said}");
+        assert!(!harness.state().updates.kept().untold);
+    }
+
+    #[test]
+    fn going_back_is_asked_about_first() {
+        let computer = Computer::new(ready());
+        let mut harness = computer.open();
+        let ctx = harness.ctx.clone();
+        let state = State { now: Some(own_copy()), before: Some(Kept { version: Version(0, 1, 0), records: RECORDS }), ..State::default() };
+        harness.state_mut().updates.pretend(state);
+        harness.state_mut().open_settings(Part::Updates, &ctx);
+        settle(&mut harness);
+        harness.get_by_label_contains("Go back to version 0.1.0").click();
+        settle(&mut harness);
+        press(&mut harness, "Stay with this one");
+        assert!(!harness.state().updates.kept().go_back);
+        harness.get_by_label_contains("Get new versions by itself").click();
+        settle(&mut harness);
+        assert!(harness.state().updates.kept().off);
+    }
+
+    /// `SCREENS=folder cargo test -p companion_shell pictures_of_updates -- --ignored`
+    #[test]
+    #[ignore = "needs a graphics driver"]
+    fn pictures_of_updates() {
+        let out = std::env::var("SCREENS").unwrap_or_else(|_| "screens".into());
+        fs::create_dir_all(&out).unwrap();
+        let computer = Computer::new(ready());
+        let mut harness = computer.open();
+        let ctx = harness.ctx.clone();
+        let mut after = State { now: Some(own_copy()), before: Some(Kept { version: Version(0, 17, 0), records: RECORDS }), checked: Some(chrono::Local::now()), ..State::default() };
+        after.refuse(newer(), "It stopped soon after it started.");
+        for (name, state) in [("ready", waiting()), ("after", after)] {
+            harness.state_mut().updates.pretend(state);
+            press(&mut harness, "Home");
+            settle(&mut harness);
+            harness.render().unwrap().save(Path::new(&out).join(format!("Home-{name}.png"))).unwrap();
+            harness.state_mut().open_settings(Part::Updates, &ctx);
+            settle(&mut harness);
+            harness.render().unwrap().save(Path::new(&out).join(format!("Updates-{name}.png"))).unwrap();
+        }
+        press(&mut harness, "Settings");
+        harness.render().unwrap().save(Path::new(&out).join("Settings.png")).unwrap();
+    }
 }

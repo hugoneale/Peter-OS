@@ -1,6 +1,7 @@
 //! SafeSerf from the main screen's side: starting the browser, its tabs, and
 //! where on the screen the page goes.
 
+use companion_core::log;
 use crate::{app::App, parts::{Part as Program, part}, widgets::{self, Style}};
 use companion_core::browse::{PageColours, Part, PartKind, Choice, Command, CookieQuestion, Cookies, Cursor, Event, FIRST_TAB, Favourites, Key, Login, Logins, PageBox, Question, RobotCheck, Tab, host};
 use eframe::egui::{self, Context, Rect};
@@ -235,7 +236,7 @@ impl Web {
         // The page is drawn at the size this screen asks for, whatever the
         // computer's own settings are.
         command.env("GDK_BACKEND", "x11").env("GDK_SCALE", "1").env("GDK_DPI_SCALE", "1").env("GTK_IM_MODULE", "gtk-im-context-simple").env("NO_AT_BRIDGE", "1");
-        let Ok(mut child) = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return false };
+        let Ok(mut child) = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().inspect_err(log::because("starting the internet")) else { return false };
         let (Some(commands), Some(out)) = (child.stdin.take(), child.stdout.take()) else { return false };
         let (send, events) = channel();
         let ctx = ctx.clone();
@@ -541,7 +542,7 @@ impl App {
                 Err(std::sync::mpsc::TryRecvError::Empty) => return,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     let _ = running.child.kill();
-                    let _ = running.child.wait();
+                    log::fault("the internet part closed by itself", &running.child.wait());
                     self.web_stopped(ctx);
                 }
             }
@@ -673,6 +674,7 @@ impl App {
                 }
             }
             Event::Stopped { tab, address, why, can_accept } => {
+                log::note(if can_accept { "FAILED a page is not private enough to open" } else { "FAILED a page did not open" });
                 self.say(why.clone());
                 if self.web.popup.as_ref().is_some_and(|popup| popup.tab == tab) {
                     // Back to the window before, if there was one.

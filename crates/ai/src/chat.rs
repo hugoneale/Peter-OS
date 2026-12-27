@@ -1,3 +1,4 @@
+use companion_core::log;
 use crate::{Service, agent, claude, links::Links, openai, tools};
 use serde_json::{Value, json};
 
@@ -119,6 +120,7 @@ impl Conversation {
 }
 
 pub(crate) fn status(code: u16) -> Problem {
+    log::number("FAILED the AI answered with", code);
     match code {
         401 | 403 => Problem::BadKey,
         402 | 429 => Problem::Limit,
@@ -128,9 +130,9 @@ pub(crate) fn status(code: u16) -> Problem {
 }
 
 pub(crate) fn read(answer: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<(u16, Value), Problem> {
-    let mut answer = answer.map_err(|_| Problem::Offline)?;
+    let mut answer = answer.inspect_err(log::because("asking the AI")).map_err(|_| Problem::Offline)?;
     let code = answer.status().as_u16();
-    let body = answer.body_mut().with_config().limit(4_000_000).read_to_vec().map_err(|_| Problem::Offline)?;
+    let body = answer.body_mut().with_config().limit(4_000_000).read_to_vec().inspect_err(log::because("reading the answer of the AI")).map_err(|_| Problem::Offline)?;
     Ok((code, serde_json::from_slice(&body).unwrap_or(Value::Null)))
 }
 

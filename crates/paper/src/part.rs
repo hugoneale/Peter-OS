@@ -154,7 +154,16 @@ struct Document {
 
 impl Document {
     fn open(path: &Path, password: &str) -> Result<Self, &'static str> {
-        let pdfium = unpack().and_then(|place| Pdfium::load(&place)).ok_or(MISSING)?;
+        // Several of us may be putting it there at once, the first time.
+        let load = || unpack().and_then(|place| Pdfium::load(&place));
+        let again = (0..40).find_map(|_| {
+            let found = load();
+            if found.is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            found
+        });
+        let pdfium = again.ok_or(MISSING)?;
         let bytes = std::fs::read(path).map_err(|_| BROKEN)?;
         let password = CString::new(password).map_err(|_| "invalid password")?;
         // SAFETY: the library is started first, and the bytes and the password

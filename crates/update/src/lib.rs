@@ -18,7 +18,8 @@ pub use state::{Folder, State};
 
 /// This program's own version.
 pub fn own() -> Version {
-    Version::read(env!("CARGO_PKG_VERSION")).expect("the version in Cargo.toml is three numbers")
+    // For scripts/try-updates.py, which needs two versions of the same program.
+    Version::read(option_env!("COMPANION_TEST_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))).expect("the version in Cargo.toml is three numbers")
 }
 
 /// Goes up when records are saved in a way that the version before could not

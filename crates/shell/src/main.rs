@@ -33,6 +33,7 @@ mod paper;
 mod parts;
 mod reader;
 mod recall;
+mod report;
 mod sheets;
 mod suggest;
 mod theme;
@@ -48,10 +49,10 @@ mod widgets;
 mod tests;
 
 use app::App;
-use companion_core::supervise::Graphics;
+use companion_core::{log, supervise::Graphics};
 use companion_platform as platform;
 use eframe::egui::{IconData, ViewportBuilder};
-use std::{io::Write, process::ExitCode};
+use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -86,6 +87,16 @@ fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
+    // For a helper, when Companion will not open: the same report as in Help.
+    if has("--save-report") {
+        return match report::save_without_screen() {
+            Some(path) => {
+                platform::show_message("Companion Desktop", &format!("The report is saved here:\n\n{}", path.display()));
+                ExitCode::SUCCESS
+            }
+            None => ExitCode::FAILURE,
+        };
+    }
     if has("--screen") {
         let graphics = if has("--alternative-graphics") { Graphics::Alternative } else { Graphics::OpenGl };
         return screen(graphics, has("--window"), has("--trial"));
@@ -117,7 +128,8 @@ fn uninstall() -> ExitCode {
 }
 
 fn screen(graphics: Graphics, in_window: bool, trial: bool) -> ExitCode {
-    std::panic::set_hook(Box::new(|info| log(&info.to_string())));
+    log::start(&report::folder(), if trial { "trial" } else { "screen" });
+    log::note(if graphics == Graphics::OpenGl { "drawing with OpenGL" } else { "drawing with the other graphics" });
     let mut viewport = ViewportBuilder::default()
         .with_title("Companion Desktop")
         .with_app_id("CompanionDesktop")
@@ -147,6 +159,7 @@ fn screen(graphics: Graphics, in_window: bool, trial: bool) -> ExitCode {
         Box::new(|cc| {
             let mut app = App::new(&cc.egui_ctx, &platform::data_dir(), platform::folders(), true);
             app.updates.trial = trial;
+            report::watch_the_screen();
             // A version on trial is not put in place until it has worked.
             if app.settings.setup_done && !trial {
                 std::thread::spawn(platform::update_installed_copy);
@@ -158,21 +171,8 @@ fn screen(graphics: Graphics, in_window: bool, trial: bool) -> ExitCode {
         Ok(()) if update::is_leaving() => ExitCode::from(companion_update::EXIT_TO_UPDATE as u8),
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            log(&error.to_string());
+            log::fault("opening the screen", &error);
             ExitCode::FAILURE
         }
-    }
-}
-
-/// A short note for whoever is helping. It never contains the user's own words.
-fn log(text: &str) {
-    let folder = platform::data_dir();
-    let _ = std::fs::create_dir_all(&folder);
-    let path = folder.join("problems.txt");
-    if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 200_000) {
-        let _ = std::fs::remove_file(&path);
-    }
-    if let Ok(mut file) = std::fs::File::options().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{} {text}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
     }
 }

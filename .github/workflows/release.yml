@@ -1,0 +1,153 @@
+name: Send an update
+
+# Actions > Send an update > Run workflow. See docs/updates.md.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The new version, such as 0.18.0
+        required: true
+      news:
+        description: What is new, in a few plain words. Companion says this to the user
+        required: true
+      now:
+        description: Send it as soon as every check has passed. Otherwise it waits for you to press Publish
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency: release
+
+env:
+  CARGO_TERM_COLOR: never
+  AWS_LC_SYS_PREBUILT_NASM: 1
+  COMPANION_CONTACT: https://github.com/hugoneale/Peter-OS
+
+jobs:
+  version:
+    name: Write down the new version
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      commit: ${{ steps.write.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: write
+        env:
+          VERSION: ${{ inputs.version }}
+          BRANCH: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error::The version must be three numbers, such as 0.18.0"; exit 1; }
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || echo v0.0.0)
+          [[ "$latest" =~ ^v[0-9.]+$ ]] || latest=v0.0.0
+          newest=$(printf '%s\n%s\n' "${latest#v}" "$VERSION" | sort -V | tail -n 1)
+          if [ "$newest" != "$VERSION" ] || [ "$latest" = "v$VERSION" ]; then
+            echo "::error::The version must be higher than ${latest#v}, or no computer will take it"; exit 1
+          fi
+          sed -i "0,/^version = \".*\"/s//version = \"$VERSION\"/" Cargo.toml
+          cargo update --workspace
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -am "Version $VERSION"
+            git push origin "HEAD:$BRANCH"
+          fi
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: version
+    uses: ./.github/workflows/check.yml
+    with:
+      ref: ${{ needs.version.outputs.commit }}
+
+  windows:
+    name: Build for Windows
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      # Built in, so that no Visual C++ download is needed.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - run: cargo build --locked --release -p companion_shell
+      - name: Open this very program, and see that it says it works
+        run: python scripts/opens.py target/release/CompanionDesktop.exe $env:VERSION
+        env:
+          VERSION: ${{ inputs.version }}
+      - shell: bash
+        run: |
+          mkdir out && cp target/release/CompanionDesktop.exe out/
+          cd out && 7z a -tzip Companion-Windows.zip CompanionDesktop.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows
+          path: out/
+          if-no-files-found: error
+
+  linux:
+    name: Build for Linux
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y rpm zip libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+      - run: ./packaging/build-zip.sh && ./packaging/build-rpm.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: linux
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Sign and publish
+    needs: [version, check, windows, linux]
+    runs-on: ubuntu-24.04
+    # The secret key is only given to this job, and only on the main branch.
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: made
+          merge-multiple: true
+      - run: cargo build --locked --release -p companion_update --bin companion-sign
+      - name: Sign
+        env:
+          COMPANION_UPDATE_SECRET: ${{ secrets.COMPANION_UPDATE_SECRET }}
+          VERSION: ${{ inputs.version }}
+          NEWS: ${{ inputs.news }}
+        run: |
+          printf '%s\n' "$NEWS" > news.txt
+          target/release/companion-sign made/CompanionDesktop.exe "$VERSION" news.txt made/companion-update.json
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ needs.version.outputs.commit }}
+          NOW: ${{ inputs.now }}
+        run: |
+          # Every file is there before anybody can see it.
+          gh release create "v$VERSION" made/* --draft --target "$COMMIT" --title "Companion $VERSION" --notes-file news.txt
+          if [ "$NOW" = true ]; then
+            gh release edit "v$VERSION" --draft=false --latest
+            echo "Sent. Computers take it within about half an hour of being on." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Ready, but not sent. Open [Releases](https://github.com/$GITHUB_REPOSITORY/releases), press the pencil beside Companion $VERSION, then **Publish release**." >> "$GITHUB_STEP_SUMMARY"
+          fi

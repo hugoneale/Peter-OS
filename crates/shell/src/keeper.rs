@@ -2,8 +2,11 @@
 //! fault. It also tries new versions, and goes back to the one before if they
 //! fail, which is why the old version stays in charge until the new one works.
 
-use crate::{log, show_windows};
-use companion_core::supervise::{EXIT_TO_WINDOWS, Graphics, Next, Supervisor};
+use crate::{report, show_windows};
+use companion_core::{
+    log,
+    supervise::{EXIT_TO_WINDOWS, Graphics, Next, Supervisor},
+};
 use companion_platform as platform;
 use companion_update::{
     EXIT_TO_UPDATE, Folder, Notice, Version, fetch, own, place,
@@ -43,6 +46,7 @@ pub fn watch(in_window: bool) -> ExitCode {
         platform::bring_to_front();
         return ExitCode::SUCCESS;
     }
+    log::start(&report::folder(), "start");
     let program = std::env::current_exe().unwrap_or_else(|_| "CompanionDesktop.exe".into());
     let mut keeper = Keeper { in_window, supervisor: Supervisor::default(), program, installed: None, folder: Folder::new(&platform::data_dir()) };
     if platform::CAN_UPDATE {
@@ -67,9 +71,9 @@ impl Keeper {
         self.installed = platform::installed();
         // The power went off while a new version was being tried.
         if let Some(copy) = self.folder.state().trying {
-            log("A new version was being tried when the computer went off. The records are going back to how they were.");
+            log::note("the computer went off while a new version was being tried, so the records go back to how they were");
             if let Err(error) = PutBy::again(&self.folder, &copy).and_then(|by| by.restore()) {
-                log(&format!("Some records could not be put back: {error}"));
+                log::fault("putting the records back after a trial", &error);
             }
         }
         let _ = self.folder.change(|state| {
@@ -94,7 +98,7 @@ impl Keeper {
 
     fn screen(&self, program: &Path, trial: bool) -> std::io::Result<Child> {
         let mut command = Command::new(program);
-        command.arg("--screen");
+        command.arg("--screen").env(log::FOLDER, report::folder());
         if self.supervisor.graphics() == Graphics::Alternative {
             command.arg("--alternative-graphics");
         }
@@ -134,10 +138,11 @@ impl Keeper {
             }
             match self.supervisor.closed(code, started.elapsed(), Instant::now()) {
                 Next::ShowWindows => return show_windows(),
-                Next::TryAgain(_) => log(&format!("The screen closed unexpectedly with code {code:?}. Trying again.")),
+                Next::TryAgain(_) => log::fault("the screen closed by itself, so it is started again", &code),
                 Next::GiveUp => {
+                    log::fault("the screen kept closing", &code);
                     if self.go_back("It kept stopping.") {
-                        log("Too many failures. Going back to the version before.");
+                        log::note("the version before is opened instead");
                     } else if !self.give_up() {
                         return ExitCode::FAILURE;
                     }
@@ -150,15 +155,16 @@ impl Keeper {
     /// The normal desktop comes back. Returns whether a new version has come that
     /// may mend it, which can be a long time later.
     fn give_up(&self) -> bool {
-        log("Too many failures. Going back to the normal desktop.");
+        log::note("the normal desktop is shown instead");
+        let report = report::save_without_screen().map(|path| format!("\n\nA report for whoever is helping is saved here:\n{}", path.display())).unwrap_or_default();
         let (starts, instead) = (platform::starts_with_computer(), platform::starts_instead_of_desktop());
         // Also stops Companion starting next time, so a fault cannot repeat.
         let _ = platform::set_starts_with_computer(false, false);
         let _ = platform::show_windows_desktop();
-        let tell = || {
+        let tell = move || {
             platform::show_message(
                 "Companion Desktop",
-                "Companion could not start, so the normal desktop is showing instead. Nothing has been lost.\n\nTo try again, open Companion Desktop like any other app.",
+                &format!("Companion could not start, so the normal desktop is showing instead. Nothing has been lost.\n\nTo try again, open Companion Desktop like any other app.{report}"),
             );
         };
         if self.installed.is_none() || self.folder.state().off {
@@ -199,23 +205,27 @@ impl Keeper {
         let by = match PutBy::new(&self.folder, version) {
             Ok(by) => by,
             Err(error) => {
-                log(&format!("Version {version} was not tried, because the records could not be copied first: {error}"));
+                log::fault("copying the records before trying a new version", &error);
                 let _ = self.folder.change(|state| state.tries = 0);
                 return None;
             }
         };
         self.folder.change(|state| state.trying = Some(by.copy().to_owned())).ok()?;
-        log(&format!("Trying version {version}."));
-        let outcome = match self.screen(&program, true) {
-            Ok(child) => trial::watch_over(&self.folder, version, child, &by, trial::TOO_LONG, &|code| code == Some(EXIT_TO_WINDOWS) || !platform::desktop_is_running()),
-            Err(error) => {
-                log(&format!("Windows would not open version {version}: {error}"));
-                Outcome::Failed("Windows would not open it.")
+        log::version("trying a new version", numbers(version));
+        let mut outcome = self.trial(&program, version, &by);
+        if matches!(outcome, Outcome::Failed(trial::STOPPED)) {
+            // Some computers can only draw one of the two ways, which is no fault
+            // of the new version.
+            log::note("the new version is tried again with the other graphics");
+            self.supervisor.other_graphics();
+            outcome = self.trial(&program, version, &by);
+            if matches!(outcome, Outcome::Failed(_)) {
+                self.supervisor.other_graphics();
             }
-        };
+        }
         if matches!(outcome, Outcome::Failed(_)) {
             if let Err(error) = by.restore() {
-                log(&format!("Some records could not be put back: {error}"));
+                log::fault("putting the records back after a trial", &error);
             }
         }
         let _ = self.folder.change(|state| state.trying = None);
@@ -232,17 +242,33 @@ impl Keeper {
         })
     }
 
+    fn trial(&self, program: &Path, version: Version, by: &PutBy) -> Outcome {
+        match self.screen(program, true) {
+            Ok(child) => trial::watch_over(&self.folder, version, child, by, trial::TOO_LONG, &|code| {
+                if code == Some(EXIT_TO_WINDOWS) {
+                    return true;
+                }
+                // Signing out also ends it, a moment before Windows says so.
+                std::thread::sleep(Duration::from_secs(1));
+                !platform::desktop_is_running()
+            }),
+            Err(error) => {
+                log::fault("Windows would not open the new version", &error);
+                Outcome::Failed("Windows would not open it.")
+            }
+        }
+    }
+
     fn accept(&mut self, program: &Path, notice: &Notice, installed: &Path, records: u32) {
         if let Err(error) = place::put_in_place(program, notice, installed) {
             // It is being used all the same, and is put in place next time.
-            log(&format!("Version {} works, but could not be put in place: {error}", notice.version));
+            log::fault("the new version works, but could not be put in place", &error);
             let _ = self.folder.change(|state| state.tries = 0);
             return;
         }
-        log(&format!("Version {} works, and is in place.", notice.version));
+        log::version("the new version works, and is in place", numbers(notice.version));
         platform::set_installed_version(&notice.version.to_string());
         self.program = installed.to_owned();
-        self.supervisor = Supervisor::default();
         let _ = self.folder.change(|state| {
             let before = state.now.clone().unwrap_or_else(own_copy);
             state.accept(notice.version, records, before);
@@ -250,23 +276,25 @@ impl Keeper {
     }
 
     fn refuse(&self, version: Version, why: &'static str) -> Outcome {
-        log(&format!("Version {version} was not kept. {why}"));
+        log::version("a new version was not kept", numbers(version));
+        log::note(why);
         let _ = self.folder.change(|state| state.refuse(version, why));
         Outcome::Failed(why)
     }
 
-    fn go_back(&mut self, why: &str) -> bool {
+    fn go_back(&mut self, why: &'static str) -> bool {
         let Some(installed) = self.installed.clone() else { return false };
         let Some(before) = self.folder.state().can_go_back() else {
             let _ = self.folder.change(|state| state.go_back = false);
             return false;
         };
         if let Err(error) = place::put_back(&installed) {
-            log(&format!("The version before could not be put back: {error}"));
+            log::fault("putting the version before back", &error);
             let _ = self.folder.change(|state| state.go_back = false);
             return false;
         }
-        log(&format!("Back to version {before}. {why}"));
+        log::version("the version before is back", numbers(before));
+        log::note(why);
         platform::set_installed_version(&before.to_string());
         self.program = installed;
         let _ = self.folder.change(|state| state.went_back(why));
@@ -274,12 +302,17 @@ impl Keeper {
     }
 }
 
+fn numbers(version: Version) -> (u32, u32, u32) {
+    (version.0, version.1, version.2)
+}
+
 /// Returns whether a new version is waiting.
 fn look(folder: &Folder) -> bool {
     match fetch::look(folder, &fetch::PUBLISHED, &|_| ()) {
         Ok(found) => matches!(found, fetch::Found::Ready(_)),
-        Err(why) => {
-            log(&format!("Looking for a new version: {why}"));
+        // The words are written for the user, and hold nothing of theirs.
+        Err(_) => {
+            log::note("FAILED looking for a new version");
             false
         }
     }

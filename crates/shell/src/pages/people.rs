@@ -636,7 +636,7 @@ impl App {
         });
         let mut picked = None;
         ui.horizontal_wrapped(|ui| {
-            for (index, name) in ["Copy this", "Internet and sound", "Printers and devices", "Backups", "Normal desktop"].iter().enumerate() {
+            for (index, name) in ["Copy this", "Internet and sound", "Printers and devices", "Backups", "Report a fault", "Normal desktop"].iter().enumerate() {
                 if widgets::small(ui, &look, name, look.navigation, look.on_dark).clicked() {
                     picked = Some(index);
                 }
@@ -654,6 +654,7 @@ impl App {
                 self.devices.screen = crate::devices::Screen::List;
             }
             Some(3) => self.open_settings(Part::Backups, &ctx),
+            Some(4) => self.open_report(),
             Some(_) => {
                 self.close_sheets(&ctx);
                 self.dialog = Some(crate::app::Dialog::ReturnToWindows);

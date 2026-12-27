@@ -8,6 +8,7 @@ use crate::{
     pages::settings::Group,
     widgets::{self, Style},
 };
+use companion_core::log;
 use eframe::egui::{self, Color32, Frame, Margin, ScrollArea, Stroke, Ui};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -74,6 +75,8 @@ pub enum Sheet {
     AskHelp(u64),
     /// For whoever is helping: how the computer is.
     ForHelper,
+    /// The notes about faults, for whoever is mending Companion.
+    Report,
     /// The password of a wireless network.
     Join,
     /// The name of a new document.
@@ -132,6 +135,7 @@ impl App {
     /// Opens a pop-up, on top of the one it was asked for from.
     pub fn open_sheet(&mut self, sheet: Sheet) {
         self.sheets.retain(|open| *open != sheet);
+        log::choice("pop-up", &sheet);
         self.sheets.push(sheet);
     }
 
@@ -185,6 +189,7 @@ impl App {
             Sheet::Families => ("Whose family?".into(), 860.0),
             Sheet::AskHelp(_) => ("What do you need help with?".into(), 900.0),
             Sheet::ForHelper => ("How this computer is".into(), 900.0),
+            Sheet::Report => ("Something is not working".into(), 900.0),
             Sheet::Join => (format!("Join “{}”", self.around.joining.as_ref().map_or("", |network| network.name.as_str())), 760.0),
             Sheet::Addon(guide) => (guide.name().into(), 860.0),
             Sheet::Entry | Sheet::Step => (self.guides.entry.as_ref().map_or_else(String::new, |entry| entry.name.clone()), 1080.0),
@@ -318,6 +323,7 @@ impl App {
             Sheet::Families => self.families_sheet(ui),
             Sheet::AskHelp(id) => self.ask_help_sheet(ui, id),
             Sheet::ForHelper => self.for_helper_sheet(ui),
+            Sheet::Report => self.report_sheet(ui),
             Sheet::Join => self.join_sheet(ui),
             Sheet::Addon(guide) => self.addon_sheet(ui, guide),
             Sheet::Entry => self.entry_sheet(ui),
