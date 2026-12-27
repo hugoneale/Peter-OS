@@ -3,13 +3,15 @@
 //! builds the program before the tests inside it, which start the same parts.
 #![cfg(windows)]
 
+use companion_core::office::{Command, Event, Sort};
 use std::{
     fs,
-    process::{Command, Stdio},
+    io::Write,
+    process::{Command as Program, Stdio},
 };
 
-fn part(name: &str) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_CompanionDesktop"));
+fn part(name: &str) -> Program {
+    let mut command = Program::new(env!("CARGO_BIN_EXE_CompanionDesktop"));
     command.args(["--part", name]).stdin(Stdio::null());
     command
 }
@@ -21,7 +23,7 @@ fn the_pdf_part_reads_a_document() {
     // It is locked, and nobody gave a password.
     assert!(!part("pdf").arg("pages").arg(locked).output().unwrap().status.success());
     let mut child = part("pdf").arg("unlock").arg(locked).arg(&open).stdin(Stdio::piped()).spawn().unwrap();
-    std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"secret").unwrap();
+    child.stdin.take().unwrap().write_all(b"secret").unwrap();
     assert!(child.wait().unwrap().success());
     let pages = part("pdf").arg("pages").arg(&open).output().unwrap();
     assert!(pages.status.success() && !pages.stdout.is_empty(), "{pages:?}");
@@ -37,11 +39,21 @@ fn the_player_part_takes_a_picture_from_a_film() {
 }
 
 #[test]
-fn the_office_part_says_so_when_libreoffice_is_not_there() {
+fn the_office_part_writes_a_letter_and_makes_a_pdf_of_it() {
     let dir = tempfile::tempdir().unwrap();
-    let canvas = dir.path().join("canvas");
+    let (canvas, letter, paper) = (dir.path().join("canvas"), dir.path().join("Letter.docx"), dir.path().join("Letter.pdf"));
     fs::write(&canvas, "").unwrap();
-    let said = part("office").arg(dir.path().join("profile")).arg(&canvas).env("ProgramFiles", dir.path()).env("LOCALAPPDATA", dir.path()).output().unwrap();
+    let mut child = part("office").arg(&canvas).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut to = child.stdin.take().unwrap();
+    for command in [Command::New(Sort::Words), Command::Type("Dear Margaret".into()), Command::Save(letter.clone())] {
+        writeln!(to, "{}", serde_json::to_string(&command).unwrap()).unwrap();
+    }
+    // It ends when nothing more can be asked of it.
+    drop(to);
+    let said = child.wait_with_output().unwrap();
     assert!(said.status.success(), "{said:?}");
-    assert_eq!(String::from_utf8_lossy(&said.stdout).trim(), r#"{"Failed":""}"#);
+    let events: Vec<Event> = String::from_utf8(said.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert!(events.contains(&Event::Saved { path: letter.clone(), ok: true }), "{events:?}");
+    assert!(part("office").arg("pages").arg(&letter).arg(&paper).status().unwrap().success());
+    assert!(fs::read(paper).unwrap().starts_with(b"%PDF"));
 }

@@ -6,7 +6,7 @@
 
 use companion_core::{
     browse::{Key, Mouse},
-    office::{Command, Event, Sort},
+    office::{Act, Command, Event, Sort},
 };
 use std::{
     fs::File,
@@ -117,7 +117,7 @@ fn main() {
     File::create(&canvas).unwrap();
     // CompanionDesktop.exe holds every part, and is told which one to be.
     let whole = program.file_stem().is_some_and(|name| name == "CompanionDesktop");
-    let mut child = Program::new(&program).args(if whole { &["--part", "office"][..] } else { &[] }).arg(folder.join("profile")).arg(&canvas).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut child = Program::new(&program).args(if whole { &["--part", "office"][..] } else { &[] }).arg(&canvas).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let (to, from) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
     let (send, events) = channel();
     std::thread::spawn(move || {
@@ -148,9 +148,9 @@ fn main() {
             Sort::Words => {
                 desk.tell(Command::Type("Dear Margaret, thank you for the roses. The bill is £42.10.".into()));
                 desk.key("Return");
-                desk.tell(Command::Do(".uno:Bold".into(), String::new()));
+                desk.tell(Command::Do(Act::Bold));
                 desk.tell(Command::Type("With love from Señora Hill".into()));
-                desk.until("notices bold", 10, |event| matches!(event, Event::Now { name, value } if name.contains("Bold") && value == "true"));
+                desk.until("notices bold", 10, |event| matches!(event, Event::Now(now) if now.bold));
             }
             Sort::Sheet => {
                 for word in ["Milk", "12", "30", "=A2+A3"] {
