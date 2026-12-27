@@ -1,5 +1,5 @@
 //! Draws one square from a folder of pieces, to look at and to time:
-//! `cargo run --example look -- folder z x y picture.ppm`
+//! `cargo run --example look-map -- folder z x y picture.ppm`
 
 use companion_map::{Colours, Key, draw, names, near, open, Subject};
 use std::{fs, time::Instant};
