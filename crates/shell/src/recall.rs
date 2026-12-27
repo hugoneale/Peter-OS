@@ -19,7 +19,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{
-        Arc, RwLock, RwLockReadGuard,
+        Arc, Mutex, RwLock, RwLockReadGuard,
         atomic::{AtomicUsize, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
@@ -52,7 +52,10 @@ pub struct Recall {
 /// The key is beside it, in a file only this user can read. The documents and
 /// photographs themselves are no better protected, and asking the computer's
 /// password store would put a question on the screen at every start.
-fn drawer(data: &Path) -> Option<Drawer> {
+pub fn drawer(data: &Path) -> Option<Drawer> {
+    // Two that ask at once, at the very first start, must get the same key.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|broken| broken.into_inner());
     let file = data.join("recall.key");
     let known = std::fs::read(&file).ok().and_then(|bytes| <[u8; 32]>::try_from(bytes).ok());
     let key = match known {
@@ -312,7 +315,7 @@ impl App {
             }
         }
         let now = (self.files_round, self.settings.know_files, self.settings.know_faces);
-        if self.files_round == 0 || self.recall.passed == Some(now) {
+        if !self.lookout.whole || self.recall.passed == Some(now) {
             return;
         }
         self.recall.passed = Some(now);

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/platform", "crates/player", "crates/voice", "crates/ai", "crates/browser", "crates/mail", "crates/paper", "crates/feeds", "crates/map", "crates/office", "crates/sense", "crates/shell"]
+members = ["crates/core", "crates/disc", "crates/platform", "crates/player", "crates/voice", "crates/ai", "crates/browser", "crates/mail", "crates/paper", "crates/feeds", "crates/map", "crates/office", "crates/sense", "crates/update", "crates/shell"]
 
 [workspace.package]
 version = "0.17.3"
@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 companion_core = { path = "crates/core" }
+companion_disc = { path = "crates/disc" }
 companion_platform = { path = "crates/platform" }
 companion_voice = { path = "crates/voice" }
 companion_ai = { path = "crates/ai" }
@@ -21,6 +22,7 @@ companion_paper = { path = "crates/paper" }
 companion_feeds = { path = "crates/feeds" }
 companion_sense = { path = "crates/sense" }
 companion_map = { path = "crates/map" }
+companion_update = { path = "crates/update" }
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "json"] }
 sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }

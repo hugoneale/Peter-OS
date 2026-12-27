@@ -1,0 +1,72 @@
+name: Check
+
+# Builds Companion on real Windows, and sends it a good update and broken ones.
+on:
+  pull_request:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+  AWS_LC_SYS_PREBUILT_NASM: 1
+  # Anybody can read this inside the program, so it is never a personal address.
+  COMPANION_CONTACT: https://github.com/hugoneale/Peter-OS
+
+jobs:
+  windows:
+    name: Tests on Windows
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      # The same C runtime as the published program.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Turn sound on, which a server leaves off
+        run: Start-Service Audiosrv; Get-Service Audiosrv, AudioEndpointBuilder
+      - run: cargo test --locked -p companion_update -p companion_core -p companion_disc -p companion_office -p companion_paper -p companion_player --no-fail-fast
+
+  updates:
+    name: Try updates on Windows
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: 1
+      # A pair made only for this test. The published program has another key.
+      COMPANION_UPDATE_SECRET: "0707070707070707070707070707070707070707070707070707070707070707"
+      COMPANION_TEST_UPDATE_KEY: ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c
+      COMPANION_TEST_UPDATE_ADDRESS: http://127.0.0.1:8765
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Build the old version
+        shell: bash
+        run: |
+          cargo build --locked --release -p companion_shell -p companion_update
+          mkdir try && cp target/release/CompanionDesktop.exe try/old.exe && cp target/release/companion-sign.exe try/
+      - name: Build the new version
+        shell: bash
+        env:
+          COMPANION_TEST_VERSION: 0.99.0
+        run: |
+          cargo build --locked --release -p companion_shell
+          cp target/release/CompanionDesktop.exe try/new.exe
+      - name: Update it, break it, and see that it comes back
+        run: python scripts/try-updates.py try/old.exe try/new.exe try/companion-sign.exe

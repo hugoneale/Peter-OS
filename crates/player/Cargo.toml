@@ -11,6 +11,13 @@ path = "src/main.rs"
 
 [dependencies]
 companion_core.workspace = true
+companion_disc.workspace = true
+cpal = "0.18"
+# Pictures and sound as they are on DVDs, which Windows can no longer be sure to know.
+filmcraft-ac3 = "0.9"
+filmcraft-mpeg2v = "0.9"
+symphonia-core = "0.5"
+symphonia-bundle-mp3 = { version = "0.5", default-features = false, features = ["mp2"] }
 serde_json.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

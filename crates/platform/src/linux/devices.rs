@@ -3,7 +3,7 @@
 //! from BlueZ. All three are part of Fedora Workstation.
 
 use super::command;
-use crate::{Device, DeviceKind, JoinStep, Result};
+use crate::{Device, DeviceKind, DiscMusic, DiscSong, JoinStep, Result, UNREADABLE_DISC};
 use std::{
     collections::{BTreeMap, HashMap},
     ffi::OsString,
@@ -181,7 +181,26 @@ fn mount_with_gio(address: &str) -> Option<PathBuf> {
 fn open_music_disc(device: &Device) -> Result<PathBuf> {
     let path = device.id.strip_prefix("udisks:").unwrap_or_default();
     let name = path.rsplit('/').next().unwrap_or_default();
-    mount_with_gio(&format!("cdda://{name}/")).ok_or_else(|| "I could not read the music on this disc. Try wiping it with a soft cloth.".into())
+    mount_with_gio(&format!("cdda://{name}/")).ok_or_else(|| UNREADABLE_DISC.into())
+}
+
+/// The songs on a music disc that is open here. GNOME shows each as "Track 1.wav".
+pub fn disc_music(place: &Path) -> Result<DiscMusic> {
+    let mut songs: Vec<(u32, DiscSong)> = fs::read_dir(place)
+        .map_err(|_| UNREADABLE_DISC.to_owned())?
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let number = path.file_name()?.to_str()?.strip_suffix(".wav")?.trim_start_matches(|letter: char| !letter.is_ascii_digit()).parse().ok()?;
+            let seconds = entry.metadata().map_or(0, |about| about.len().saturating_sub(44) / 176_400) as u32;
+            Some((number, DiscSong { path, title: format!("Song {number}"), by: String::new(), seconds }))
+        })
+        .collect();
+    if songs.is_empty() {
+        return Err(UNREADABLE_DISC.into());
+    }
+    songs.sort_by_key(|(number, _)| *number);
+    Ok(DiscMusic { songs: songs.into_iter().map(|(_, song)| song).collect(), ..DiscMusic::default() })
 }
 
 /// Makes a device safe to pull out.

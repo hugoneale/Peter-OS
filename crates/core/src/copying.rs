@@ -29,6 +29,10 @@ pub struct Progress {
     pub stop: AtomicBool,
 }
 
+/// Brings one file off something that ordinary file calls can't read, such as a
+/// camera, and writes it whole to the second place.
+pub type Bring = fn(&Path, &Path, &Progress) -> io::Result<()>;
+
 pub struct Job {
     pub total: usize,
     pub progress: Arc<Progress>,
@@ -37,12 +41,12 @@ pub struct Job {
 
 impl Job {
     /// Copies on another thread, so the screen never freezes.
-    pub fn start(files: Vec<PathBuf>, to: PathBuf, finished: impl FnOnce() + Send + 'static) -> Self {
+    pub fn start(files: Vec<PathBuf>, to: PathBuf, bring: Option<Bring>, finished: impl FnOnce() + Send + 'static) -> Self {
         let progress = Arc::new(Progress::default());
         let (send, result) = channel();
         let (total, shared) = (files.len(), progress.clone());
         std::thread::spawn(move || {
-            let _ = send.send(copy_all(&files, &to, &shared));
+            let _ = send.send(copy_by(&files, &to, bring, &shared));
             finished();
         });
         Self { total, progress, result }
@@ -62,6 +66,14 @@ impl Job {
 }
 
 pub fn copy_all(files: &[PathBuf], to: &Path, progress: &Progress) -> Done {
+    copy_by(files, to, None, progress)
+}
+
+fn copy_by(files: &[PathBuf], to: &Path, bring: Option<Bring>, progress: &Progress) -> Done {
+    let one = |file: &Path| match bring {
+        Some(bring) => bring_one(file, to, bring, progress),
+        None => copy_one(file, to, progress),
+    };
     let mut done = Done::default();
     let ready = fs::create_dir_all(to).is_ok();
     for file in files {
@@ -69,7 +81,7 @@ pub fn copy_all(files: &[PathBuf], to: &Path, progress: &Progress) -> Done {
             done.stopped = true;
             break;
         }
-        match if ready { copy_one(file, to, progress) } else { Err(io::ErrorKind::PermissionDenied.into()) } {
+        match if ready { one(file) } else { Err(io::ErrorKind::PermissionDenied.into()) } {
             Ok(Some(new)) => done.copied.push((new, file.clone())),
             Ok(None) => done.already_there += 1,
             Err(_) if progress.stop.load(Ordering::Relaxed) => done.stopped = true,
@@ -86,6 +98,21 @@ fn copy_one(from: &Path, folder: &Path, progress: &Progress) -> io::Result<Optio
     let Some(to) = free_place(folder, name.as_ref(), |there| same_file(from, there)) else { return Ok(None) };
     copy_file(from, &to, progress)?;
     Ok(Some(to))
+}
+
+/// It has to be here before it can be compared with what is there already.
+fn bring_one(from: &Path, folder: &Path, bring: Bring, progress: &Progress) -> io::Result<Option<PathBuf>> {
+    let name = from.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let part = folder.join(format!(".{}.copying", name.to_string_lossy()));
+    let result = bring(from, &part, progress).and_then(|()| {
+        let Some(to) = free_place(folder, name.as_ref(), |there| same_file(&part, there)) else { return Ok(None) };
+        fs::rename(&part, &to)?;
+        Ok(Some(to))
+    });
+    if !matches!(result, Ok(Some(_))) {
+        let _ = fs::remove_file(&part);
+    }
+    result
 }
 
 /// The first unused name: "Garden.jpg", then "Garden 2.jpg". `None` if one of
@@ -200,6 +227,22 @@ mod tests {
         let again = copy_all(&files, &to, &Progress::default());
         assert_eq!((again.copied.len(), again.already_there), (0, 2));
         assert_eq!(fs::read_dir(&to).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn what_is_brought_is_compared_and_kept_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.jpg"), b"other").unwrap();
+        let bring: Bring = |from, to, _| {
+            fs::write(to, b"half")?;
+            if from.ends_with("loose.jpg") { Err(io::ErrorKind::NotConnected.into()) } else { fs::write(to, b"lake") }
+        };
+        let files = [PathBuf::from("/camera/a.jpg"), PathBuf::from("/camera/loose.jpg")];
+        let done = copy_by(&files, dir.path(), Some(bring), &Progress::default());
+        assert_eq!((done.copied, done.failed), (vec![(dir.path().join("a 2.jpg"), files[0].clone())], vec![files[1].clone()]));
+        assert_eq!(fs::read(dir.path().join("a.jpg")).unwrap(), b"other");
+        assert_eq!(copy_by(&files[..1], dir.path(), Some(bring), &Progress::default()).already_there, 1);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]

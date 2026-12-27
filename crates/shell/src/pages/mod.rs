@@ -13,6 +13,7 @@ pub mod help;
 pub mod home;
 pub mod internet;
 pub mod letter;
+mod look_in;
 pub mod map;
 pub mod money;
 pub mod news;

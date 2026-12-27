@@ -55,7 +55,7 @@ impl Computer {
     fn open_at(&self, size: [f32; 2], web: bool) -> Harness<'static, App> {
         let root = self.dir.path().to_owned();
         let folder = |name: &str| Some(root.join(name));
-        let folders = Folders { documents: folder("Documents"), pictures: folder("Pictures"), downloads: None, desktop: None, music: folder("Music"), films: folder("Videos") };
+        let folders = Folders { documents: folder("Documents"), pictures: folder("Pictures"), downloads: None, desktop: None, music: folder("Music"), films: folder("Videos"), also: None };
         let data = root.join("data");
         let mut harness = Harness::builder()
             .with_size(size)
@@ -470,6 +470,225 @@ fn a_usb_stick_can_be_looked_at_and_copied_from() {
     harness.get_by_label_contains("was taken out before it was ready");
 }
 
+/// What a music disc looks like once Linux has opened it.
+#[cfg(target_os = "linux")]
+fn music_disc(computer: &Computer) -> companion_platform::Device {
+    let place = computer.dir.path().join("cdda:host=sr0");
+    fs::create_dir_all(&place).unwrap();
+    for number in 1..=11u64 {
+        fs::File::create(place.join(format!("Track {number}.wav"))).unwrap().set_len(44 + 176_400 * (180 + number)).unwrap();
+    }
+    companion_platform::Device { id: "disc".into(), kind: companion_platform::DeviceKind::MusicDisc, name: "Audio CD".into(), read_only: true, drive: None, ..stick(&place) }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_songs_on_a_music_disc_are_shown_and_played_in_order() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    let disc = music_disc(&computer);
+    h.state_mut().devices_changed(vec![]);
+    h.state_mut().devices_changed(vec![disc.clone()]);
+    settle(&mut h);
+    h.get_by_label_contains("Your music disc is ready");
+    h.state_mut().go(companion_core::intent::Page::Player, &ctx);
+    settle(&mut h);
+    h.get_by_label_contains("Audio CD. Music disc in the computer").click();
+    wait_for(&mut h, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.music.is_some() && browse.entries.is_some()));
+    let songs: Vec<String> = h.state().devices.browse.as_ref().unwrap().music.as_ref().unwrap().songs.iter().map(|song| song.title.clone()).collect();
+    assert_eq!(songs, (1..=11).map(|number| format!("Song {number}")).collect::<Vec<_>>());
+    h.get_by_label_contains("11 songs, 34 minutes altogether");
+    h.get_by_label_contains("Play Song 2. 3:02").click();
+    settle(&mut h);
+    let player = &h.state().player;
+    assert_eq!((player.on.as_ref().unwrap().title.as_str(), player.place, player.queue.len()), ("Song 2", 1, 11));
+    // Asking for the disc by name starts it from the beginning.
+    h.state_mut().told_to_play(&companion_core::intent::Playing::Some("cd".into()), &ctx);
+    wait_for(&mut h, |app| app.player.place == 0 && app.player.on.as_ref().is_some_and(|on| on.title == "Song 1"));
+    // Getting it ready to take out puts the song away first.
+    h.state_mut().remove_device(&disc, &ctx);
+    assert!(h.state().player.on.is_none());
+    h.state_mut().devices_changed(vec![]);
+    settle(&mut h);
+    h.state_mut().told_to_play(&companion_core::intent::Playing::Some("disc".into()), &ctx);
+    settle(&mut h);
+    h.get_by_label_contains("There is no disc in the computer");
+}
+
+#[test]
+fn a_film_disc_says_what_it_is() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    let place = computer.dir.path().join("film");
+    fs::create_dir_all(place.join("VIDEO_TS")).unwrap();
+    let disc = companion_platform::Device { kind: companion_platform::DeviceKind::Disc, name: "HOLIDAY_FILM".into(), read_only: true, ..stick(&place) };
+    h.state_mut().devices_changed(vec![disc.clone()]);
+    h.state_mut().open_device(&disc, &ctx);
+    wait_for(&mut h, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.films.is_some()));
+    settle(&mut h);
+    if companion_platform::has_vlc() {
+        h.get_by_label("Play the film");
+    } else {
+        h.get_by_label_contains("needs VLC, a free program");
+        h.state_mut().told_to_play(&companion_core::intent::Playing::Some("dvd".into()), &ctx);
+        wait_for(&mut h, |app| app.caption().contains("is not on this computer"));
+    }
+}
+
+#[test]
+fn a_home_made_film_disc_plays_without_anything_else() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open_with_web(true);
+    h.state_mut().player.silent = true;
+    let ctx = h.ctx.clone();
+    let place = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../disc/tests/film");
+    let disc = companion_platform::Device { kind: companion_platform::DeviceKind::Disc, name: "HOLIDAY_FILM".into(), read_only: true, ..stick(&place) };
+    h.state_mut().devices_changed(vec![disc.clone()]);
+    h.state_mut().open_device(&disc, &ctx);
+    wait_for(&mut h, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.films.is_some()));
+    settle(&mut h);
+    h.get_by_label_contains("There are 2 films on this disc");
+    h.get_by_label_contains("Play Film 2. 12 seconds").click();
+    settle(&mut h);
+    let on = h.state().player.on.as_ref().unwrap();
+    assert!(on.film && on.title == "Film 2", "{}", on.title);
+    let is_shown = |app: &App| app.player.picture.is_some() && app.player.on.as_ref().is_some_and(|on| on.opened && on.at > 0.6 && on.sounds.len() == 2);
+    wait_for(&mut h, is_shown);
+    // Asking for it by name starts the first one.
+    h.state_mut().told_to_play(&companion_core::intent::Playing::Some("dvd".into()), &ctx);
+    wait_for(&mut h, |app| app.player.on.as_ref().is_some_and(|on| on.title == "Film 1"));
+    wait_for(&mut h, is_shown);
+}
+
+#[test]
+fn songs_on_a_stick_go_on_to_the_next_one() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    let place = computer.dir.path().join("stick");
+    fs::create_dir_all(&place).unwrap();
+    for name in ["1 Morning.mp3", "2 Noon.mp3", "3 Night.mp3", "Notes.txt"] {
+        fs::write(place.join(name), b"x").unwrap();
+    }
+    h.state_mut().devices_changed(vec![stick(&place)]);
+    h.state_mut().open_device(&stick(&place), &ctx);
+    wait_for(&mut h, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.entries.is_some()));
+    let songs = h.state().on_device_beside(&place.join("2 Noon.mp3")).unwrap();
+    assert_eq!((songs.len(), &songs[1]), (3, &place.join("2 Noon.mp3")));
+    assert!(h.state().on_device_beside(&place.join("Notes.txt")).is_none());
+}
+
+/// A camera without a folder of its own. `loose` is when its lead comes out.
+struct PretendCamera {
+    photos: Vec<(String, Vec<u8>, u64)>,
+    loose: std::sync::atomic::AtomicBool,
+}
+
+impl companion_platform::portable::Store for PretendCamera {
+    fn inside(&self, folder: Option<&str>) -> std::io::Result<Vec<companion_platform::portable::Told>> {
+        use companion_platform::portable::Told;
+        if self.loose.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(std::io::ErrorKind::NotConnected.into());
+        }
+        let folders = |name: &str| vec![Told { id: name.into(), name: name.into(), folder: true, ..Told::default() }];
+        Ok(match folder {
+            None => folders("SD"),
+            Some("SD") => folders("DCIM"),
+            Some("DCIM") => folders("100CANON"),
+            _ => {
+                let one = |(at, (name, words, when)): (usize, &(String, Vec<u8>, u64))| Told {
+                    id: at.to_string(),
+                    name: name.clone(),
+                    size: Some(words.len() as u64),
+                    changed: Some(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(*when)),
+                    ..Told::default()
+                };
+                self.photos.iter().enumerate().map(one).collect()
+            }
+        })
+    }
+    fn read(&self, id: &str) -> std::io::Result<Box<dyn std::io::Read + '_>> {
+        if self.loose.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(std::io::ErrorKind::NotConnected.into());
+        }
+        Ok(Box::new(self.photos[id.parse::<usize>().unwrap()].1.as_slice()))
+    }
+    fn small_picture(&self, id: &str) -> std::io::Result<Vec<u8>> {
+        Ok(self.photos[id.parse::<usize>().unwrap()].1.clone())
+    }
+}
+
+#[test]
+fn a_camera_without_a_drive_letter_opens_and_copies() {
+    use crate::devices::Answer;
+    use companion_platform::{Device, DeviceKind, portable};
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    let ctx = harness.ctx.clone();
+    let pictures = computer.dir.path().join("Pictures");
+    let read = |name: &str| fs::read(pictures.join(name)).unwrap();
+    let mut photos = vec![("IMG_0001.PNG".to_owned(), read("Garden.png"), 1_700_000_000)];
+    // The same picture with something after it, so that each is a new one.
+    for (at, name) in ["Beach.png", "Boat.png", "Birthday.png", "Christmas.png"].iter().enumerate() {
+        photos.push((format!("IMG_000{}.PNG", at + 2), [read(name), vec![at as u8]].concat(), 1_750_000_000 + at as u64 * 86_400));
+    }
+    photos.push(("MVI_0006.MOV".into(), b"film".to_vec(), 1_760_000_000));
+    photos.push(("MVI_0006.THM".into(), b"notes".to_vec(), 1_760_000_000));
+    let camera = std::sync::Arc::new(PretendCamera { photos, loose: false.into() });
+    let device = Device { id: "phone:canon".into(), kind: DeviceKind::Camera, name: "Canon IXUS 185".into(), place: None, size: None, free: None, drive: None, read_only: true, ..stick(&pictures) };
+    harness.state_mut().devices_changed(vec![]);
+    harness.state_mut().devices_changed(vec![device.clone()]);
+    press(&mut harness, "My Files");
+    harness.get_by_label_contains("Canon IXUS 185. Camera");
+    let top = portable::add(&device.id, camera.clone());
+    let opened = Answer::Opened(device.clone(), Ok(top.clone()));
+    harness.state_mut().devices.away(&ctx, move || opened);
+    let read_it = |app: &App| app.devices.browse.as_ref().is_some_and(|browse| browse.entries.is_some());
+    wait_for(&mut harness, read_it);
+    // Straight to the pictures, with the newest first and nothing that can't be shown.
+    let browse = harness.state().devices.browse.as_ref().unwrap();
+    assert_eq!(browse.folder, top.join("SD/DCIM/100CANON"));
+    let names: Vec<_> = browse.entries.as_ref().unwrap().iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(names, ["MVI_0006.MOV", "IMG_0005.PNG", "IMG_0004.PNG", "IMG_0003.PNG", "IMG_0002.PNG", "IMG_0001.PNG"]);
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(10));
+        harness.run_steps(1);
+    }
+    if let Ok(out) = std::env::var("SCREENS") {
+        harness.render().unwrap().save(Path::new(&out).join("camera-open.png")).unwrap();
+    }
+    assert!(harness.query_by_label("Put files on it").is_none());
+    // One is looked at, from a copy that is not kept.
+    harness.get_by_label_contains("Photograph IMG_0005,").click();
+    wait_for(&mut harness, |app| app.reader.is_some());
+    assert!(harness.state().reader.as_ref().unwrap().path().starts_with(&harness.state().scratch), "{}", harness.state().caption());
+    harness.state_mut().close_reader();
+    settle(&mut harness);
+    // Garden is in Pictures already, under another name and with another date.
+    press(&mut harness, "Copy new photographs to my Pictures");
+    wait_for(&mut harness, |app| !app.devices.is_busy());
+    let album = fs::read_dir(&pictures).unwrap().flatten().find(|entry| entry.path().is_dir()).unwrap().path();
+    assert!(album.file_name().unwrap().to_string_lossy().starts_with("From Canon IXUS 185"));
+    let mut copied: Vec<_> = fs::read_dir(&album).unwrap().flatten().map(|entry| entry.file_name().into_string().unwrap()).collect();
+    copied.sort();
+    assert_eq!(copied, ["IMG_0002.PNG", "IMG_0003.PNG", "IMG_0004.PNG", "IMG_0005.PNG", "MVI_0006.MOV"]);
+    assert_eq!(fs::read(album.join("IMG_0003.PNG")).unwrap(), camera.photos[2].1);
+    // Asked again, there is nothing to do.
+    wait_for(&mut harness, |app| app.files.iter().any(|item| item.name == "IMG_0005") && !app.is_looking_for_files());
+    harness.state_mut().copy_new_photos(&ctx);
+    wait_for(&mut harness, |app| !app.devices.is_busy());
+    assert!(harness.state().caption().contains("no new photographs"), "{}", harness.state().caption());
+    // With the lead out, it never says that everything has been copied.
+    camera.loose.store(true, std::sync::atomic::Ordering::Relaxed);
+    harness.state_mut().copy_new_photos(&ctx);
+    wait_for(&mut harness, |app| !app.devices.is_busy());
+    assert!(harness.state().caption().contains("has stopped answering"), "{}", harness.state().caption());
+    harness.state_mut().devices_changed(vec![]);
+    assert!(harness.state().devices.browse.is_none() && harness.state().caption().contains("switched itself off"));
+}
+
 #[test]
 fn backups_are_made_and_lost_files_come_back() {
     let computer = Computer::new(ready());
@@ -611,7 +830,7 @@ fn pictures_of_every_screen() {
         snap(&mut harness, &format!("{profile:?}-letter"));
         use crate::pages::settings::Part;
         let ctx = harness.ctx.clone();
-        for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting] {
+        for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting, Part::Updates] {
             harness.state_mut().open_settings(part, &ctx);
             settle(&mut harness);
             snap(&mut harness, &format!("{profile:?}-Settings-{part:?}"));
@@ -1740,7 +1959,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
             }
         })));
     }
-    for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting] {
+    for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting, Part::Updates] {
         all.push((format!("Settings-{part:?}"), Box::new(move |app, ctx| app.open_settings(part, ctx))));
     }
     for (name, place) in [("Weather-first", false), ("Weather-waiting", true), ("Weather-refused-key", true)] {
@@ -4490,5 +4709,155 @@ fn a_report_says_what_went_wrong_and_nothing_private() {
     }
     for private in ["zebedee", "swordfish", "987.65", "98765"] {
         assert!(!report.to_lowercase().contains(private), "{private} is in {report}");
+    }
+}
+
+#[test]
+fn files_come_and_go_by_themselves_and_are_remembered() {
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    let root = computer.dir.path().to_owned();
+    let has = |h: &Harness<'_, App>, name: &str| h.state().files.iter().any(|item| item.name == name);
+    // Nobody asks for another look: the change itself is noticed.
+    let wait_for = |h: &mut Harness<'_, App>, name: &str, there: bool| {
+        for _ in 0..200 {
+            h.run_steps(1);
+            if has(h, name) == there {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("{name} should be there: {there}");
+    };
+    fs::create_dir_all(root.join("Documents/New folder/Inside")).unwrap();
+    fs::write(root.join("Documents/New folder/Inside/Will.docx"), b"x").unwrap();
+    wait_for(&mut harness, "Will", true);
+    fs::write(root.join("Documents/New folder/Inside/Deeds.wps"), b"x").unwrap();
+    wait_for(&mut harness, "Deeds", true);
+    fs::remove_dir_all(root.join("Documents/New folder")).unwrap();
+    wait_for(&mut harness, "Will", false);
+    // The list is written down without the names being readable.
+    let kept = || fs::read_dir(root.join("data/recall")).into_iter().flatten().flatten().map(|entry| fs::read(entry.path()).unwrap()).collect::<Vec<_>>();
+    for _ in 0..200 {
+        if !kept().is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!kept().is_empty() && kept().iter().all(|bytes| !bytes.windows(6).any(|part| part == b"Garden")));
+}
+
+#[test]
+fn another_place_can_be_looked_in_and_one_can_be_left_out() {
+    let computer = Computer::new(ready());
+    let old = computer.dir.path().join("Old computer");
+    fs::create_dir_all(old.join("Papers")).unwrap();
+    fs::write(old.join("Papers/Pension.pdf"), b"x").unwrap();
+    let mut harness = computer.open();
+    let has = |h: &Harness<'_, App>, name: &str| h.state().files.iter().any(|item| item.name == name);
+    assert!(!has(&harness, "Pension"));
+    press(&mut harness, "My Files");
+    press(&mut harness, "Where I look");
+    assert!(harness.state().lookout.places.iter().any(|place| place.path.ends_with("Videos") && place.state == companion_core::finder::State::Missing));
+    press(&mut harness, "Look somewhere else too");
+    harness.state_mut().lookout.picking = Some(old.clone());
+    harness.run_steps(2);
+    press(&mut harness, "Look in this folder");
+    assert!(has(&harness, "Pension"));
+    assert_eq!(harness.state().settings.look_in, [old]);
+    harness.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Pictures").click();
+    settle(&mut harness);
+    assert!(!has(&harness, "Garden") && has(&harness, "Household"));
+}
+
+mod updates {
+    use super::*;
+    use crate::pages::settings::Part;
+    use companion_update::{Notice, RECORDS, State, Version, own, state::{Kept, own_copy}};
+
+    fn newer() -> Version {
+        Version(own().0 + 1, 0, 0)
+    }
+
+    fn waiting() -> State {
+        State { ready: Some(Notice { version: newer(), size: 1, sha256: "00".repeat(32), news: "Bigger buttons.".into() }), ..State::default() }
+    }
+
+    #[test]
+    fn a_waiting_version_is_shown_and_put_in_when_nobody_is_there() {
+        let computer = Computer::new(ready());
+        let mut harness = computer.open();
+        wait_for(&mut harness, |app| !app.is_looking_for_files());
+        harness.state_mut().updates.pretend(waiting());
+        settle(&mut harness);
+        assert!(harness.query_by_label_contains("New version ready").is_some());
+        // Somebody is writing, so it waits however long they stop to think.
+        press(&mut harness, "Documents");
+        press(&mut harness, "Write a letter");
+        harness.state_mut().updates.pretend_left_alone();
+        settle(&mut harness);
+        assert!(!harness.state().is_quiet() && !crate::update::is_leaving() && harness.state().letter.is_some());
+        press(&mut harness, "Home");
+        wait_for(&mut harness, |app| !app.is_looking_for_files());
+        assert!(harness.state().is_quiet() && !crate::update::is_leaving());
+        harness.state_mut().updates.pretend_left_alone();
+        settle(&mut harness);
+        assert!(crate::update::is_leaving());
+    }
+
+    #[test]
+    fn the_user_is_told_once_what_happened() {
+        let computer = Computer::new(ready());
+        let mut harness = computer.open();
+        let mut state = waiting();
+        state.refuse(newer(), "It stopped soon after it started.");
+        harness.state_mut().updates.pretend(state);
+        harness.state_mut().updates.pretend_left_alone();
+        settle(&mut harness);
+        let said = harness.state().caption().to_owned();
+        assert!(said.contains("went back to the one before") && said.contains("stopped soon"), "{said}");
+        assert!(!harness.state().updates.kept().untold);
+    }
+
+    #[test]
+    fn going_back_is_asked_about_first() {
+        let computer = Computer::new(ready());
+        let mut harness = computer.open();
+        let ctx = harness.ctx.clone();
+        let state = State { now: Some(own_copy()), before: Some(Kept { version: Version(0, 1, 0), records: RECORDS }), ..State::default() };
+        harness.state_mut().updates.pretend(state);
+        harness.state_mut().open_settings(Part::Updates, &ctx);
+        settle(&mut harness);
+        harness.get_by_label_contains("Go back to version 0.1.0").click();
+        settle(&mut harness);
+        press(&mut harness, "Stay with this one");
+        assert!(!harness.state().updates.kept().go_back);
+        harness.get_by_label_contains("Get new versions by itself").click();
+        settle(&mut harness);
+        assert!(harness.state().updates.kept().off);
+    }
+
+    /// `SCREENS=folder cargo test -p companion_shell pictures_of_updates -- --ignored`
+    #[test]
+    #[ignore = "needs a graphics driver"]
+    fn pictures_of_updates() {
+        let out = std::env::var("SCREENS").unwrap_or_else(|_| "screens".into());
+        fs::create_dir_all(&out).unwrap();
+        let computer = Computer::new(ready());
+        let mut harness = computer.open();
+        let ctx = harness.ctx.clone();
+        let mut after = State { now: Some(own_copy()), before: Some(Kept { version: Version(0, 17, 0), records: RECORDS }), checked: Some(chrono::Local::now()), ..State::default() };
+        after.refuse(newer(), "It stopped soon after it started.");
+        for (name, state) in [("ready", waiting()), ("after", after)] {
+            harness.state_mut().updates.pretend(state);
+            press(&mut harness, "Home");
+            settle(&mut harness);
+            harness.render().unwrap().save(Path::new(&out).join(format!("Home-{name}.png"))).unwrap();
+            harness.state_mut().open_settings(Part::Updates, &ctx);
+            settle(&mut harness);
+            harness.render().unwrap().save(Path::new(&out).join(format!("Updates-{name}.png"))).unwrap();
+        }
+        press(&mut harness, "Settings");
+        harness.render().unwrap().save(Path::new(&out).join("Settings.png")).unwrap();
     }
 }
