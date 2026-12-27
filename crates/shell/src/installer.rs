@@ -64,7 +64,7 @@ impl Hands for Real {
         platform::ask_to_close();
     }
     fn install(&self) -> Result<()> {
-        platform::install()
+        put_on()
     }
     fn is_in_place(&self) -> bool {
         platform::is_in_place()
@@ -84,6 +84,14 @@ impl Hands for Real {
     fn hush(&self) {
         self.0.stop();
     }
+}
+
+/// Windows is told the version that the updater goes by, which differs from the
+/// one in Cargo.toml while updates are being tested.
+fn put_on() -> Result<()> {
+    platform::install()?;
+    platform::set_installed_version(&own().to_string());
+    Ok(())
 }
 
 /// Browsers write a dot for a space, and a number when it was fetched before.
@@ -111,7 +119,7 @@ pub fn run(remove: bool) -> ExitCode {
 /// Without a window, for somebody who looks after many computers.
 pub fn install_quietly(with_computer: bool) -> ExitCode {
     let older = platform::installed_version().and_then(|version| Version::read(&version)).is_none_or(|here| here <= own());
-    if older && platform::close_without_asking() && platform::install().is_ok() && (!with_computer || platform::set_starts_with_computer(true, false).is_ok()) {
+    if older && platform::close_without_asking() && put_on().is_ok() && (!with_computer || platform::set_starts_with_computer(true, false).is_ok()) {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
