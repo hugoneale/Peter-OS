@@ -744,6 +744,13 @@ A copy of Companion that is installed on Windows takes new versions by itself, o
 they are published. Each one is signed, and is tried before the old one is replaced.
 If it fails, the old one comes back. [How to send one](docs/updates.md).
 
+## Starting instead of Windows
+
+Companion can open on top of the normal desktop when the computer starts, or in place of
+it. Both are a choice in Settings, Starting up. If it fails, or its file is gone, the
+normal desktop comes by itself, and Ctrl, Alt and Home together bring it at any time.
+[For whoever sets it up](docs/instead-of-windows.md).
+
 ## Build on Fedora
 
     sudo dnf install cargo rust gcc gcc-c++ alsa-lib-devel gtk3-devel webkit2gtk4.1-devel gstreamer1-devel gstreamer1-plugins-base-devel rpm-build
