@@ -544,6 +544,10 @@ impl Player {
                 say(&Event::End);
             }
             MF_MEDIA_ENGINE_EVENT_ERROR => {
+                companion_core::log::fault("playing a film or song", &code);
+                if cfg!(debug_assertions) {
+                    eprintln!("the engine says {code:?}, {about}");
+                }
                 let missing = [MF_E_TOPO_CODEC_NOT_FOUND, MF_E_UNSUPPORTED_BYTESTREAM_TYPE, MF_E_INVALIDMEDIATYPE].contains(&code) || about == MF_MEDIA_ENGINE_ERR_SRC_NOT_SUPPORTED.0 as usize && self.is_known();
                 self.fail(match missing {
                     true => "This computer does not have the part that plays this kind of file. A helper can add it: the guide that came with Companion says how.",
