@@ -1,10 +1,15 @@
 // Runs before our other scripts, in the same private space, in every part of a
 // page. WebView2 opens some boxes as windows of their own, which would come up
 // in the wrong place, so those are shown by the main screen instead.
-window.webkit = { messageHandlers: { companion: { postMessage: (text) => companionTell(text) } } };
+// The way to the main screen is put in by hand soon after the page opens, so what
+// is said before then waits for it.
+const companionUnsaid = [];
+const companionSay = (text) => { window.companionTell ? companionTell(text) : companionUnsaid.push(text); };
+window.companionHeard = () => { if (window.companionTell) for (const text of companionUnsaid.splice(0)) companionTell(text); };
+window.webkit = { messageHandlers: { companion: { postMessage: companionSay } } };
 window.companionTab = TAB;
 (() => {
-  const tell = (message) => companionTell(JSON.stringify({ tab: window.companionTab, ...message }));
+  const tell = (message) => companionSay(JSON.stringify({ tab: window.companionTab, ...message }));
   // This also works on websites that forbid styles they did not make themselves.
   const bars = new CSSStyleSheet();
   bars.replaceSync(BARS + 'input::-webkit-calendar-picker-indicator{display:none!important}');
@@ -46,6 +51,8 @@ window.companionTab = TAB;
     option.selected = true;
     for (const kind of ['input', 'change']) list.dispatchEvent(new Event(kind, { bubbles: true }));
   };
+  // Choosing a colour needs a window of the engine's own.
+  addEventListener('click', (event) => { if (event.composedPath()[0]?.type === 'color') event.preventDefault(); }, true);
   // Suggestions from the website would be a window of their own too.
   addEventListener('focusin', (event) => event.composedPath()[0]?.removeAttribute?.('list'), true);
 })();

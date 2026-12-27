@@ -121,6 +121,22 @@ pub fn ask(web: &ICoreWebView2, script: &str, then: impl FnOnce(Value) + 'static
     });
 }
 
+/// Lets our private space in one part of a page talk to this program.
+///
+/// Asking for this by the name of the space only works for spaces that are there
+/// already, unless we also ask for the news described above. So it is done for
+/// each part of a page as it opens. Doing it twice does no harm.
+pub fn hear(web: &ICoreWebView2, session: &str, frame: &str) {
+    let (page, own) = (web.clone(), session.to_owned());
+    call(web, session, "Page.createIsolatedWorld", &json!({ "frameId": frame, "worldName": APART }), move |space| {
+        let Some(space) = space.and_then(|space| space["executionContextId"].as_i64()) else { return };
+        let next = (page.clone(), own.clone());
+        call(&page, &own, "Runtime.addBinding", &json!({ "name": "companionTell", "executionContextId": space }), move |_| {
+            ask_in(&next.0, &next.1, space, "window.companionHeard?.()", |_| {});
+        });
+    });
+}
+
 /// The same, where the space is known already.
 pub fn ask_in(web: &ICoreWebView2, session: &str, space: i64, script: &str, then: impl FnOnce(Value) + 'static) {
     call(web, session, "Runtime.evaluate", &json!({ "expression": script, "contextId": space, "returnByValue": true }), |answer| {
