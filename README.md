@@ -5,6 +5,25 @@ when the computer starts, and the normal desktop is always one button away.
 
 Fedora comes first. Windows 11 is built from the same code.
 
+## Get it for Windows 11 (early version)
+
+1. Download **[Companion-Windows.zip](https://github.com/hugoneale/Peter-OS/raw/downloads/Companion-Windows.zip)**.
+2. Open the zip and drag **CompanionDesktop.exe** out, for example onto the Desktop.
+3. Double-click it. Windows may say it "protected your PC", because the program is
+   not signed yet: press **More info**, then **Run anyway**.
+
+The first screen asks your name and takes you through the rest. Nothing else needs
+installing.
+
+This is an early version, put here so it can be tried while the testing goes on:
+
+- The Internet, music, films, PDFs and the PC's settings passed their checks on a real
+  Windows 11 PC. The full regression test is not finished.
+- Letters, spreadsheets and slides only open if LibreOffice is installed. Companion's
+  own editors are being built and will replace it.
+- The weather forecast is switched off in this build.
+- It cannot update itself yet. When the first full release comes out, replace it by hand.
+
 ## Install on Fedora
 
     sudo dnf install ./companion-desktop-0.17.3-1.x86_64.rpm
