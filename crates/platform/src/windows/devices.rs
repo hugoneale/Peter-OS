@@ -3,11 +3,13 @@
 //! from the list of what is plugged in.
 
 use super::around::Com;
-use crate::{Device, DeviceKind, DiscMusic, DiscSong, JoinStep, Result, UNREADABLE_DISC, wireless_kind};
+use super::portable::Portable;
+use companion_core::log;
+use crate::{Device, DeviceKind, DiscMusic, DiscSong, JoinStep, Result, UNREADABLE_DISC, portable, wireless_kind};
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use windows::{
@@ -201,13 +203,17 @@ pub fn open_device(device: &Device) -> Result<PathBuf> {
     if let Some(why) = &device.trouble {
         return Err(why.clone());
     }
+    if let Some(id) = device.id.strip_prefix("phone:") {
+        return open_portable(device, id);
+    }
     device.place.clone().ok_or_else(|| "There are no files on this device.".into())
 }
 
 /// Makes a device safe to pull out.
 pub fn remove_device(device: &Device) -> Result<()> {
-    // Nothing of a phone or camera is held open, so there is nothing to close.
+    // They are only ever read, so letting go of them is enough.
     if device.id.starts_with("phone:") {
+        portable::close(|open| open != device.id);
         return Ok(());
     }
     let Some(letter) = device.id.strip_prefix("drive:").and_then(|letter| letter.chars().next()) else { return Err("This can simply be unplugged.".into()) };
@@ -380,7 +386,7 @@ fn wired_controls() -> Vec<Device> {
 
 // ---- Phones and cameras ----------------------------------------------------
 
-/// They have no drive letter, so they are only listed, with where to find them.
+/// They have no drive letter, and are read by `portable` once they are opened.
 fn phones_and_cameras() -> Vec<Device> {
     let all = DeviceInformation::FindAllAsyncDeviceClass(DeviceClass::PortableStorageDevice).and_then(|finding| finding.join());
     let Ok(all) = all else { return Vec::new() };
@@ -391,12 +397,35 @@ fn phones_and_cameras() -> Vec<Device> {
             return None;
         }
         let name = about.Name().ok()?.to_string_lossy();
-        let kind = if name.to_lowercase().contains("camera") { DeviceKind::Camera } else { DeviceKind::Phone };
+        let kind = if portable::is_camera(&id, &name) { DeviceKind::Camera } else { DeviceKind::Phone };
         let mut device = Device::new(format!("phone:{id}"), kind, name);
-        device.trouble = Some("I can't open phones and cameras yet. Unlock it, then look for it in File Explorer, under This PC.".to_owned());
+        device.read_only = true;
         Some(device)
     };
-    all.into_iter().filter_map(one).collect()
+    let found: Vec<Device> = all.into_iter().filter_map(one).collect();
+    // One that was unplugged is let go of.
+    portable::close(|open| found.iter().any(|device| device.id == open));
+    found
+}
+
+fn open_portable(device: &Device, id: &str) -> Result<PathBuf> {
+    let camera = device.kind == DeviceKind::Camera;
+    let silent = || {
+        if camera {
+            format!("“{}” is not answering. Check that it is switched on and set to look at pictures. If another camera program is open, close it. Then press Open again.", device.name)
+        } else {
+            format!("“{}” is not answering. Unlock the phone, then press Open again.", device.name)
+        }
+    };
+    let store = Portable::open(id).inspect_err(log::because("opening a camera or phone")).map_err(|_| silent())?;
+    let top = portable::add(&device.id, Arc::new(store));
+    // A locked phone opens, but shows nothing inside.
+    match portable::list(&top).inspect_err(log::because("looking inside a camera or phone")) {
+        Ok(inside) if !inside.is_empty() => Ok(top),
+        Ok(_) if camera => Err(format!("“{}” has no memory card that I can see. Check that the card is in and the camera is switched on, then press Open again.", device.name)),
+        Ok(_) => Err(format!("“{}” has not agreed yet. Unlock the phone, look at its screen, and press Allow or Trust. On an Android phone, choose File transfer. Then press Open again.", device.name)),
+        Err(_) => Err(silent()),
+    }
 }
 
 // ---- Wireless ---------------------------------------------------------------

@@ -5,6 +5,7 @@ use crate::{
     sheets::Sheet,
     widgets::{self, Icon, Style},
 };
+use companion_platform::portable;
 use companion_core::{
     albums::{self, Album, Moved},
     files::{Item, Kind},
@@ -209,7 +210,15 @@ pub fn read(path: &Path, size: u32) -> Option<ColorImage> {
 
 /// The right way up, and no larger than this.
 pub fn read_whole(path: &Path, size: u32) -> Option<RgbaImage> {
-    let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    if portable::holds(path) {
+        // Only the small one, as the whole picture can take seconds to come.
+        return decode(ImageReader::new(std::io::Cursor::new(portable::small_picture(path)?)), size);
+    }
+    decode(ImageReader::open(path).ok()?, size)
+}
+
+fn decode(reader: ImageReader<impl std::io::BufRead + std::io::Seek>, size: u32) -> Option<RgbaImage> {
+    let mut reader = reader.with_guessed_format().ok()?;
     let mut limits = Limits::default();
     limits.max_alloc = Some(1024 * 1024 * 1024);
     reader.limits(limits);

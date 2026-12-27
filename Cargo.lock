@@ -1137,6 +1137,7 @@ dependencies = [
 name = "companion_platform"
 version = "0.17.3"
 dependencies = [
+ "companion_core",
  "companion_disc",
  "rustix 1.1.7",
  "serde",

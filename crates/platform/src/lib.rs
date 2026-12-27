@@ -2,6 +2,8 @@
 //! program never calls Windows directly, and there is no general way to run a
 //! command from here: each function does one named thing.
 
+pub mod portable;
+
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]

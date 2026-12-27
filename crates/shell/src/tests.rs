@@ -554,6 +554,115 @@ fn songs_on_a_stick_go_on_to_the_next_one() {
     assert!(h.state().on_device_beside(&place.join("Notes.txt")).is_none());
 }
 
+/// A camera without a folder of its own. `loose` is when its lead comes out.
+struct PretendCamera {
+    photos: Vec<(String, Vec<u8>, u64)>,
+    loose: std::sync::atomic::AtomicBool,
+}
+
+impl companion_platform::portable::Store for PretendCamera {
+    fn inside(&self, folder: Option<&str>) -> std::io::Result<Vec<companion_platform::portable::Told>> {
+        use companion_platform::portable::Told;
+        if self.loose.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(std::io::ErrorKind::NotConnected.into());
+        }
+        let folders = |name: &str| vec![Told { id: name.into(), name: name.into(), folder: true, ..Told::default() }];
+        Ok(match folder {
+            None => folders("SD"),
+            Some("SD") => folders("DCIM"),
+            Some("DCIM") => folders("100CANON"),
+            _ => {
+                let one = |(at, (name, words, when)): (usize, &(String, Vec<u8>, u64))| Told {
+                    id: at.to_string(),
+                    name: name.clone(),
+                    size: Some(words.len() as u64),
+                    changed: Some(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(*when)),
+                    ..Told::default()
+                };
+                self.photos.iter().enumerate().map(one).collect()
+            }
+        })
+    }
+    fn read(&self, id: &str) -> std::io::Result<Box<dyn std::io::Read + '_>> {
+        if self.loose.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(std::io::ErrorKind::NotConnected.into());
+        }
+        Ok(Box::new(self.photos[id.parse::<usize>().unwrap()].1.as_slice()))
+    }
+    fn small_picture(&self, id: &str) -> std::io::Result<Vec<u8>> {
+        Ok(self.photos[id.parse::<usize>().unwrap()].1.clone())
+    }
+}
+
+#[test]
+fn a_camera_without_a_drive_letter_opens_and_copies() {
+    use crate::devices::Answer;
+    use companion_platform::{Device, DeviceKind, portable};
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    let ctx = harness.ctx.clone();
+    let pictures = computer.dir.path().join("Pictures");
+    let read = |name: &str| fs::read(pictures.join(name)).unwrap();
+    let mut photos = vec![("IMG_0001.PNG".to_owned(), read("Garden.png"), 1_700_000_000)];
+    // The same picture with something after it, so that each is a new one.
+    for (at, name) in ["Beach.png", "Boat.png", "Birthday.png", "Christmas.png"].iter().enumerate() {
+        photos.push((format!("IMG_000{}.PNG", at + 2), [read(name), vec![at as u8]].concat(), 1_750_000_000 + at as u64 * 86_400));
+    }
+    photos.push(("MVI_0006.MOV".into(), b"film".to_vec(), 1_760_000_000));
+    photos.push(("MVI_0006.THM".into(), b"notes".to_vec(), 1_760_000_000));
+    let camera = std::sync::Arc::new(PretendCamera { photos, loose: false.into() });
+    let device = Device { id: "phone:canon".into(), kind: DeviceKind::Camera, name: "Canon IXUS 185".into(), place: None, size: None, free: None, drive: None, read_only: true, ..stick(&pictures) };
+    harness.state_mut().devices_changed(vec![]);
+    harness.state_mut().devices_changed(vec![device.clone()]);
+    press(&mut harness, "My Files");
+    harness.get_by_label_contains("Canon IXUS 185. Camera");
+    let top = portable::add(&device.id, camera.clone());
+    let opened = Answer::Opened(device.clone(), Ok(top.clone()));
+    harness.state_mut().devices.away(&ctx, move || opened);
+    let read_it = |app: &App| app.devices.browse.as_ref().is_some_and(|browse| browse.entries.is_some());
+    wait_for(&mut harness, read_it);
+    // Straight to the pictures, with the newest first and nothing that can't be shown.
+    let browse = harness.state().devices.browse.as_ref().unwrap();
+    assert_eq!(browse.folder, top.join("SD/DCIM/100CANON"));
+    let names: Vec<_> = browse.entries.as_ref().unwrap().iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(names, ["MVI_0006.MOV", "IMG_0005.PNG", "IMG_0004.PNG", "IMG_0003.PNG", "IMG_0002.PNG", "IMG_0001.PNG"]);
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(10));
+        harness.run_steps(1);
+    }
+    if let Ok(out) = std::env::var("SCREENS") {
+        harness.render().unwrap().save(Path::new(&out).join("camera-open.png")).unwrap();
+    }
+    assert!(harness.query_by_label("Put files on it").is_none());
+    // One is looked at, from a copy that is not kept.
+    harness.get_by_label_contains("Photograph IMG_0005,").click();
+    wait_for(&mut harness, |app| app.reader.is_some());
+    assert!(harness.state().reader.as_ref().unwrap().path().starts_with(&harness.state().scratch), "{}", harness.state().caption());
+    harness.state_mut().close_reader();
+    settle(&mut harness);
+    // Garden is in Pictures already, under another name and with another date.
+    press(&mut harness, "Copy new photographs to my Pictures");
+    wait_for(&mut harness, |app| !app.devices.is_busy());
+    let album = fs::read_dir(&pictures).unwrap().flatten().find(|entry| entry.path().is_dir()).unwrap().path();
+    assert!(album.file_name().unwrap().to_string_lossy().starts_with("From Canon IXUS 185"));
+    let mut copied: Vec<_> = fs::read_dir(&album).unwrap().flatten().map(|entry| entry.file_name().into_string().unwrap()).collect();
+    copied.sort();
+    assert_eq!(copied, ["IMG_0002.PNG", "IMG_0003.PNG", "IMG_0004.PNG", "IMG_0005.PNG", "MVI_0006.MOV"]);
+    assert_eq!(fs::read(album.join("IMG_0003.PNG")).unwrap(), camera.photos[2].1);
+    // Asked again, there is nothing to do.
+    wait_for(&mut harness, |app| app.files.iter().any(|item| item.name == "IMG_0005") && !app.is_looking_for_files());
+    harness.state_mut().copy_new_photos(&ctx);
+    wait_for(&mut harness, |app| !app.devices.is_busy());
+    assert!(harness.state().caption().contains("no new photographs"), "{}", harness.state().caption());
+    // With the lead out, it never says that everything has been copied.
+    camera.loose.store(true, std::sync::atomic::Ordering::Relaxed);
+    harness.state_mut().copy_new_photos(&ctx);
+    wait_for(&mut harness, |app| !app.devices.is_busy());
+    assert!(harness.state().caption().contains("has stopped answering"), "{}", harness.state().caption());
+    harness.state_mut().devices_changed(vec![]);
+    assert!(harness.state().devices.browse.is_none() && harness.state().caption().contains("switched itself off"));
+}
+
 #[test]
 fn backups_are_made_and_lost_files_come_back() {
     let computer = Computer::new(ready());
