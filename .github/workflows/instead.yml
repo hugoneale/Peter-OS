@@ -1,0 +1,33 @@
+name: Try instead of Windows
+
+on:
+  push:
+    branches: [claude/project-thread-cnidv6]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: What Windows ${{ matrix.edition }} does by itself
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [home, pro]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Make room, and let this user start a computer inside this one
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo chmod a+rw /dev/kvm
+          df -h / /mnt; free -g
+      - run: python3 -u scripts/computer/probe.py ${{ matrix.edition }} "$RUNNER_TEMP/computer"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures-${{ matrix.edition }}
+          path: ${{ runner.temp }}/computer/pictures
