@@ -45,6 +45,8 @@ pub enum Dialog {
     TurnOff,
     RemoveEntry { id: u64, what: String },
     ReplaceWindows,
+    /// To the version of Companion before this one.
+    GoBackAVersion,
     AddMoney { what: String, pence: i64, money_in: bool },
     /// May this private part be sent to the AI service?
     Share { part: &'static str, name: String },
@@ -137,6 +139,8 @@ pub struct App {
     pub guides: crate::guides::Guides,
     /// The internet, sound and brightness.
     pub around: crate::around::Around,
+    /// New versions of Companion.
+    pub updates: crate::update::Updates,
     pub words: Words,
     pub money: MoneyForm,
     pub list: FileList,
@@ -272,6 +276,7 @@ impl App {
             circle: crate::people::Circle::new(&store, data.join("calls")),
             guides: crate::guides::Guides::new(&store, data.join("shows")),
             around: crate::around::Around::new(web),
+            updates: crate::update::Updates::new(data),
             money: MoneyForm::default(),
             list: FileList::default(),
             list_page: 0,
@@ -937,13 +942,23 @@ impl App {
         }
     }
 
-    fn leave(&mut self, ctx: &egui::Context) {
+    pub fn leave(&mut self, ctx: &egui::Context) {
         self.save_letter();
         self.save_work();
         self.save_draft();
         self.stop_reading();
         self.leaving = true;
         ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+
+    /// Nothing is open, playing or half done, so closing for a minute loses nothing.
+    pub fn is_quiet(&self) -> bool {
+        let writing = self.letter_is_unsaved() || self.letter.is_some() && self.page == Page::Documents || self.desk.work.is_some() || self.touch.is_some() || self.email.writing.is_some() || !self.ask.is_empty();
+        let looking = self.reader.is_some() || !self.web.pages.is_empty() || self.web.bank.is_some() || self.web.popup.is_some() || self.dialog.is_some() || !self.sheets.is_empty();
+        let busy = self.player.is_playing() || self.is_talking() || self.is_speaking() || self.printing.is_some() || self.download.is_some() || self.devices.is_busy() || self.devices.copying.is_some() || self.devices.backing.is_some() || self.brain.is_thinking();
+        // Another app is in front, or a reminder is waiting to be seen.
+        let elsewhere = self.behind_since.is_some() || !self.days.ringing.is_empty();
+        !(writing || looking || busy || elsewhere)
     }
 
     // ---- Each frame -------------------------------------------------------
@@ -969,6 +984,7 @@ impl App {
         self.player_work(ctx);
         self.email_work(ctx);
         self.lock_when_idle(ctx);
+        self.update_work(ctx);
         while let Ok(news) = self.lookout.news.try_recv() {
             self.files = news.items;
             self.files_round += 1;
@@ -1636,6 +1652,11 @@ impl App {
                 format!("“{what}” will be removed. You can put it back with Undo."),
                 vec![("Take it out", Style::Danger), ("Keep it", Style::Plain)],
             ),
+            Dialog::GoBackAVersion => (
+                "Go back to the version before?",
+                "Companion closes and opens again, which takes about a minute. Everything you have written and saved stays. The next new version will come as usual.".into(),
+                vec![("Yes, go back", Style::Main), ("Stay with this one", Style::Plain)],
+            ),
             Dialog::ReplaceWindows => (
                 "Start Companion instead of Windows?",
                 "The normal desktop, taskbar and Wi-Fi menu will not load until you press Normal Windows. \
@@ -1776,6 +1797,7 @@ impl App {
                 let done = self.vault.remove_pin().is_ok();
                 self.say(if done { "Your PIN has been taken away." } else { "Please type your PIN in My Money first." });
             }
+            Dialog::GoBackAVersion => self.go_back_a_version(ctx),
             Dialog::ReplaceWindows => {
                 if self.set_start(true, StartMode::InsteadOfWindows, ctx) {
                     self.say("Done. Next time you sign in, Companion will start instead of the normal desktop.");

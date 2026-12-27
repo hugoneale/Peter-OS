@@ -674,6 +674,12 @@ the end. Matching pairs is only for the screen.
 On Home you can type or say "play sudoku" or "make me a crossword". The puzzles
 and clues are made on the computer. Nothing is sent anywhere.
 
+## New versions
+
+A copy of Companion that is installed on Windows takes new versions by itself, once
+they are published. Each one is signed, and is tried before the old one is replaced.
+If it fails, the old one comes back. [How to send one](docs/updates.md).
+
 ## Build on Fedora
 
     sudo dnf install cargo rust gcc gcc-c++ alsa-lib-devel gtk3-devel webkit2gtk4.1-devel gstreamer1-devel gstreamer1-plugins-base-devel rpm-build

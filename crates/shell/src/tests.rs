@@ -804,7 +804,7 @@ fn pictures_of_every_screen() {
         snap(&mut harness, &format!("{profile:?}-letter"));
         use crate::pages::settings::Part;
         let ctx = harness.ctx.clone();
-        for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting] {
+        for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting, Part::Updates] {
             harness.state_mut().open_settings(part, &ctx);
             settle(&mut harness);
             snap(&mut harness, &format!("{profile:?}-Settings-{part:?}"));
@@ -1933,7 +1933,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
             }
         })));
     }
-    for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting] {
+    for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting, Part::Updates] {
         all.push((format!("Settings-{part:?}"), Box::new(move |app, ctx| app.open_settings(part, ctx))));
     }
     for (name, place) in [("Weather-first", false), ("Weather-waiting", true), ("Weather-refused-key", true)] {
@@ -4671,4 +4671,96 @@ fn another_place_can_be_looked_in_and_one_can_be_left_out() {
     harness.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Pictures").click();
     settle(&mut harness);
     assert!(!has(&harness, "Garden") && has(&harness, "Household"));
+}
+
+mod updates {
+    use super::*;
+    use crate::pages::settings::Part;
+    use companion_update::{Notice, RECORDS, State, Version, own, state::{Kept, own_copy}};
+
+    fn newer() -> Version {
+        Version(own().0 + 1, 0, 0)
+    }
+
+    fn waiting() -> State {
+        State { ready: Some(Notice { version: newer(), size: 1, sha256: "00".repeat(32), news: "Bigger buttons.".into() }), ..State::default() }
+    }
+
+    #[test]
+    fn a_waiting_version_is_shown_and_put_in_when_nobody_is_there() {
+        let computer = Computer::new(ready());
+        let mut harness = computer.open();
+        wait_for(&mut harness, |app| !app.is_looking_for_files());
+        harness.state_mut().updates.pretend(waiting());
+        settle(&mut harness);
+        assert!(harness.query_by_label_contains("New version ready").is_some());
+        // Somebody is writing, so it waits however long they stop to think.
+        press(&mut harness, "Documents");
+        press(&mut harness, "Write a letter");
+        harness.state_mut().updates.pretend_left_alone();
+        settle(&mut harness);
+        assert!(!harness.state().is_quiet() && !crate::update::is_leaving() && harness.state().letter.is_some());
+        press(&mut harness, "Home");
+        wait_for(&mut harness, |app| !app.is_looking_for_files());
+        assert!(harness.state().is_quiet() && !crate::update::is_leaving());
+        harness.state_mut().updates.pretend_left_alone();
+        settle(&mut harness);
+        assert!(crate::update::is_leaving());
+    }
+
+    #[test]
+    fn the_user_is_told_once_what_happened() {
+        let computer = Computer::new(ready());
+        let mut harness = computer.open();
+        let mut state = waiting();
+        state.refuse(newer(), "It stopped soon after it started.");
+        harness.state_mut().updates.pretend(state);
+        harness.state_mut().updates.pretend_left_alone();
+        settle(&mut harness);
+        let said = harness.state().caption().to_owned();
+        assert!(said.contains("went back to the one before") && said.contains("stopped soon"), "{said}");
+        assert!(!harness.state().updates.kept().untold);
+    }
+
+    #[test]
+    fn going_back_is_asked_about_first() {
+        let computer = Computer::new(ready());
+        let mut harness = computer.open();
+        let ctx = harness.ctx.clone();
+        let state = State { now: Some(own_copy()), before: Some(Kept { version: Version(0, 1, 0), records: RECORDS }), ..State::default() };
+        harness.state_mut().updates.pretend(state);
+        harness.state_mut().open_settings(Part::Updates, &ctx);
+        settle(&mut harness);
+        harness.get_by_label_contains("Go back to version 0.1.0").click();
+        settle(&mut harness);
+        press(&mut harness, "Stay with this one");
+        assert!(!harness.state().updates.kept().go_back);
+        harness.get_by_label_contains("Get new versions by itself").click();
+        settle(&mut harness);
+        assert!(harness.state().updates.kept().off);
+    }
+
+    /// `SCREENS=folder cargo test -p companion_shell pictures_of_updates -- --ignored`
+    #[test]
+    #[ignore = "needs a graphics driver"]
+    fn pictures_of_updates() {
+        let out = std::env::var("SCREENS").unwrap_or_else(|_| "screens".into());
+        fs::create_dir_all(&out).unwrap();
+        let computer = Computer::new(ready());
+        let mut harness = computer.open();
+        let ctx = harness.ctx.clone();
+        let mut after = State { now: Some(own_copy()), before: Some(Kept { version: Version(0, 17, 0), records: RECORDS }), checked: Some(chrono::Local::now()), ..State::default() };
+        after.refuse(newer(), "It stopped soon after it started.");
+        for (name, state) in [("ready", waiting()), ("after", after)] {
+            harness.state_mut().updates.pretend(state);
+            press(&mut harness, "Home");
+            settle(&mut harness);
+            harness.render().unwrap().save(Path::new(&out).join(format!("Home-{name}.png"))).unwrap();
+            harness.state_mut().open_settings(Part::Updates, &ctx);
+            settle(&mut harness);
+            harness.render().unwrap().save(Path::new(&out).join(format!("Updates-{name}.png"))).unwrap();
+        }
+        press(&mut harness, "Settings");
+        harness.render().unwrap().save(Path::new(&out).join("Settings.png")).unwrap();
+    }
 }
