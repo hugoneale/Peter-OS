@@ -1640,9 +1640,12 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
             let touch = app.touch.as_mut().unwrap();
             (touch.tool, touch.more) = (tool, crate::pages::touch::Tool::MORE.contains(&tool));
             // With as many controls as each tool can show.
+            touch.changes.deep.behind.how = companion_picture::How::Blur;
+            if std::env::var("PICTURE").is_ok() {
+                return;
+            }
             touch.changes.look = 4;
             touch.changes.better = 100;
-            touch.changes.deep.behind.how = companion_picture::How::Blur;
             for at in [(0.3, 0.4), (0.7, 0.4)] {
                 touch.changes.lamps.push(companion_picture::Lamp { at, bright: 50, wide: 30, glow: companion_picture::Glow::Gold, on: true });
             }
