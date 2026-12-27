@@ -2,10 +2,11 @@
 
 use crate::{
     LARGEST_COVER, clean,
+    disc,
     effect::{Effect, Wish},
     inside, language, say,
 };
-use companion_core::player::{Command, Event, Line, lines, plain};
+use companion_core::player::{Command, Event, Line, is_on_disc, lines, plain};
 use std::{
     fs::File,
     io::BufRead,
@@ -242,7 +243,12 @@ impl Player {
         // SAFETY: these are made and filled in on this thread, and the engine
         // keeps what it is given for as long as it needs it.
         unsafe {
-            let film = MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, &HSTRING::from(path))?;
+            let (film, name) = if is_on_disc(path) {
+                // Windows chooses how to play it by the ending of its name.
+                (MFCreateMFByteStreamOnStream(&disc::stream(path)?)?, "song.wav".into())
+            } else {
+                (MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, &HSTRING::from(path))?, path.to_string_lossy())
+            };
             let mut about = None;
             MFCreateAttributes(&mut about, 3)?;
             let about = about.ok_or_else(windows::core::Error::empty)?;
@@ -266,7 +272,7 @@ impl Player {
                 let _ = text.SetInBandEnabled(true);
                 self.text = Some(text);
             }
-            engine.SetSourceFromByteStream(&film, &BSTR::from(path.to_string_lossy().as_ref()))
+            engine.SetSourceFromByteStream(&film, &BSTR::from(name.as_ref()))
         }
     }
 
@@ -275,14 +281,14 @@ impl Player {
         self.path = path.into();
         let beside = words.and_then(|path| std::fs::read(path).ok()).map(|bytes| lines(&bytes)).filter(|lines| !lines.is_empty());
         self.own = beside.map(|lines| ("From the file beside it".into(), lines)).into_iter().collect();
-        for words in File::open(path).map(|mut film| inside::words(&mut film)).unwrap_or_default() {
+        for words in Some(path).filter(|path| !is_on_disc(path)).and_then(|path| File::open(path).ok()).map(|mut film| inside::words(&mut film)).unwrap_or_default() {
             let name = if words.language == "und" { format!("Words {}", self.own.len() + 1) } else { language(&words.language) };
             self.own.push((name, words.lines));
         }
         (self.wanted, self.saying) = ((!self.own.is_empty()).then_some(0), None);
         (self.begin, self.playing) = (Some(at), true);
         if let Err(error) = self.engine(path) {
-            self.fail(if [ERROR_FILE_NOT_FOUND.to_hresult(), ERROR_PATH_NOT_FOUND.to_hresult()].contains(&error.code()) { GONE } else { "I could not start it. It may be damaged." });
+            self.fail(if is_on_disc(path) { UNREADABLE } else if [ERROR_FILE_NOT_FOUND.to_hresult(), ERROR_PATH_NOT_FOUND.to_hresult()].contains(&error.code()) { GONE } else { "I could not start it. It may be damaged." });
         }
     }
 
@@ -375,6 +381,10 @@ impl Player {
 
     /// Its name, who made it, and its cover, as Windows knows them.
     fn about(&self, film: bool) {
+        // The screen has read the names on a disc already.
+        if is_on_disc(&self.path) {
+            return;
+        }
         // SAFETY: each answer is ours, and is freed after it was read.
         let found = unsafe {
             let Ok(about) = SHGetPropertyStoreFromParsingName::<_, _, IPropertyStore>(&HSTRING::from(self.path.as_path()), None, GPS_DEFAULT) else { return };
@@ -546,6 +556,7 @@ impl Player {
             MF_MEDIA_ENGINE_EVENT_ERROR => {
                 let missing = [MF_E_TOPO_CODEC_NOT_FOUND, MF_E_UNSUPPORTED_BYTESTREAM_TYPE, MF_E_INVALIDMEDIATYPE].contains(&code) || about == MF_MEDIA_ENGINE_ERR_SRC_NOT_SUPPORTED.0 as usize && self.is_known();
                 self.fail(match missing {
+                    _ if is_on_disc(&self.path) => UNREADABLE,
                     true => "This computer does not have the part that plays this kind of file. A helper can add it: the guide that came with Companion says how.",
                     false if !self.path.exists() => GONE,
                     false => "I could not play this one. It may be damaged, or not finished downloading.",
@@ -563,6 +574,7 @@ impl Player {
     }
 }
 
+const UNREADABLE: &str = "I can't read this disc. Take it out, wipe it from the middle outwards with a soft cloth, and put it in again.";
 const GONE: &str = "I can't find that any more. It may have been moved or taken out.";
 
 /// The largest size of the film's own shape that fits in the room, without making it larger.

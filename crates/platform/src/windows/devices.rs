@@ -3,7 +3,7 @@
 //! from the list of what is plugged in.
 
 use super::around::Com;
-use crate::{Device, DeviceKind, JoinStep, Result, wireless_kind};
+use crate::{Device, DeviceKind, DiscMusic, DiscSong, JoinStep, Result, UNREADABLE_DISC, wireless_kind};
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
@@ -145,6 +145,7 @@ fn drive(letter: char) -> Option<Device> {
         Err(_) => return None,
     };
     let name = String::from_utf16_lossy(&name).trim_end_matches('\0').to_owned();
+    let kind = if kind == DeviceKind::Disc && has_music(letter, &root, serial) { DeviceKind::MusicDisc } else { kind };
     let mut device = Device::new(format!("drive:{letter}"), kind, if name.is_empty() { kind.name().into() } else { name });
     if trouble.is_none() {
         let (mut free, mut size) = (0u64, 0u64);
@@ -156,9 +157,36 @@ fn drive(letter: char) -> Option<Device> {
         device.drive = Some(format!("{serial:08X}"));
     }
     // The second is Windows' mark for a volume that cannot be written to.
-    device.read_only = kind == DeviceKind::Disc || flags & 0x0008_0000 != 0;
+    device.read_only = matches!(kind, DeviceKind::Disc | DeviceKind::MusicDisc) || flags & 0x0008_0000 != 0;
     device.trouble = trouble;
     Some(device)
+}
+
+/// Each disc is only asked once, so that a song is not disturbed every few seconds.
+fn has_music(letter: char, root: &str, serial: u32) -> bool {
+    static LAST: Mutex<Option<(char, u32, bool)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|broken| broken.into_inner());
+    match *last {
+        Some((drive, disc, music)) if (drive, disc) == (letter, serial) => music,
+        _ => {
+            // One that is not ready to answer is asked again next time.
+            let Ok(music) = companion_disc::is_music(Path::new(root)) else { return false };
+            *last = Some((letter, serial, music));
+            music
+        }
+    }
+}
+
+/// The songs on a music disc that is open here.
+pub fn disc_music(place: &Path) -> Result<DiscMusic> {
+    let disc = companion_disc::songs(place).map_err(|_| UNREADABLE_DISC.to_owned())?;
+    let songs = disc.songs.into_iter().map(|song| DiscSong {
+        path: companion_disc::path_of(place, song.number),
+        seconds: song.seconds(),
+        title: if song.title.is_empty() { format!("Song {}", song.number) } else { song.title },
+        by: song.by,
+    });
+    Ok(DiscMusic { songs: songs.collect(), title: disc.title, by: disc.by })
 }
 
 pub fn free_space(place: &Path) -> Option<u64> {
@@ -195,7 +223,7 @@ pub fn remove_device(device: &Device) -> Result<()> {
         }
     }
     // One drive can hold several parts, and all of them must be closed.
-    let disc = device.kind == DeviceKind::Disc;
+    let disc = matches!(device.kind, DeviceKind::Disc | DeviceKind::MusicDisc);
     let same = |other: char| other == letter || !disc && number.is_some() && open(&volume(other), 0).and_then(|drive| drive.number()) == number;
     // SAFETY: takes no arguments.
     let letters = unsafe { GetLogicalDrives() };

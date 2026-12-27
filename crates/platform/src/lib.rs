@@ -173,6 +173,26 @@ impl Device {
     }
 }
 
+/// One song on a music disc.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DiscSong {
+    /// What the player is told to open. It is not always a real file.
+    pub path: PathBuf,
+    pub title: String,
+    pub by: String,
+    pub seconds: u32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct DiscMusic {
+    /// Empty when the disc does not say, as most do not.
+    pub title: String,
+    pub by: String,
+    pub songs: Vec<DiscSong>,
+}
+
+const UNREADABLE_DISC: &str = "I could not read the music on this disc. Try wiping it with a soft cloth.";
+
 /// What a wireless device needs before it will join.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum JoinStep {

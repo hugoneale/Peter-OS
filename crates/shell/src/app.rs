@@ -615,7 +615,7 @@ impl App {
             return self.say("I can't find that file any more. It may have been moved or deleted.");
         }
         if self.player.is_possible() && matches!(files::Kind::of(path), Some(files::Kind::Film | files::Kind::Music)) {
-            let all = crate::player::beside(&self.files, path);
+            let all = self.on_device_beside(path).unwrap_or_else(|| crate::player::beside(&self.files, path));
             let film = files::Kind::of(path) == Some(files::Kind::Film);
             // Songs go on to the next one. A film is the one that was wanted.
             let queue = if film { vec![path.to_owned()] } else { all };

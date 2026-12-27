@@ -11,7 +11,7 @@ use companion_core::{
     activity::Task,
     files::{Item, Kind},
     intent::{Page, Playing},
-    player::{Command, Event, Kept, clock, said, words_beside},
+    player::{Command, Event, Kept, clock, is_on_disc, said, words_beside},
     storage::Store,
 };
 use companion_platform as platform;
@@ -83,6 +83,8 @@ pub struct Player {
     /// What comes after one another, and which of them is on.
     pub queue: Vec<PathBuf>,
     pub place: usize,
+    /// What the songs on the music disc are called.
+    pub disc: platform::DiscMusic,
     pub on: Option<On>,
     /// The page shows what is on, and not the list.
     pub open: bool,
@@ -115,6 +117,7 @@ impl Player {
             kept_at: Instant::now(),
             queue: Vec::new(),
             place: 0,
+            disc: platform::DiscMusic::default(),
             on: None,
             open: false,
             whole: false,
@@ -135,6 +138,11 @@ impl Player {
 
     pub fn is_possible(&self) -> bool {
         self.possible && (self.running.is_some() || part(Part::Player).is_some())
+    }
+
+    pub fn title_of(&self, path: &Path) -> String {
+        let song = self.disc.songs.iter().find(|song| song.path == path);
+        song.map_or_else(|| path.file_stem().unwrap_or_default().to_string_lossy().into_owned(), |song| song.title.clone())
     }
 
     pub fn is_playing(&self) -> bool {
@@ -296,11 +304,16 @@ impl App {
         self.keep_place();
         self.player.place = place;
         let film = Kind::of(&path) == Some(Kind::Film);
-        let title = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let title = self.player.title_of(&path);
         self.player.picture = None;
         self.player.cover = None;
         let mut on = On { path: path.clone(), title: title.clone(), film, ..On::default() };
-        if !path.exists() {
+        if let Some(song) = self.player.disc.songs.iter().find(|song| song.path == path) {
+            on.by = if song.by.is_empty() { self.player.disc.by.clone() } else { song.by.clone() };
+            on.album.clone_from(&self.player.disc.title);
+        }
+        // Not every song on a disc is shown as a file, and the player says if one is gone.
+        if !is_on_disc(&path) && !path.exists() {
             on.trouble = Some("I can't find this any more. It may have been moved, or be on something that has been taken out.".into());
         } else if !self.player.start(ctx) {
             on.trouble = Some("The part that plays music and films is not on this computer yet.".into());
@@ -313,7 +326,9 @@ impl App {
         let at = self.player.kept.from(&path);
         self.player.tell_all();
         self.player.tell(&Command::Open { path: path.clone(), at, words: film.then(|| words_beside(&path)).flatten() });
-        self.note(Task::File(path), format!("{} “{title}”", if film { "watching" } else { "listening to" }));
+        if !is_on_disc(&path) {
+            self.note(Task::File(path), format!("{} “{title}”", if film { "watching" } else { "listening to" }));
+        }
         if at > 0.0 {
             self.say(format!("Going on with “{title}” from {}.", said(at)));
         } else {
@@ -425,6 +440,12 @@ impl App {
     /// Finds music or a film by words from its name, and plays it.
     fn play_something(&mut self, sought: &str, ctx: &Context) {
         let words: Vec<String> = sought.split_whitespace().map(str::to_lowercase).collect();
+        if words.iter().any(|word| ["disc", "disk", "cd"].contains(&word.as_str())) && words.iter().all(|word| ["disc", "disk", "cd", "whole", "in", "computer"].contains(&word.as_str())) {
+            if !self.play_disc(ctx) {
+                self.say("There is no music disc in the computer. Put one in with the printed side up, and wait a moment.");
+            }
+            return;
+        }
         let fits = |item: &&Item| {
             let name = format!("{} {}", item.name, item.folder).to_lowercase();
             words.iter().all(|word| name.contains(word.as_str()))
@@ -434,6 +455,9 @@ impl App {
             return self.play(vec![film.path.clone()], 0, ctx);
         }
         if music.is_empty() {
+            if words.is_empty() && self.play_disc(ctx) {
+                return;
+            }
             self.go(Page::Player, ctx);
             let none = !self.files.iter().any(|item| matches!(item.kind, Kind::Film | Kind::Music));
             return self.say(if none { "I found no music or films on this computer yet. A stick or a disc with some on it can be plugged in.".to_owned() } else { format!("I found nothing called “{sought}”. Here is what there is.") });
