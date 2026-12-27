@@ -15,7 +15,7 @@ Companion installed takes the new version by itself when it is next on and onlin
 
 Tick **Send it as soon as every check has passed** in step 2 to leave out step 4.
 
-**In a hurry** skips the tests, which saves about 15 minutes. The program is still built,
+**In a hurry** skips most tests, which saves about 15 minutes. The program is still built,
 opened once and signed, and each computer still tries it before keeping it.
 
 The name on GitHub can be anything, such as Release 0.5. The version is what computers
@@ -23,6 +23,13 @@ compare, so it must always go up: Release 0.5 is 0.18.0, and Release 1 is 1.0.0.
 
 Nothing reaches anybody before it is published. A program put in Releases by hand is
 ignored, because it is not signed.
+
+## What the user has kept
+
+No update goes out unless it can open the favourites, contacts, family tree, calendar,
+budget, details and settings that every earlier version saved, and finds them unchanged.
+This is never skipped. The records are in `crates/core/tests/saved`, about people who
+don't exist. When a new version keeps something new, the test says how to add to them.
 
 ## On the other computer
 

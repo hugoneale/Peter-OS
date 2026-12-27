@@ -18,7 +18,7 @@ on:
         type: boolean
         default: false
       skip:
-        description: In a hurry. Skip the tests. The program is still built, opened once and signed
+        description: In a hurry. Skip the tests, but not the one on saved records. The program is still built, opened once and signed
         type: boolean
         default: false
 
@@ -72,6 +72,19 @@ jobs:
     with:
       ref: ${{ needs.version.outputs.commit }}
 
+  # Quick, and never skipped.
+  records:
+    name: Open what earlier versions saved
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - run: cargo test --locked -p companion_core --test saved
+
   windows:
     name: Build for Windows
     needs: version
@@ -120,11 +133,12 @@ jobs:
 
   publish:
     name: Sign and publish
-    needs: [version, check, windows, linux]
+    needs: [version, check, records, windows, linux]
     # Without this, skipped tests would skip this too. Tests that fail still stop it.
     if: >-
       ${{ !cancelled()
       && needs.version.result == 'success'
+      && needs.records.result == 'success'
       && needs.windows.result == 'success'
       && needs.linux.result == 'success'
       && (needs.check.result == 'success' || (inputs.skip && needs.check.result == 'skipped')) }}
