@@ -4,6 +4,7 @@
 mod capture;
 mod engine;
 mod hands;
+mod unasked;
 mod whole;
 
 pub use whole::whole;
@@ -217,6 +218,7 @@ pub fn run(args: &[String]) {
     let Ok(_queue) = prepare() else { return };
     let Ok(canvas) = std::fs::OpenOptions::new().write(true).open(canvas) else { return };
     let Ok(window) = window() else { return };
+    let _hidden = unasked::hide();
     let Ok(browser) = Browser::new(window, data.into(), downloads.into(), canvas) else { return };
     BROWSER.with(|slot| *slot.borrow_mut() = Some(browser));
     let (send, commands) = std::sync::mpsc::channel();
@@ -898,10 +900,19 @@ impl Browser {
         let me = Rc::downgrade(self);
         let page = web.clone();
         engine::listen(web, "Target.attachedToTarget", move |_, about| {
-            let Some(session) = about["sessionId"].as_str().filter(|_| about["targetInfo"]["type"] == "iframe") else { return };
-            prepare_session(&page, session, tab);
-            let allow = me.upgrade().is_some_and(|browser| browser.allowing.borrow().contains(&tab));
-            cookie_rule(&page, session, allow);
+            let Some(session) = about["sessionId"].as_str() else { return };
+            let part_of_page = about["targetInfo"]["type"] == "iframe";
+            if part_of_page {
+                prepare_session(&page, session, tab);
+                let allow = me.upgrade().is_some_and(|browser| browser.allowing.borrow().contains(&tab));
+                cookie_rule(&page, session, allow);
+            }
+            // Everything waits to be told to start. The rule about cookies only
+            // holds for a part of a page if it was there before the part opened.
+            engine::tell(&page, session, "Runtime.runIfWaitingForDebugger", &json!({}));
+            if !part_of_page {
+                return;
+            }
             // It may have opened before we were told about it.
             let (part, own) = (page.clone(), session.to_owned());
             engine::call(&page, session, "Page.getFrameTree", &json!({}), move |tree| {
@@ -1245,10 +1256,13 @@ fn prepare_session(web: &ICoreWebView2, session: &str, tab: Tab) {
     engine::tell(web, session, "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": print, "runImmediately": !session.is_empty() }));
     engine::tell(web, session, "Page.setInterceptFileChooserDialog", &json!({ "enabled": true }));
     // Parts of a page that belong to another website are kept in a program of their own.
-    engine::tell(web, session, "Target.setAutoAttach", &json!({ "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true }));
+    engine::tell(web, session, "Target.setAutoAttach", &json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true }));
 }
 
 fn cookie_rule(web: &ICoreWebView2, session: &str, allow: bool) {
+    // The rule only reaches what is sent and fetched while this is on. Nothing is
+    // kept in memory for it, and pages can't tell.
+    engine::tell(web, session, "Network.enable", &json!({ "maxTotalBufferSize": 0, "maxResourceBufferSize": 0 }));
     engine::tell(web, session, "Network.setCookieControls", &json!({ "enableThirdPartyCookieRestriction": !allow, "disableThirdPartyCookieMetadata": !allow, "disableThirdPartyCookieHeuristics": !allow }));
 }
 

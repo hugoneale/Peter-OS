@@ -51,6 +51,8 @@ window.companionTab = TAB;
     option.selected = true;
     for (const kind of ['input', 'change']) list.dispatchEvent(new Event(kind, { bubbles: true }));
   };
+  // Choosing a colour needs a window of the engine's own.
+  addEventListener('click', (event) => { if (event.composedPath()[0]?.type === 'color') event.preventDefault(); }, true);
   // Suggestions from the website would be a window of their own too.
   addEventListener('focusin', (event) => event.composedPath()[0]?.removeAttribute?.('list'), true);
 })();
