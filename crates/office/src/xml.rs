@@ -17,7 +17,7 @@ pub enum Node {
 }
 
 /// Files that say the same thing with other prefixes are read as if they had these.
-const PREFIXES: [(&str, &str); 14] = [
+const PREFIXES: [(&str, &str); 16] = [
     ("w", "wordprocessingml/2006/main"),
     ("w", "wordprocessingml/main"),
     ("", "spreadsheetml/2006/main"),
@@ -29,6 +29,8 @@ const PREFIXES: [(&str, &str); 14] = [
     ("r", "officeDocument/2006/relationships"),
     ("r", "officeDocument/relationships"),
     ("wp", "drawingml/2006/wordprocessingDrawing"),
+    ("xdr", "drawingml/2006/spreadsheetDrawing"),
+    ("c", "drawingml/2006/chart"),
     ("pic", "drawingml/2006/picture"),
     ("mc", "markup-compatibility/2006"),
     ("wps", "word/2010/wordprocessingShape"),

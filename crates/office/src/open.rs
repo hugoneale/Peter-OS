@@ -1,15 +1,27 @@
 //! Finds out what a file is, and opens it.
 
-use crate::{editor::Editor, pack::{Pack, Trouble}, words::Words};
+use crate::{
+    editor::Editor,
+    pack::{Pack, Trouble},
+    sheet::Sheets,
+    words::Words,
+};
 use companion_core::office::Sort;
 use std::path::Path;
 
-pub fn open(bytes: &[u8], path: &Path) -> Result<(Box<dyn Editor>, Sort), Trouble> {
-    let _ = path;
+pub fn open(bytes: &[u8], _: &Path) -> Result<(Box<dyn Editor>, Sort), Trouble> {
     let pack = Pack::read(bytes)?;
+    // What is inside says what it is, whatever the file is called.
+    let main = pack.linked("", "officeDocument").unwrap_or_default();
+    if main.starts_with("xl/") || pack.has("xl/workbook.xml") {
+        return Ok((Box::new(Sheets::from_pack(pack)?), Sort::Sheet));
+    }
     Ok((Box::new(Words::from_pack(pack)?), Sort::Words))
 }
 
-pub fn new(_: Sort) -> Box<dyn Editor> {
-    Box::new(Words::new())
+pub fn new(sort: Sort) -> Box<dyn Editor> {
+    match sort {
+        Sort::Sheet => Box::new(Sheets::new()),
+        _ => Box::new(Words::new()),
+    }
 }

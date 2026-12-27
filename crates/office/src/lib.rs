@@ -2,16 +2,24 @@
 //! to be on the computer. The main screen draws the buttons, and tells this
 //! program what to do through a pipe.
 
+mod book;
+mod calc;
 mod canvas;
+mod chart;
+mod colours;
 mod docx;
 mod editor;
 mod engine;
 mod flow;
+mod formula;
 mod fonts;
 mod numbers;
 mod open;
 mod pack;
+mod rules;
+mod sheet;
 mod story;
+mod sums;
 mod text;
 mod words;
 mod xml;

@@ -82,6 +82,8 @@ pub enum Act {
     Behind([u8; 3]),
     Sort { up: bool },
     FitColumn,
+    /// Fills the marked boxes with what is in the first of them.
+    CopyDown,
     Wider(bool),
     NewSheet(String),
     NameSheet(String),
