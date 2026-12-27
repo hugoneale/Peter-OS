@@ -1,0 +1,82 @@
+[
+  {
+    "id": 1,
+    "name": "Jean Example",
+    "who": "wife",
+    "phone": "01632 960001",
+    "mobile": "07700 900001",
+    "email": "jean@example.com",
+    "more_emails": [
+      "jean@example.org"
+    ],
+    "address": "1 Example Lane, Exampleton",
+    "born": {
+      "day": 29,
+      "month": 2,
+      "year": 1944
+    },
+    "born_in": null,
+    "gone": false,
+    "died": null,
+    "ties": [
+      {
+        "to": 2,
+        "how": "mother"
+      }
+    ],
+    "room": "https://zoom.us/j/123456789",
+    "helper": true
+  },
+  {
+    "id": 2,
+    "name": "Tom Example",
+    "who": "son",
+    "phone": "",
+    "mobile": "",
+    "email": "",
+    "more_emails": [],
+    "address": "",
+    "born": {
+      "day": 4,
+      "month": 7,
+      "year": null
+    },
+    "born_in": null,
+    "gone": false,
+    "died": null,
+    "ties": [
+      {
+        "to": 1,
+        "how": "son"
+      },
+      {
+        "to": 3,
+        "how": "grandson"
+      }
+    ],
+    "room": "",
+    "helper": false
+  },
+  {
+    "id": 3,
+    "name": "Albert Example",
+    "who": "father",
+    "phone": "",
+    "mobile": "",
+    "email": "",
+    "more_emails": [],
+    "address": "",
+    "born": null,
+    "born_in": 1912,
+    "gone": true,
+    "died": 1990,
+    "ties": [
+      {
+        "to": 2,
+        "how": "grandfather"
+      }
+    ],
+    "room": "",
+    "helper": false
+  }
+]

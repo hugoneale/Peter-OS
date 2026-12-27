@@ -11,7 +11,7 @@ mod tones;
 
 pub use behind::{Behind, How};
 pub use ink::{Line, Mark};
-pub use keep::{Facts, facts, new_name, read, save};
+pub use keep::{Facts, facts, new_name, read, read_bytes, save};
 pub use know::{Advice, advice, level};
 pub use tones::{Glow, LOOKS, Lamp, MOST_LAMPS};
 

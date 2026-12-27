@@ -1,0 +1,19 @@
+{
+  "key": null,
+  "pin": {
+    "salt": "0eIgIf8lOPpX6tu45mnlhg==",
+    "key": {
+      "nonce": "H40rADOqfcfFUPUh2LhGIU++VBycDEmu",
+      "data": "OLW4o7g0KwNKvGwrcL/mMZ3qlbQcM6PmldBcAcumJT5jj1MMrgTFC1ZtCJOXNQ3V"
+    }
+  },
+  "recovery": {
+    "salt": "hQXup8p0q39RcRMdO9rWPA==",
+    "key": {
+      "nonce": "guC+OtjWTG+FYkbmJ7Z3+MyoT9xxaXyg",
+      "data": "5R2hN/MuBYBx3MWaAMBe4mlgrkEUqIs/vBiD0MDo1CxWUgHEWQ3t5Yg/8/oi/eYV"
+    }
+  },
+  "wrong": 0,
+  "wait_until": null
+}

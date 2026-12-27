@@ -104,6 +104,11 @@ pub fn choice(what: &'static str, which: &dyn Debug) {
     write(&format!("{what} {name}"));
 }
 
+/// Which version of Companion something happened to.
+pub fn version(what: &'static str, version: (u32, u32, u32)) {
+    write(&format!("{what} {}.{}.{}", version.0, version.1, version.2));
+}
+
 /// Where in the program. The folders of whoever built it are left out.
 fn place(at: &Location) -> String {
     let file = at.file().replace('\\', "/");
@@ -215,7 +220,9 @@ mod tests {
 
     #[test]
     fn what_helps_is_kept() {
-        assert_eq!(plain(&format!("{:?}", std::io::Error::from_raw_os_error(28))).split(", message").next(), Some("Os { code: 28, kind: StorageFull"));
+        // Each system has its own number for a full disk.
+        let full = if cfg!(windows) { 112 } else { 28 };
+        assert_eq!(plain(&format!("{:?}", std::io::Error::from_raw_os_error(full))).split(", message").next(), Some(format!("Os {{ code: {full}, kind: StorageFull").as_str()));
         assert_eq!(plain("Error { code: HRESULT(0x80070005), message: \"Access is denied.\" }"), "Error { code: HRESULT(0x80070005), message:…");
         assert_eq!(plain("index out of bounds: the len is 3 but the index is 7"), "index out of bounds: the len is 3 but the index is 7");
     }

@@ -26,10 +26,11 @@ pub enum Part {
     Backups,
     Around,
     Starting,
+    Updates,
 }
 
 impl Part {
-    pub const ALL: [(Self, Icon, &str, &str); 10] = [
+    pub const ALL: [(Self, Icon, &str, &str); 11] = [
         (Self::Reading, Icon::Eye, "Size and reading", "Bigger writing, clearer letters, your name"),
         (Self::Looks, Icon::Palette, "Colours and pictures", "Theme, background and menu colours"),
         (Self::Needs, Icon::Help, "Seeing, moving and reading", "Shaky hands, a bigger pointer, hearing what I point at"),
@@ -40,6 +41,7 @@ impl Part {
         (Self::Backups, Icon::Backup, "Backups", "A second copy of your files, on a drive"),
         (Self::Around, Icon::Wifi, "Internet, sound and screen", "Wi-Fi, how loud, and how bright"),
         (Self::Starting, Icon::Power, "Starting up", "Open Companion with the computer"),
+        (Self::Updates, Icon::Star, "New versions", "Look for one, or go back to the one before"),
     ];
 
     pub fn title(self) -> &'static str {
@@ -296,6 +298,7 @@ impl App {
             Part::Backups => self.backup_section(ui),
             Part::Around => self.around_section(ui),
             Part::Starting => self.starting_section(ui),
+            Part::Updates => self.updates_section(ui),
         }
         self.settle_settings(&before, &ctx);
     }

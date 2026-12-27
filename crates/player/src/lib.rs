@@ -12,12 +12,17 @@ mod engine;
 #[path = "windows/engine.rs"]
 mod engine;
 #[cfg(windows)]
+#[path = "windows/disc.rs"]
+mod disc;
+#[cfg(windows)]
 #[path = "windows/effect.rs"]
 mod effect;
 #[cfg(any(windows, test))]
 #[path = "windows/inside.rs"]
 mod inside;
-#[cfg(any(windows, test))]
+#[cfg(any(target_os = "linux", windows))]
+mod film;
+#[cfg(any(target_os = "linux", windows))]
 #[path = "windows/shape.rs"]
 mod shape;
 

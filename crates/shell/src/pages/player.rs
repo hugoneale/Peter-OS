@@ -15,6 +15,7 @@ use companion_core::{
     files::{Item, Kind},
     player::{clock, said},
 };
+use companion_platform::DeviceKind;
 use eframe::egui::{self, Align2, Color32, Context, Id, Key, Painter, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2};
 use std::{
     collections::BTreeMap,
@@ -182,8 +183,15 @@ impl App {
         let films = self.files.iter().filter(|item| item.kind == Kind::Film).count();
         let music = self.files.iter().filter(|item| item.kind == Kind::Music).count();
         let unfinished: Vec<PathBuf> = self.player.kept.unfinished().into_iter().map(|(path, _)| path.clone()).collect();
+        let discs: Vec<_> = self.devices.list.iter().filter(|device| matches!(device.kind, DeviceKind::MusicDisc | DeviceKind::Disc)).cloned().collect();
+        let tiles: Vec<Tile> = discs.iter().map(|disc| Tile { icon: Some(Icon::Disc), title: &disc.name, about: if disc.kind == DeviceKind::MusicDisc { "Music disc in the computer" } else { "Disc in the computer" }, kind: layout::Kind::Open }).collect();
+        if let Some(index) = layout::tiles(ui, &look, 280.0, 3, &tiles) {
+            let ctx = ui.ctx().clone();
+            self.open_device(&discs[index], &ctx);
+        }
+        self.copy_panel(ui);
         if films + music + unfinished.len() == 0 {
-            widgets::words(ui, &look, if self.is_looking_for_files() { "Looking for your music and films…" } else { "Nothing is here yet. Music and films show here by themselves when they are in your Music, Videos or Downloads folder. They can also be played straight from a stick or a disc, in My Files." });
+            widgets::words(ui, &look, if self.is_looking_for_files() { "Looking for your music and films…" } else if !discs.is_empty() { "Press the disc to see what is on it. Music and films on this computer show here as well, once there are some." } else { "Nothing is here yet. Music and films show here by themselves when they are in your Music, Videos or Downloads folder. They can also be played straight from a stick or a disc, in My Files." });
             return;
         }
         if films == 0 && self.player.tab == Tab::Films || self.player.tab == Tab::Unfinished && unfinished.is_empty() {
@@ -459,7 +467,7 @@ impl App {
             }
             let left = cover.right() + 22.0;
             let mut top = area.top() + 22.0;
-            let next = self.player.queue.get(self.player.place + 1).map(|path| format!("Next: {}", path.file_stem().unwrap_or_default().to_string_lossy()));
+            let next = self.player.queue.get(self.player.place + 1).map(|path| format!("Next: {}", self.player.title_of(path)));
             let place = (self.player.queue.len() > 1).then(|| format!("{} of {}", self.player.place + 1, self.player.queue.len()));
             let rest = match self.player.rest {
                 Rest::At(when, _) => Some(format!("It stops in {}", said(when.saturating_duration_since(Instant::now()).as_secs_f64().max(60.0)))),

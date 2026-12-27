@@ -1,0 +1,10 @@
+[
+  {
+    "name": "The allotment",
+    "address": "https://allotment.example/"
+  },
+  {
+    "name": "Cricket",
+    "address": "https://cricket.example/scores"
+  }
+]

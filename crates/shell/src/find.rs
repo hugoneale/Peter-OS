@@ -118,6 +118,7 @@ fn part_words(part: Part) -> &'static str {
         Part::Backups => "drive stick copy",
         Part::Around => "wifi broadband network volume loudness brightness",
         Part::Starting => "startup login",
+        Part::Updates => "update upgrade latest newest",
     }
 }
 

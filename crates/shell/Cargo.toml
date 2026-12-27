@@ -21,6 +21,7 @@ companion_mail.workspace = true
 companion_sense.workspace = true
 companion_map.workspace = true
 companion_picture.workspace = true
+companion_update.workspace = true
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 chrono.workspace = true
 serde.workspace = true
@@ -30,6 +31,8 @@ eframe = { version = "0.38", default-features = false, features = ["accesskit", 
 egui_extras = { version = "0.38", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "webp"] }
 ab_glyph = "0.2"
+# Says when something in a folder has changed.
+notify = { version = "9", default-features = false }
 bytemuck = "1"
 
 [dev-dependencies]

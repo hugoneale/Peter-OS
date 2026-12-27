@@ -2,10 +2,17 @@
 
 use crate::{Changes, How, Sort};
 use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageReader, Limits, RgbaImage};
-use std::path::{Path, PathBuf};
+use std::{
+    io::{BufRead, Cursor, Seek},
+    path::{Path, PathBuf},
+};
 
 fn open(path: &Path) -> Option<impl ImageDecoder> {
-    let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    ready(ImageReader::open(path).ok()?)
+}
+
+fn ready<R: BufRead + Seek + 'static>(reader: ImageReader<R>) -> Option<impl ImageDecoder> {
+    let mut reader = reader.with_guessed_format().ok()?;
     let mut limits = Limits::default();
     limits.max_alloc = Some(1024 * 1024 * 1024);
     reader.limits(limits);
@@ -14,7 +21,15 @@ fn open(path: &Path) -> Option<impl ImageDecoder> {
 
 /// The right way up, and no larger than this.
 pub fn read(path: &Path, size: u32) -> Option<RgbaImage> {
-    let mut decoder = open(path)?;
+    whole(open(path)?, size)
+}
+
+/// The same, for one that is not in a file here, such as a camera's small copy.
+pub fn read_bytes(bytes: Vec<u8>, size: u32) -> Option<RgbaImage> {
+    whole(ready(ImageReader::new(Cursor::new(bytes)))?, size)
+}
+
+fn whole(mut decoder: impl ImageDecoder, size: u32) -> Option<RgbaImage> {
     let turned = decoder.orientation().ok()?;
     let mut image = DynamicImage::from_decoder(decoder).ok()?;
     if image.width() > size || image.height() > size {

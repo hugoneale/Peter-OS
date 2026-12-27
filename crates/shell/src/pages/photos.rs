@@ -5,21 +5,23 @@ use crate::{
     sheets::Sheet,
     widgets::{self, Icon, Style},
 };
+use chrono::Datelike;
 use companion_core::{
     albums::{self, Album, Moved},
     files::{Item, Kind},
 };
 use companion_picture::Facts;
-use chrono::Datelike;
+use companion_platform::portable;
 use eframe::egui::{
     self, Color32, ColorImage, Context, Id, Key as Pressed, Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2,
     WidgetInfo, pos2, vec2,
 };
+use image::RgbaImage;
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         mpsc::{Receiver, Sender, channel},
     },
     time::{Duration, Instant},
@@ -62,7 +64,8 @@ pub struct Photos {
     /// What the last move did, so that it can be put back.
     undo: Option<Moved>,
     lists: Option<(u64, Arc<Vec<Item>>, Arc<Vec<Album>>)>,
-    wanted: Sender<Key>,
+    /// The last is for one that is only kept online.
+    wanted: Sender<(PathBuf, u32, bool)>,
     loaded: Receiver<(Key, Option<ColorImage>)>,
 }
 
@@ -107,19 +110,25 @@ const CLOSEST: f32 = 8.0;
 
 impl Photos {
     pub fn new(ctx: &Context) -> Self {
-        let (wanted, wants) = channel::<Key>();
-        let (send, loaded) = channel();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            for key in wants {
-                // A damaged picture must not stop the others from loading.
-                let image = std::panic::catch_unwind(|| read(&key.0, key.1)).ok().flatten();
-                if send.send((key, image)).is_err() {
-                    return;
+        let (wanted, wants) = channel::<(PathBuf, u32, bool)>();
+        let (send, loaded) = channel::<(Key, Option<ColorImage>)>();
+        // Several, because one that OneDrive keeps may take a while to come.
+        let wants = Arc::new(Mutex::new(wants));
+        for _ in 0..3 {
+            let (wants, send, ctx) = (wants.clone(), send.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                loop {
+                    let next = wants.lock().unwrap_or_else(|broken| broken.into_inner()).recv();
+                    let Ok((path, size, online)) = next else { return };
+                    // A damaged picture must not stop the others from loading.
+                    let image = std::panic::catch_unwind(|| read_or_ask(&path, size, online)).ok().flatten();
+                    if send.send(((path, size), image)).is_err() {
+                        return;
+                    }
+                    ctx.request_repaint();
                 }
-                ctx.request_repaint();
-            }
-        });
+            });
+        }
         Self { page: 0, showing: None, zoom: 1.0, whole: false, slides: None, moved: Instant::now(), facts: None, pictures: HashMap::new(),
  order: VecDeque::new(), view: View::All, place: None, shelf: 0, choosing: None, naming: None, naming_face: None, wrong: None, undo: None, lists: None, wanted, loaded }
     }
@@ -201,15 +210,25 @@ impl Photos {
     fn get(&mut self, item: &Item, size: u32) -> &Picture {
         let key = (item.path.clone(), size);
         let wanted = &self.wanted;
-        // Small versions of online-only pictures would each start a download.
-        let skip = item.online_only && size == SMALL;
+        // Reading one that is online would download all of it, so for a small
+        // version Windows is asked for the one that it has.
+        let online = item.online_only && size == SMALL;
         if size == SMALL && !self.pictures.contains_key(&key) {
             self.order.push_back(key.clone());
         }
-        self.pictures.entry(key.clone()).or_insert_with(|| {
-            if skip || wanted.send(key).is_err() { Picture::Elsewhere } else { Picture::Loading }
+        self.pictures.entry(key).or_insert_with(|| {
+            if wanted.send((item.path.clone(), size, online)).is_err() { Picture::Elsewhere } else { Picture::Loading }
         })
     }
+}
+
+/// Kinds that can't be read here, such as an iPhone's, are often known to Windows.
+fn read_or_ask(path: &Path, size: u32, online: bool) -> Option<ColorImage> {
+    let ask = || {
+        let (width, height, dots) = companion_platform::small_picture(path, size)?;
+        Some(ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &dots))
+    };
+    if online { ask() } else { read(path, size).or_else(ask) }
 }
 
 pub fn read(path: &Path, size: u32) -> Option<ColorImage> {
@@ -219,7 +238,13 @@ pub fn read(path: &Path, size: u32) -> Option<ColorImage> {
 }
 
 /// The right way up, and no larger than this.
-pub use companion_picture::read as read_whole;
+pub fn read_whole(path: &Path, size: u32) -> Option<RgbaImage> {
+    if portable::holds(path) {
+        // Only the small one, as the whole picture can take seconds to come.
+        return companion_picture::read_bytes(portable::small_picture(path)?, size);
+    }
+    companion_picture::read(path, size)
+}
 
 impl App {
     /// Every photograph, newest first by the day it was taken, and the folders
@@ -531,8 +556,13 @@ impl App {
                 egui::Image::new(texture).uv(widgets::crop(texture.resolution_vec2(), rect.size())).corner_radius(10).paint_at(ui, rect);
             }
             state => {
-                let text = if matches!(state, Picture::Loading) { "Loading…" } else { &item.name };
-                let words = ui.painter().layout(text.to_owned(), look.text(18.0), look.on_dark, size.x - 24.0);
+                let text = match state {
+                    Picture::Loading => "Loading…".to_owned(),
+                    // Nothing is wrong with it, and pressing it does show it.
+                    _ if item.online_only => format!("{}\n\nKept online. Open it to see it", item.name),
+                    _ => item.name.clone(),
+                };
+                let words = ui.painter().layout(text, look.text(18.0), look.on_dark, size.x - 24.0);
                 ui.painter().galley(rect.center() - words.size() / 2.0, words, look.on_dark);
             }
         }
@@ -995,8 +1025,9 @@ impl App {
                     middle(ui, "I can't show this kind of photograph here.");
                 }
             }
-            // The next one is made ready, so that nobody waits for it.
-            if let Some(next) = photos.get(at + 1) {
+            // The next one is made ready, so that nobody waits for it. One that is
+            // kept online is not brought down until it is asked for.
+            if let Some(next) = photos.get(at + 1).filter(|next| !next.online_only) {
                 self.photos.get(next, LARGE);
             }
             if !shown {
