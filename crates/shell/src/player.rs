@@ -11,7 +11,7 @@ use companion_core::{
     activity::Task,
     files::{Item, Kind},
     intent::{Page, Playing},
-    player::{Command, Event, Kept, clock, is_on_disc, said, words_beside},
+    player::{Command, Event, Kept, clock, is_disc_film, is_on_disc, said, words_beside},
     storage::Store,
 };
 use companion_platform as platform;
@@ -303,7 +303,7 @@ impl App {
         let Some(path) = self.player.queue.get(place).cloned() else { return };
         self.keep_place();
         self.player.place = place;
-        let film = Kind::of(&path) == Some(Kind::Film);
+        let film = Kind::of(&path) == Some(Kind::Film) || is_disc_film(&path);
         let title = self.player.title_of(&path);
         self.player.picture = None;
         self.player.cover = None;

@@ -173,7 +173,7 @@ impl Device {
     }
 }
 
-/// One song on a music disc.
+/// One song on a music disc, or one film on a film disc.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct DiscSong {
     /// What the player is told to open. It is not always a real file.
@@ -211,6 +211,20 @@ impl FilmDisc {
         // Only what every VLC knows, because it will not start with anything else.
         ["--fullscreen".into(), "--play-and-exit".into(), "--no-video-title-show".into(), format!("{kind}:///{}", place.trim_start_matches('/'))]
     }
+}
+
+/// The films on a disc that is open here, when Companion can play them itself.
+/// `None` when the disc is locked, or can't be read. This can take some seconds.
+pub fn disc_films(root: &std::path::Path, name: &str) -> Option<DiscMusic> {
+    let films = companion_disc::film::films(root).ok()?;
+    let one = films.len() == 1;
+    let songs = films.into_iter().enumerate().map(|(index, film)| DiscSong {
+        path: film.path,
+        title: if one { name.replace('_', " ") } else { format!("Film {}", index + 1) },
+        by: String::new(),
+        seconds: film.seconds as u32,
+    });
+    Some(DiscMusic { songs: songs.collect(), ..DiscMusic::default() })
 }
 
 /// VLC, while it plays a film disc.

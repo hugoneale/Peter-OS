@@ -37,6 +37,8 @@ pub struct Browse {
     pub entries: Option<Vec<Entry>>,
     /// The songs, when it is a music disc.
     pub music: Option<DiscMusic>,
+    /// The films, once they are known. `Some(None)` when it is not a film disc.
+    pub films: Option<Option<Films>>,
 }
 
 
@@ -55,6 +57,7 @@ pub enum Answer {
     Removed(Device, Result<()>),
     Folder(PathBuf, Vec<Entry>),
     Music(PathBuf, Result<DiscMusic>),
+    Films(PathBuf, Option<Films>),
     NewPhotos(Device, Vec<PathBuf>),
     Looking(Result<()>),
     Step(JoinStep, Sender<bool>),
@@ -64,6 +67,9 @@ pub enum Answer {
     Missing(Option<Missing>),
     Restored(usize, usize),
 }
+
+/// What kind of film disc it is, and its films when they are not locked.
+pub type Films = (FilmDisc, Option<DiscMusic>);
 
 pub struct Copying {
     pub title: String,
@@ -323,8 +329,7 @@ impl App {
 
     /// Hands the film disc that is open to VLC, which fills the screen with it.
     pub fn play_film_disc(&mut self) {
-        let Some(root) = self.devices.browse.as_ref().map(|browse| browse.root.clone()) else { return };
-        let Some(kind) = FilmDisc::at(&root) else { return };
+        let Some((root, kind)) = self.devices.browse.as_ref().and_then(|browse| Some((browse.root.clone(), browse.films.as_ref()?.as_ref()?.0))) else { return };
         self.stop_film_disc();
         // Two sounds at once would be a muddle.
         if self.player.on.is_some() {
@@ -337,6 +342,16 @@ impl App {
             }
             Err(why) => self.say(why),
         }
+    }
+
+    /// Plays one of the films on the disc that is open, without VLC.
+    pub fn play_disc_film(&mut self, place: usize, ctx: &Context) {
+        let films = self.devices.browse.as_ref().and_then(|browse| browse.films.as_ref()?.as_ref()?.1.clone());
+        let Some(films) = films else { return };
+        let Some(path) = films.songs.get(place).map(|film| film.path.clone()) else { return };
+        self.stop_film_disc();
+        self.player.disc = films;
+        self.play(vec![path], 0, ctx);
     }
 
     /// Plays the songs on the disc that is open, from this one on.
@@ -352,11 +367,19 @@ impl App {
         browse.folder = folder.clone();
         browse.entries = None;
         self.devices.screen = Screen::Browse;
+        let films_of = (browse.device.kind == DeviceKind::Disc && browse.films.is_none() && folder == browse.root).then(|| browse.device.name.clone());
         if browse.device.kind == DeviceKind::MusicDisc && browse.music.is_none() && folder == browse.root {
             let root = folder.clone();
             self.devices.away(ctx, move || {
                 let music = platform::disc_music(&root);
                 Answer::Music(root, music)
+            });
+        }
+        if let Some(name) = films_of {
+            let root = folder.clone();
+            self.devices.away(ctx, move || {
+                let films = FilmDisc::at(&root).map(|kind| (kind, platform::disc_films(&root, &name)));
+                Answer::Films(root, films)
             });
         }
         self.devices.away(ctx, move || {
@@ -387,12 +410,8 @@ impl App {
                     self.go(Page::Files, ctx);
                 }
                 self.say(format!("Here is “{}”.", device.name));
-                self.devices.browse = Some(Browse { device, root: place.clone(), folder: place.clone(), entries: None, music: None });
-                self.show_folder(place.clone(), ctx);
-                // A music disc waits until its songs are known.
-                if self.devices.browse.as_ref().is_some_and(|browse| browse.device.kind == DeviceKind::Disc) && std::mem::take(&mut self.devices.play_disc) && FilmDisc::at(&place).is_some() {
-                    self.play_film_disc();
-                }
+                self.devices.browse = Some(Browse { device, root: place.clone(), folder: place.clone(), entries: None, music: None, films: None });
+                self.show_folder(place, ctx);
             }
             Answer::Opened(_, Err(why)) => {
                 self.devices.busy = None;
@@ -412,6 +431,17 @@ impl App {
             Answer::Folder(folder, entries) => {
                 if let Some(browse) = self.devices.browse.as_mut().filter(|browse| browse.folder == folder) {
                     browse.entries = Some(entries);
+                }
+            }
+            Answer::Films(root, films) => {
+                let play = std::mem::take(&mut self.devices.play_disc);
+                let Some(browse) = self.devices.browse.as_mut().filter(|browse| browse.root == root) else { return };
+                let (is_film, is_open) = (films.is_some(), films.as_ref().is_some_and(|(_, films)| films.is_some()));
+                browse.films = Some(films);
+                if play && is_open {
+                    self.play_disc_film(0, ctx);
+                } else if play && is_film {
+                    self.play_film_disc();
                 }
             }
             Answer::Music(root, music) => {

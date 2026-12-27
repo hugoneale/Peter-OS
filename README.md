@@ -572,7 +572,12 @@ is passed over in silence. On Linux, GNOME's own file service reads it.
 * Say or type "play some music", "play the hymns", "pause", "next song" or "stop the film" anywhere.
   A film waits when another page is opened. Music goes on. Both go quiet while Companion speaks.
 
-**Film discs**, such as DVDs, are played by VLC, a free program that a helper adds from
+**Film discs.** DVDs that are not locked, such as family films made at home, play inside
+Companion with nothing else to add. Opening the disc lists its films, and each goes on from
+where it was left. `crates/disc` finds them, and `crates/player/src/film` unpacks the picture
+and the sound. The disc's own menus and its words are not shown.
+
+Locked discs are played by VLC, a free program that a helper adds from
 https://www.videolan.org and opens once to answer its first question. Companion then shows
 **Play the film** when the disc is opened, and the film fills the screen. Most shop-bought discs
 are locked, and Companion itself does not unlock them. VLC from its own website plays most DVDs.

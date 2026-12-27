@@ -2,8 +2,11 @@
 //! in a list at its beginning. Windows shows each as a tiny ".cda" file with no
 //! sound in it, so the sound is read from the drive here, and given out as if it
 //! were a ".wav" file. Linux does the same by itself.
+//!
+//! Films on discs that are not locked are read by `film`.
 
 mod ahead;
+pub mod film;
 #[cfg(windows)]
 mod windows;
 

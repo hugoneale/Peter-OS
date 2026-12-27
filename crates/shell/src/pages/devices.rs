@@ -229,12 +229,17 @@ impl App {
                 return;
             }
         }
+        if device.kind == DeviceKind::Disc && folder == root {
+            match self.devices.browse.as_ref().and_then(|browse| browse.films.clone()) {
+                None => return widgets::words(ui, &look, "Reading it…"),
+                Some(Some((_, Some(films)))) => return self.disc_films(ui, &films),
+                Some(Some((kind, None))) => return self.film_disc(ui, kind),
+                Some(None) => {}
+            }
+        }
         let Some(entries) = entries else {
             return widgets::words(ui, &look, "Reading it…");
         };
-        if device.kind == DeviceKind::Disc && folder == root && let Some(kind) = FilmDisc::at(&root) {
-            return self.film_disc(ui, kind);
-        }
         let camera = matches!(device.kind, DeviceKind::Camera | DeviceKind::Phone | DeviceKind::Card);
         let photos = entries.iter().any(|entry| entry.kind == Some(Kind::Photo));
         ui.horizontal_wrapped(|ui| {
@@ -282,10 +287,35 @@ impl App {
         }
     }
 
+    /// The films on a disc that is not locked, such as one made at home.
+    fn disc_films(&mut self, ui: &mut Ui, films: &DiscMusic) {
+        let look = self.look;
+        let ctx = ui.ctx().clone();
+        let mut chosen = None;
+        if let [film] = films.songs.as_slice() {
+            widgets::words(ui, &look, &format!("There is one film on this disc. It lasts {}.", companion_core::player::said(film.seconds.into())));
+            if widgets::button(ui, &look, Some(Icon::Film), "Play the film", Style::Main).clicked() {
+                chosen = Some(0);
+            }
+        } else {
+            widgets::words(ui, &look, &format!("There are {} films on this disc. Press the one you would like to see.", films.songs.len()));
+            widgets::panel(ui, &look, |ui| {
+                for (index, film) in films.songs.iter().enumerate() {
+                    if widgets::row(ui, &look, Icon::Film, &film.title, &companion_core::player::said(film.seconds.into()), "Play").clicked() {
+                        chosen = Some(index);
+                    }
+                }
+            });
+        }
+        if let Some(place) = chosen {
+            self.play_disc_film(place, &ctx);
+        }
+    }
+
     fn film_disc(&mut self, ui: &mut Ui, kind: FilmDisc) {
         let look = self.look;
         if !platform::has_vlc() {
-            widgets::words(ui, &look, "This is a film disc. To play it, this computer needs VLC, a free program. A helper can get it from videolan.org, and should open it once to answer its first question. After that, a button to play the film shows here.");
+            widgets::words(ui, &look, "This film disc is locked, or I can't read it. Most discs from a shop are locked. To play it, this computer needs VLC, a free program. A helper can get it from videolan.org, and should open it once to answer its first question. After that, a button to play the film shows here.");
             return;
         }
         if widgets::button(ui, &look, Some(Icon::Film), "Play the film", Style::Main).clicked() {

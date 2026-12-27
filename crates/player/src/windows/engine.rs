@@ -4,6 +4,7 @@ use crate::{
     LARGEST_COVER, clean,
     disc,
     effect::{Effect, Wish},
+    film::{Disc, picture::fit},
     inside, language, say,
 };
 use companion_core::player::{Command, Event, Line, is_on_disc, lines, plain};
@@ -577,18 +578,6 @@ impl Player {
 const UNREADABLE: &str = "I can't read this disc. Take it out, wipe it from the middle outwards with a soft cloth, and put it in again.";
 const GONE: &str = "I can't find that any more. It may have been moved or taken out.";
 
-/// The largest size of the film's own shape that fits in the room, without making it larger.
-fn fit((wide, high): (u32, u32), (across, down): (u32, u32), room: (u32, u32)) -> Option<(u32, u32)> {
-    if wide == 0 || high == 0 {
-        return None;
-    }
-    // The dots of some films, such as those from discs, are not square.
-    let shape = if across > 0 && down > 0 { f64::from(across) / f64::from(down) } else { f64::from(wide) / f64::from(high) };
-    let (wide, high) = (f64::from(high) * shape, f64::from(high));
-    let scale = (f64::from(room.0) / wide).min(f64::from(room.1) / high).min(1.0);
-    Some(((wide * scale).round().max(1.0) as u32, (high * scale).round().max(1.0) as u32))
-}
-
 fn all_of(stream: &IStream) -> Option<Vec<u8>> {
     let (mut all, mut part) = (Vec::new(), vec![0u8; 65_536]);
     loop {
@@ -672,10 +661,11 @@ pub fn run(arguments: Vec<PathBuf>) {
     let (send, heard) = channel();
     // Tests have no loudspeaker.
     let silent = std::env::var_os("COMPANION_SILENT").is_some();
-    let mut player = match Player::new(first, silent, send.clone()) {
+    let mut player = match Player::new(first.clone(), silent, send.clone()) {
         Ok(player) => player,
         Err(_) => return say(&Event::Failed("A part that plays music and films is missing from this computer. A helper can add it.".into())),
     };
+    let mut film_disc = Disc::new(first, silent);
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines().map_while(std::result::Result::ok) {
             if let Ok(command) = serde_json::from_str::<Command>(&line)
@@ -689,14 +679,21 @@ pub fn run(arguments: Vec<PathBuf>) {
     let mut told = (f64::NAN, false);
     loop {
         // A film has a new picture many times a second.
-        let wait = Duration::from_millis(if player.open && player.playing { 8 } else { 40 });
+        let wait = Duration::from_millis(if player.open && player.playing || film_disc.is_on() { 8 } else { 40 });
         match heard.recv_timeout(wait) {
+            // A film on a disc has a player of its own.
+            Ok(Heard::Told(command)) if film_disc.takes(&command) => {
+                if matches!(command, Command::Open { .. }) {
+                    player.close();
+                }
+            }
             Ok(Heard::Told(command)) => player.told(command),
             Ok(Heard::Engine { film, what, about, code }) if film == player.film => player.heard(what, about, code),
             Ok(Heard::Words { film, text, until }) if film == player.film => say(&Event::Say { text, until }),
             Ok(Heard::Alone) | Err(RecvTimeoutError::Disconnected) => return player.close(),
             Ok(_) | Err(RecvTimeoutError::Timeout) => {}
         }
+        film_disc.work();
         player.paint();
         if player.open {
             let length = player.length();
@@ -713,18 +710,5 @@ pub fn run(arguments: Vec<PathBuf>) {
                 say(&Event::At { seconds: now.0, playing: now.1 });
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pictures_keep_their_shape() {
-        assert_eq!(fit((640, 360), (16, 9), (320, 200)), Some((320, 180)));
-        assert_eq!(fit((720, 576), (16, 9), (1920, 1080)), Some((1024, 576)), "a disc's dots are wide");
-        assert_eq!(fit((640, 360), (0, 0), (1920, 1080)), Some((640, 360)), "never larger");
-        assert_eq!(fit((0, 0), (0, 0), (100, 100)), None);
     }
 }

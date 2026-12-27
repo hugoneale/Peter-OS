@@ -90,7 +90,7 @@ impl Kept {
     /// song is short, and always starts from its beginning.
     pub fn leave(&mut self, path: &Path, at: f64, length: f64, when: i64) {
         let ending = (length * 0.03).clamp(15.0, 180.0);
-        if is_on_disc(path) || length < 600.0 || at < 30.0 || at > length - ending {
+        if is_on_disc(path) && !is_disc_film(path) || length < 600.0 || at < 30.0 || at > length - ending {
             self.left.remove(path);
             return;
         }
@@ -114,11 +114,17 @@ impl Kept {
     }
 }
 
-/// Whether this is a song on a music disc. The next disc uses the same names, so
-/// nothing is remembered about them.
+/// Whether this is a film on a disc that was made for a television player. Its
+/// name says which disc it is on, so its place can be remembered.
+pub fn is_disc_film(path: &Path) -> bool {
+    path.extension().is_some_and(|ending| ending == "dvd")
+}
+
+/// Whether this is a song or a film on a disc, for which there is no real file. The
+/// next music disc uses the same names, so nothing is remembered about songs.
 pub fn is_on_disc(path: &Path) -> bool {
     let folder = path.parent().and_then(Path::file_name).and_then(|name| name.to_str()).unwrap_or_default();
-    path.extension().is_some_and(|ending| ending.eq_ignore_ascii_case("cda")) || folder.starts_with("cdda:")
+    path.extension().is_some_and(|ending| ending.eq_ignore_ascii_case("cda")) || is_disc_film(path) || folder.starts_with("cdda:")
 }
 
 /// Such as "1:02:09", or "3:05" for something shorter than an hour.
@@ -229,6 +235,9 @@ mod tests {
             kept.leave(Path::new(path), 900.0, 2_400.0, 1);
         }
         assert!(kept.left.is_empty() && !is_on_disc(Path::new("/home/ann/Music/Track 1.wav")));
+        let film = Path::new("D:/VIDEO_TS/Film 1 (0a1b2c3d).dvd");
+        kept.leave(film, 900.0, 2_400.0, 1);
+        assert!(is_on_disc(film) && kept.from(film) > 800.0, "a film goes on from where it was");
     }
 
     #[test]

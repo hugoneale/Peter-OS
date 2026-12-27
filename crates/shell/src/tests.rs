@@ -526,7 +526,8 @@ fn a_film_disc_says_what_it_is() {
     let disc = companion_platform::Device { kind: companion_platform::DeviceKind::Disc, name: "HOLIDAY_FILM".into(), read_only: true, ..stick(&place) };
     h.state_mut().devices_changed(vec![disc.clone()]);
     h.state_mut().open_device(&disc, &ctx);
-    wait_for(&mut h, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.entries.is_some()));
+    wait_for(&mut h, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.films.is_some()));
+    settle(&mut h);
     if companion_platform::has_vlc() {
         h.get_by_label("Play the film");
     } else {
@@ -534,6 +535,31 @@ fn a_film_disc_says_what_it_is() {
         h.state_mut().told_to_play(&companion_core::intent::Playing::Some("dvd".into()), &ctx);
         wait_for(&mut h, |app| app.caption().contains("is not on this computer"));
     }
+}
+
+#[test]
+fn a_home_made_film_disc_plays_without_anything_else() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open_with_web(true);
+    h.state_mut().player.silent = true;
+    let ctx = h.ctx.clone();
+    let place = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../disc/tests/film");
+    let disc = companion_platform::Device { kind: companion_platform::DeviceKind::Disc, name: "HOLIDAY_FILM".into(), read_only: true, ..stick(&place) };
+    h.state_mut().devices_changed(vec![disc.clone()]);
+    h.state_mut().open_device(&disc, &ctx);
+    wait_for(&mut h, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.films.is_some()));
+    settle(&mut h);
+    h.get_by_label_contains("There are 2 films on this disc");
+    h.get_by_label_contains("Play Film 2. 12 seconds").click();
+    settle(&mut h);
+    let on = h.state().player.on.as_ref().unwrap();
+    assert!(on.film && on.title == "Film 2", "{}", on.title);
+    let is_shown = |app: &App| app.player.picture.is_some() && app.player.on.as_ref().is_some_and(|on| on.opened && on.at > 0.6 && on.sounds.len() == 2);
+    wait_for(&mut h, is_shown);
+    // Asking for it by name starts the first one.
+    h.state_mut().told_to_play(&companion_core::intent::Playing::Some("dvd".into()), &ctx);
+    wait_for(&mut h, |app| app.player.on.as_ref().is_some_and(|on| on.title == "Film 1"));
+    wait_for(&mut h, is_shown);
 }
 
 #[test]

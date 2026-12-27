@@ -20,7 +20,9 @@ mod effect;
 #[cfg(any(windows, test))]
 #[path = "windows/inside.rs"]
 mod inside;
-#[cfg(any(windows, test))]
+#[cfg(any(target_os = "linux", windows))]
+mod film;
+#[cfg(any(target_os = "linux", windows))]
 #[path = "windows/shape.rs"]
 mod shape;
 
