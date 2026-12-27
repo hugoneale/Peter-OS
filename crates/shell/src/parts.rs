@@ -30,9 +30,23 @@ pub fn part(which: Part) -> Option<Command> {
         Part::Player => "player",
         Part::Office => "office",
     };
-    let mut command = Command::new(std::env::current_exe().ok()?);
+    let mut command = Command::new(whole()?);
     command.args(["--part", name]);
     Some(command)
+}
+
+/// The program that has the parts, which is this one.
+#[cfg(all(windows, not(test)))]
+fn whole() -> Option<std::path::PathBuf> {
+    std::env::current_exe().ok()
+}
+
+/// A test is not Companion, so it starts the real one, which cargo has built
+/// beside it for `tests/parts.rs`.
+#[cfg(all(windows, test))]
+pub fn whole() -> Option<std::path::PathBuf> {
+    let test = std::env::current_exe().ok()?;
+    Some(test.ancestors().skip(2).map(|folder| folder.join("CompanionDesktop.exe")).find(|path| path.is_file()).expect("CompanionDesktop.exe has been built: run all the tests of companion_shell, not only those in the program"))
 }
 
 /// Whether this copy was started as one of the parts. It has then finished.

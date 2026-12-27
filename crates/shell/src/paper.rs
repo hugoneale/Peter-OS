@@ -241,7 +241,7 @@ impl App {
     }
 
     /// What would come out of the printer now, once it is ready.
-    #[cfg(test)]
+    #[cfg(all(test, not(windows)))]
     pub fn sheets_to_print(&self) -> Option<Arc<Sheets>> {
         self.printing.as_ref().filter(|printing| printing.making.is_none()).and_then(|printing| printing.sheets.clone())
     }

@@ -26,6 +26,12 @@ struct Computer {
 
 impl Computer {
     fn new(settings: Settings) -> Self {
+        #[cfg(windows)]
+        {
+            static SET: std::sync::Once = std::sync::Once::new();
+            // SAFETY: changing these is safe on Windows, whatever else is running.
+            SET.call_once(|| unsafe { std::env::set_var("COMPANION_PDF_PART", crate::parts::whole().unwrap()) });
+        }
         let dir = tempfile::tempdir().unwrap();
         Store::new(dir.path().join("data")).save("settings", &settings).unwrap();
         for name in ["Documents/Electricity bill March.pdf", "Documents/Letter to the council.docx", "Documents/Household.xlsx", "Documents/setup.exe", "Pictures/note.txt"] {
@@ -410,9 +416,11 @@ fn stick(place: &Path) -> companion_platform::Device {
     }
 }
 
-/// Waits for copying and other slow work.
+/// Waits for copying and other slow work. A disk that is full of other work can
+/// take many seconds over what is usually done at once.
 fn wait_for(harness: &mut Harness<'_, App>, ready: impl Fn(&App) -> bool) {
-    for _ in 0..300 {
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(60) {
         harness.run_steps(1);
         if ready(harness.state()) {
             break;
