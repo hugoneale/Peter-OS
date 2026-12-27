@@ -1237,8 +1237,11 @@ unsafe fn settings(web: &ICoreWebView2, whole: bool) -> Result<()> {
         all.cast::<ICoreWebView2Settings7>()?.SetHiddenPdfToolbarItems(
             COREWEBVIEW2_PDF_TOOLBAR_ITEMS_PRINT | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE_AS | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_FULL_SCREEN | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_MORE_SETTINGS,
         )?;
+        let own = web.cast::<ICoreWebView2_13>()?.Profile()?;
+        // Companion darkens pages itself when that is wanted, whatever Windows looks like.
+        own.SetPreferredColorScheme(COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT)?;
         // Stops advertisers following somebody from one site to another.
-        web.cast::<ICoreWebView2_13>()?.Profile()?.cast::<ICoreWebView2Profile3>()?.SetPreferredTrackingPreventionLevel(COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED)
+        own.cast::<ICoreWebView2Profile3>()?.SetPreferredTrackingPreventionLevel(COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED)
     }
 }
 

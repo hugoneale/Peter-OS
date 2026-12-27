@@ -271,13 +271,15 @@ mod tests {
 
     #[test]
     fn a_backup_keeps_older_copies_and_brings_back_what_is_missing() {
+        // Windows does not allow the first of these names.
+        let (letter, odd) = if cfg!(windows) { ("Documents/Letters/To Ann%.txt", "Documents/Letters/To Ann%25.txt") } else { ("Documents/Letters/To: Ann?.txt", "Documents/Letters/To%3A Ann%3F.txt") };
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str| dir.path().join(name);
         let write = |name: &str, text: &str| {
             fs::create_dir_all(at(name).parent().unwrap()).unwrap();
             fs::write(at(name), text).unwrap();
         };
-        write("Documents/Letters/To: Ann?.txt", "one");
+        write(letter, "one");
         write("Documents/100%25.txt", "percent");
         write("Documents/.hidden", "no");
         write("data/vault.json", "key");
@@ -290,10 +292,9 @@ mod tests {
         let first = run("1");
         assert_eq!((first.copied, first.failed.len()), (4, 0));
         assert_eq!(run("2"), Report { unchanged: 4, ..Report::default() });
-        write("Documents/Letters/To: Ann?.txt", "two!");
+        write(letter, "two!");
         assert_eq!(run("3").copied, 1);
         let base = at("drive").join(FOLDER);
-        let odd = "Documents/Letters/To%3A Ann%3F.txt";
         assert_eq!(fs::read_to_string(base.join("Latest").join(odd)).unwrap(), "two!");
         assert_eq!(fs::read_to_string(base.join("Older copies/3").join(odd)).unwrap(), "one");
         assert!(!base.join("Latest/Private records/groq").exists() && !base.join("Latest/Private records/settings.json").exists());
@@ -303,7 +304,7 @@ mod tests {
         let missing = what_is_missing(&sources, &at("drive")).unwrap();
         assert_eq!(missing.files.len(), 1);
         assert_eq!(restore(&missing, &Progress::default()), (1, 0));
-        assert_eq!(fs::read_to_string(at("Documents/Letters/To: Ann?.txt")).unwrap(), "two!");
+        assert_eq!(fs::read_to_string(at(letter)).unwrap(), "two!");
         assert_eq!(fs::read_to_string(at("Documents/100%25.txt")).unwrap(), "newer");
 
         write("data/vault.json", "new key");

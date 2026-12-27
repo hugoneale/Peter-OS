@@ -399,6 +399,15 @@ fn main() {
     pages.saw("stops at a website that can't prove who it is", |event| matches!(event, Event::Stopped { why, can_accept: false, .. } if why.contains("prove")));
 
     for (index, address) in args.enumerate() {
+        // "@200x30" presses there on the page before it.
+        if let Some((x, y)) = address.strip_prefix('@').and_then(|place| place.split_once('x')).and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))) {
+            pages.clear();
+            pages.click(x, y);
+            pages.wait(3000);
+            pages.keep(&format!("web-{}", index + 1));
+            println!("      pressed {address}: {:?}", pages.seen.iter().map(|event| format!("{event:?}").chars().take(160).collect::<String>()).collect::<Vec<_>>());
+            continue;
+        }
         pages.tell(Command::Open { tab: 1, address: "about:blank".into(), accepted: false });
         pages.wait(300);
         pages.open(1, &address);
