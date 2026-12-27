@@ -1,11 +1,11 @@
 use crate::{
     app::App,
-    devices::{Entry, Screen, about},
+    devices::{Entry, Screen, about, files},
     layout::{self, Kind as Act, Tile},
     widgets::{self, Icon, Style},
 };
-use companion_core::files::{Item, Kind};
-use companion_platform::{Device, DeviceKind, JoinStep, portable};
+use companion_core::{files::{Item, Kind}, player::clock};
+use companion_platform::{self as platform, Device, DeviceKind, DiscMusic, FilmDisc, JoinStep, portable};
 use eframe::egui::{Context, ProgressBar, Ui};
 
 pub fn icon(kind: DeviceKind) -> Icon {
@@ -219,9 +219,22 @@ impl App {
         if let Some(path) = widgets::place(ui, &look, &parts) {
             go_to = Some(path);
         }
+        if device.kind == DeviceKind::MusicDisc && folder == root {
+            let Some(music) = self.devices.browse.as_ref().and_then(|browse| browse.music.clone()) else {
+                return widgets::words(ui, &look, "Finding the songs…");
+            };
+            self.disc_songs(ui, &music);
+            // Some have photographs or a film as well.
+            if entries.as_ref().is_none_or(Vec::is_empty) || music.songs.is_empty() {
+                return;
+            }
+        }
         let Some(entries) = entries else {
             return widgets::words(ui, &look, "Reading it…");
         };
+        if device.kind == DeviceKind::Disc && folder == root && let Some(kind) = FilmDisc::at(&root) {
+            return self.film_disc(ui, kind);
+        }
         let camera = matches!(device.kind, DeviceKind::Camera | DeviceKind::Phone | DeviceKind::Card);
         let photos = entries.iter().any(|entry| entry.kind == Some(Kind::Photo));
         ui.horizontal_wrapped(|ui| {
@@ -317,6 +330,51 @@ impl App {
         layout::page_turner(ui, &look, &mut page, pages);
         if let Some(browse) = &mut self.devices.browse {
             browse.page = page;
+        }
+    }
+
+    fn film_disc(&mut self, ui: &mut Ui, kind: FilmDisc) {
+        let look = self.look;
+        if !platform::has_vlc() {
+            widgets::words(ui, &look, "This is a film disc. To play it, this computer needs VLC, a free program. A helper can get it from videolan.org, and should open it once to answer its first question. After that, a button to play the film shows here.");
+            return;
+        }
+        if widgets::button(ui, &look, Some(Icon::Film), "Play the film", Style::Main).clicked() {
+            self.play_film_disc();
+        }
+        widgets::words(ui, &look, "The film fills the screen. If it begins with a list, press Play in the list with the mouse. To stop it and come back, press the Home button on the screen.");
+        if kind == FilmDisc::BluRay {
+            widgets::words(ui, &look, "This is a Blu-ray disc. Shop-bought ones are locked very tightly, and most will not play on a computer.");
+        }
+    }
+
+    fn disc_songs(&mut self, ui: &mut Ui, music: &DiscMusic) {
+        let look = self.look;
+        let ctx = ui.ctx().clone();
+        if music.songs.is_empty() {
+            return widgets::words(ui, &look, "I could not read the songs on this disc. Take it out, wipe it from the middle outwards with a soft cloth, and put it in again.");
+        }
+        let seconds: u32 = music.songs.iter().map(|song| song.seconds).sum();
+        let title = [music.title.as_str(), music.by.as_str()].into_iter().filter(|name| !name.is_empty()).collect::<Vec<_>>().join(", by ");
+        if !title.is_empty() {
+            widgets::subheading(ui, &look, &title);
+        }
+        widgets::words(ui, &look, &format!("{}, {} altogether.", files(music.songs.len(), "song", "songs"), companion_core::player::said(seconds.into())));
+        let mut chosen = None;
+        if widgets::button(ui, &look, Some(Icon::Music), "Play the whole disc", Style::Main).clicked() {
+            chosen = Some(0);
+        }
+        widgets::panel(ui, &look, |ui| {
+            for (index, song) in music.songs.iter().enumerate() {
+                let length = clock(song.seconds.into());
+                let about = if song.by.is_empty() || song.by == music.by { length } else { format!("{}, {length}", song.by) };
+                if widgets::row(ui, &look, Icon::Music, &song.title, &about, "Play").clicked() {
+                    chosen = Some(index);
+                }
+            }
+        });
+        if let Some(place) = chosen {
+            self.play_disc_song(place, &ctx);
         }
     }
 
@@ -426,7 +484,7 @@ fn trouble_steps(device: &Device) -> &'static [&'static str] {
         DeviceKind::Disc | DeviceKind::MusicDisc => &[
             "Take the disc out and wipe it from the middle outwards with a soft cloth.",
             "Put it in with the printed side up.",
-            "Films on DVD need extra software that this computer does not include.",
+            "Film discs, such as DVDs, need a free program called VLC. Open the disc in My Files to see if it is here.",
         ],
         DeviceKind::Headphones | DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Other if device.wireless => {
             &["Check that it is charged and switched on.", "Bring it closer to the computer.", "Switch it off, count to ten, and switch it on again."]

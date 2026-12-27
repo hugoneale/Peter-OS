@@ -7,6 +7,7 @@ publish.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 companion_core.workspace = true
+companion_disc.workspace = true
 windows = { version = "0.101", features = [
   "Devices_Enumeration",
   "Devices_Radios",

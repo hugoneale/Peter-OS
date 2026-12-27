@@ -12,6 +12,9 @@ mod engine;
 #[path = "windows/engine.rs"]
 mod engine;
 #[cfg(windows)]
+#[path = "windows/disc.rs"]
+mod disc;
+#[cfg(windows)]
 #[path = "windows/effect.rs"]
 mod effect;
 #[cfg(any(windows, test))]

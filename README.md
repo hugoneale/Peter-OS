@@ -560,6 +560,13 @@ files and had time to try every number.
 other usual folders, with a picture from each film, and plays files from a stick or a
 disc when they are opened in My Files.
 
+**Music discs.** Put a CD in and it shows at the top of My Files, and in Music and films.
+Opening it lists the songs with how long each is, and **Play the whole disc** goes through
+them in order. Saying "play the disc" does the same. Songs have their names when the disc
+carries them, which many do not, and are otherwise called Song 1, Song 2 and so on. On
+Windows the sound is read from the drive by `crates/disc`, ten seconds ahead, and a scratch
+is passed over in silence. On Linux, GNOME's own file service reads it.
+
 * Large controls with a sign and a word: start again, back 10 seconds, pause, on 30 seconds, next.
 * **Carry on with** lists what was left in the middle, and each goes on a few seconds before that.
 * **Words** shows subtitles, from inside the film or from a `.srt` or `.vtt` file beside it, in three sizes.
@@ -570,7 +577,14 @@ disc when they are opened in My Files.
 * Say or type "play some music", "play the hymns", "pause", "next song" or "stop the film" anywhere.
   A film waits when another page is opened. Music goes on. Both go quiet while Companion speaks.
 
-Shop-bought film discs can't be played, because they are locked. Fedora leaves out the parts for
+**Film discs**, such as DVDs, are played by VLC, a free program that a helper adds from
+https://www.videolan.org and opens once to answer its first question. Companion then shows
+**Play the film** when the disc is opened, and the film fills the screen. Most shop-bought discs
+are locked, and Companion itself does not unlock them. VLC from its own website plays most DVDs.
+Many Linux versions of VLC leave that part out. Most shop-bought Blu-ray discs do not play. In the
+UK, the law restricts unlocking discs, so adding VLC is the helper's choice.
+
+Fedora leaves out the parts for
 some kinds of film. If one won't play, a helper can follow Fedora's own guide:
 https://docs.fedoraproject.org/en-US/quick-docs/installing-plugins-for-playing-movies-and-music/
 On Windows this is not ready yet, and music and films open in the usual program.

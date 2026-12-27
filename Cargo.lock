@@ -1057,6 +1057,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "companion_disc"
+version = "0.17.3"
+dependencies = [
+ "windows 0.101.0",
+]
+
+[[package]]
 name = "companion_feeds"
 version = "0.17.3"
 dependencies = [
@@ -1131,6 +1138,7 @@ name = "companion_platform"
 version = "0.17.3"
 dependencies = [
  "companion_core",
+ "companion_disc",
  "rustix 1.1.7",
  "serde",
  "windows 0.101.0",
@@ -1142,6 +1150,7 @@ name = "companion_player"
 version = "0.17.3"
 dependencies = [
  "companion_core",
+ "companion_disc",
  "gstreamer",
  "gstreamer-app",
  "gstreamer-video",

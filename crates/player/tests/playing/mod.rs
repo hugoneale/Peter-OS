@@ -17,8 +17,12 @@ pub struct Playing {
 
 impl Playing {
     pub fn start() -> Self {
+        Self::start_with(&[])
+    }
+
+    pub fn start_with(settings: &[(&str, &std::path::Path)]) -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_companion-player")).arg(folder.path()).env("COMPANION_SILENT", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_companion-player")).arg(folder.path()).env("COMPANION_SILENT", "1").envs(settings.iter().copied()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let (tell, out) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
         let (send, events) = channel();
         std::thread::spawn(move || BufReader::new(out).lines().map_while(Result::ok).for_each(|line| drop(send.send(serde_json::from_str(&line).unwrap()))));

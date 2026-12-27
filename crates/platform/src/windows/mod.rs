@@ -12,7 +12,7 @@ pub use printers::*;
 pub use setup::*;
 pub use speech::{Listener, Voice};
 
-use crate::{Battery, Folders, OfficeApp, Power, Result, allow, is_safe_address};
+use crate::{Battery, Film, FilmDisc, Folders, NO_VLC, OfficeApp, Power, Result, VLC_FAILED, allow, is_safe_address};
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -146,6 +146,22 @@ pub fn open_file(path: &Path) -> Result<()> {
         return Ok(());
     }
     Err("Windows could not find an app that opens this file.".into())
+}
+
+fn vlc() -> Option<PathBuf> {
+    let told = registry::machine_text("SOFTWARE\\VideoLAN\\VLC", "InstallDir").map(PathBuf::from);
+    let usual = ["ProgramFiles", "ProgramFiles(x86)"].into_iter().filter_map(std::env::var_os).map(|folder| PathBuf::from(folder).join("VideoLAN").join("VLC"));
+    told.into_iter().chain(usual).map(|folder| folder.join("vlc.exe")).find(|program| program.is_file())
+}
+
+/// Whether there is a program for film discs, most of which are locked.
+pub fn has_vlc() -> bool {
+    vlc().is_some()
+}
+
+pub fn play_film_disc(kind: FilmDisc, root: &Path) -> Result<Film> {
+    let program = vlc().ok_or(NO_VLC)?;
+    Command::new(program).args(kind.for_vlc(root)).spawn().map(Film).map_err(|_| VLC_FAILED.into())
 }
 
 /// Shows a file that has just been saved, with it picked out in its folder.
