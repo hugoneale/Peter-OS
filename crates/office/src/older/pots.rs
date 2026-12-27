@@ -26,7 +26,7 @@ pub fn part(bytes: &[u8], from: usize, length: usize) -> &[u8] {
 
 /// Letters of two bytes each.
 pub fn wide(bytes: &[u8]) -> String {
-    String::from_utf16_lossy(&bytes.chunks_exact(2).map(|two| u16::from_le_bytes([two[0], two[1]])).collect::<Vec<_>>())
+    String::from_utf16_lossy(&bytes.as_chunks::<2>().0.iter().map(|two| u16::from_le_bytes([two[0], two[1]])).collect::<Vec<_>>())
 }
 
 /// Letters of one byte each, as Windows in the west has them.
@@ -56,7 +56,7 @@ impl Pots {
                 break;
             }
         }
-        let numbers = |bytes: &[u8]| bytes.chunks_exact(4).map(|four| u32::from_le_bytes([four[0], four[1], four[2], four[3]])).collect::<Vec<_>>();
+        let numbers = |bytes: &[u8]| bytes.as_chunks::<4>().0.iter().map(|four| u32::from_le_bytes([four[0], four[1], four[2], four[3]])).collect::<Vec<_>>();
         let next: Vec<u32> = tables.iter().filter(|table| **table < 0xffff_fff0).flat_map(|table| numbers(block(*table))).collect();
         let follow = |first: u32, next: &[u32], get: &dyn Fn(u32) -> Vec<u8>| {
             let (mut all, mut at, mut count) = (Vec::new(), first, 0);

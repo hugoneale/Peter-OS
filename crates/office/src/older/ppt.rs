@@ -152,11 +152,10 @@ impl Level {
                 }
             }
         }
-        if has(16) {
-            if let Some(font) = fonts.get(usize::from(next.two())) {
+        if has(16)
+            && let Some(font) = fonts.get(usize::from(next.two())) {
                 self.look.font = font.clone();
             }
-        }
         for bit in [21, 22, 23] {
             if has(bit) {
                 next.two();

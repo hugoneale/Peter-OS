@@ -276,11 +276,10 @@ impl Engine {
         if all || old.object != new.object {
             tell(&Event::Object(new.object.map(twips)));
         }
-        if all || old.cell != new.cell {
-            if let Some((area, name, holds)) = &new.cell {
+        if (all || old.cell != new.cell)
+            && let Some((area, name, holds)) = &new.cell {
                 tell(&Event::Cell { place: Some(twips(*area)), name: name.clone(), holds: holds.clone() });
             }
-        }
         if all || old.now != new.now {
             tell(&Event::Now(new.now.clone()));
         }

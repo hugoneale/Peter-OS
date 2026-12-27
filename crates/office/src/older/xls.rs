@@ -393,7 +393,7 @@ pub fn read(pots: &Pots) -> Result<Pack, Trouble> {
                 }
             }
             0x01ae => names.books.push(own.len() >= 4 && two(own, 2) == 0x0401),
-            0x0017 => names.mentions = part(own, 2, own.len()).chunks_exact(6).map(|own| (names.books.get(usize::from(two(own, 0))).copied().unwrap_or(false), two(own, 2) as i16, two(own, 4) as i16)).collect(),
+            0x0017 => names.mentions = part(own, 2, own.len()).as_chunks::<6>().0.iter().map(|own| (names.books.get(usize::from(two(own, 0))).copied().unwrap_or(false), two(own, 2) as i16, two(own, 4) as i16)).collect(),
             0x0023 => names.others.push(words(own, usize::from(own.get(6).copied().unwrap_or(0)), 7).0.trim_start_matches("_xlfn.").to_owned()),
             0x0018 => {
                 let flags = two(own, 0);
@@ -458,7 +458,7 @@ pub fn read(pots: &Pots) -> Result<Pack, Trouble> {
             }
         })
         .collect();
-    let moved = |value: f64, look: usize| if from_1904 && crate::numbers::is_date(&looks.get(look).map_or("", |look| &look.format)) { value + 1462.0 } else { value };
+    let moved = |value: f64, look: usize| if from_1904 && crate::numbers::is_date(looks.get(look).map_or("", |look| &look.format)) { value + 1462.0 } else { value };
     let mut pages = Vec::new();
     for (at, hidden, kind, name) in &sheets {
         // Only sheets with boxes, and not those that are one large chart.
@@ -492,14 +492,14 @@ pub fn read(pots: &Pots) -> Result<Pack, Trouble> {
                 0x0203 => put(spot, Value::Number(moved(eight(own, 6), look)), look),
                 0x027e => put(spot, Value::Number(moved(short_number(four(own, 6)), look)), look),
                 0x00bd => {
-                    for (index, own) in part(own, 4, own.len().saturating_sub(6)).chunks_exact(6).enumerate() {
+                    for (index, own) in part(own, 4, own.len().saturating_sub(6)).as_chunks::<6>().0.iter().enumerate() {
                         let look = usize::from(two(own, 0));
                         put((spot.0, spot.1 + index as u32), Value::Number(moved(short_number(four(own, 2)), look)), look);
                     }
                 }
                 0x0201 => put(spot, Value::Empty, look),
                 0x00be => {
-                    for (index, own) in part(own, 4, own.len().saturating_sub(6)).chunks_exact(2).enumerate() {
+                    for (index, own) in part(own, 4, own.len().saturating_sub(6)).as_chunks::<2>().0.iter().enumerate() {
                         put((spot.0, spot.1 + index as u32), Value::Empty, usize::from(two(own, 0)));
                     }
                 }
@@ -563,7 +563,7 @@ pub fn read(pots: &Pots) -> Result<Pack, Trouble> {
                         page.heights.insert(spot.0, f64::from(two(own, 6) & 0x7fff) / 20.0);
                     }
                 }
-                0x00e5 => page.joined.extend(part(own, 2, own.len()).chunks_exact(8).map(|own| [two(own, 0), two(own, 4), two(own, 2), two(own, 6)].map(u32::from))),
+                0x00e5 => page.joined.extend(part(own, 2, own.len()).as_chunks::<8>().0.iter().map(|own| [two(own, 0), two(own, 4), two(own, 2), two(own, 6)].map(u32::from))),
                 _ => {}
             }
         }

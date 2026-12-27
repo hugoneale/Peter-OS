@@ -477,14 +477,13 @@ impl<'a> Reader<'a> {
     fn paper(&mut self, master: Option<&'a Element>) -> Paper {
         let mut paper = Paper::default();
         let Some(master) = master else { return paper };
-        if let Some(layout) = master.attr("style:page-layout-name").and_then(|name| self.styles.layouts.get(name)) {
-            if let Some(about) = layout.child("style:page-layout-properties") {
+        if let Some(layout) = master.attr("style:page-layout-name").and_then(|name| self.styles.layouts.get(name))
+            && let Some(about) = layout.child("style:page-layout-properties") {
                 let get = |name: &str| about.attr(name).and_then(length);
                 paper.size = (get("fo:page-width").unwrap_or(595.3), get("fo:page-height").unwrap_or(841.9));
                 let all = get("fo:margin").unwrap_or(56.7);
                 paper.margins = ["fo:margin-left", "fo:margin-top", "fo:margin-right", "fo:margin-bottom"].map(|name| get(name).unwrap_or(all));
             }
-        }
         let read = |own: &mut Self, name: &str| master.child(name).filter(|edge| edge.attr("style:display") != Some("false")).map(|edge| own.parts(edge, From::default())).unwrap_or_default();
         paper.top = read(self, "style:header");
         paper.bottom = read(self, "style:footer");
