@@ -7,7 +7,7 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Get it for Windows 11 (early version)
 
-1. Download **[Companion-Windows.zip](https://github.com/hugoneale/Peter-OS/releases/download/windows-early-1/Companion-Windows.zip)**.
+1. Download **[Companion-Windows.zip](https://github.com/hugoneale/Peter-OS/raw/downloads/Companion-Windows.zip)**.
 2. Open the zip and drag **CompanionDesktop.exe** out, for example onto the Desktop.
 3. Double-click it. Windows may say it "protected your PC", because the program is
    not signed yet: press **More info**, then **Run anyway**.
