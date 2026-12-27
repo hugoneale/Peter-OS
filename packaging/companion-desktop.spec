@@ -20,8 +20,6 @@ Recommends:     cups-client
 # Phones, cameras, USB sticks and wireless devices.
 Recommends:     udisks2 bluez gvfs-client gvfs-mtp gvfs-gphoto2 gvfs-afc
 Recommends:     (xorg-x11-server-Xwayland if gnome-shell)
-# Letters, spreadsheets and slides are drawn by LibreOffice's own engine.
-Recommends:     libreoffice-writer libreoffice-calc libreoffice-impress hunspell-en-GB
 # Music and films.
 Requires:       gstreamer1-plugins-base gstreamer1-plugins-good
 Recommends:     gstreamer1-plugin-openh264 gstreamer1-plugin-libav
@@ -44,7 +42,7 @@ install -Dm644 %{companion_source}/crates/sense/data/NOTICE %{buildroot}%{_datad
 install -Dm644 %{companion_source}/assets/AtkinsonHyperlegible-OFL.txt %{buildroot}%{_datadir}/licenses/companion-desktop/AtkinsonHyperlegible-OFL.txt
 install -Dm644 %{companion_source}/assets/LibreBaskerville-OFL.txt %{buildroot}%{_datadir}/licenses/companion-desktop/LibreBaskerville-OFL.txt
 
-for font in OpenDyslexic LiberationSans; do
+for font in OpenDyslexic LiberationSans Carlito Caladea DejaVuSans; do
   install -Dm644 %{companion_source}/assets/$font-LICENSE.txt %{buildroot}%{_datadir}/licenses/companion-desktop/$font-LICENSE.txt
 done
 

@@ -14,6 +14,8 @@ for program in companion-safeserf companion-office companion-player; do
   install -m 755 "target/release/$program" "$folder/"
 done
 install -m 644 packaging/companion-desktop.desktop assets/icon.png "$folder/"
+mkdir "$folder/licences"
+install -m 644 assets/*-LICENSE.txt assets/*-OFL.txt "$folder/licences/"
 install -m 755 packaging/install-linux.sh "$folder/install.sh"
 mkdir -p dist
 rm -f dist/Companion-Linux.zip

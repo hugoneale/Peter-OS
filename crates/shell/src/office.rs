@@ -11,12 +11,11 @@ use crate::{
 use companion_core::{
     intent::{Page, today},
     letters,
-    office::{self, Command, Event, Place, Sort},
+    office::{Act, Command, Event, Now, Place, Sort},
     activity::Task,
 };
 use eframe::egui::{self, Context};
 use std::{
-    collections::HashMap,
     io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Stdio},
@@ -65,8 +64,16 @@ pub struct Work {
     pub cell: (Option<Place>, String, String),
     /// What is being typed in the box above a spreadsheet.
     pub holds: Option<String>,
-    /// What is on now, such as "Bold".
-    pub now: HashMap<String, String>,
+    /// How the writing is where the cursor is.
+    pub now: Now,
+    /// Which page the cursor is on, and how many there are.
+    pub page: (usize, usize),
+    /// What somebody who can't see the screen has just been told.
+    pub said: String,
+    /// They asked where they are, so the answer is said whatever the settings are.
+    pub asked: bool,
+    /// The file of an older kind that this came from. It is never changed.
+    older: Option<PathBuf>,
     pub columns: Vec<(i64, i64)>,
     pub rows: Vec<(i64, i64)>,
     /// The paragraph with the cursor, and the cursor's place in it.
@@ -134,7 +141,11 @@ impl Work {
             object: None,
             cell: Default::default(),
             holds: None,
-            now: HashMap::new(),
+            now: Now::default(),
+            page: (1, 1),
+            said: String::new(),
+            asked: false,
+            older: None,
             columns: Vec::new(),
             rows: Vec::new(),
             line: Default::default(),
@@ -156,14 +167,6 @@ impl Work {
         }
     }
 
-    pub fn is(&self, name: &str) -> bool {
-        self.now.get(name).is_some_and(|value| value == "true")
-    }
-
-    pub fn can(&self, name: &str) -> bool {
-        self.now.get(name).is_some_and(|value| value != "disabled")
-    }
-
     /// Something was done to it, so it has to be saved soon.
     pub fn touched(&mut self) {
         self.changed = Some(Instant::now());
@@ -175,9 +178,9 @@ impl Desk {
         Self { folder, possible, running: None, faults: 0, work: None, name: String::new(), asking: false, shown: None, picture: None, show: None }
     }
 
-    /// Whether documents can be changed here, and not only in another program.
+    /// Whether the part of Companion that works on documents is here.
     pub fn is_possible(&self) -> bool {
-        self.possible && (self.running.is_some() || office::installed().is_some() && part(Part::Office).is_some())
+        self.possible && (self.running.is_some() || part(Part::Office).is_some())
     }
 
     fn start(&mut self, ctx: &Context) -> bool {
@@ -194,8 +197,8 @@ impl Desk {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(&self.folder, std::fs::Permissions::from_mode(0o700));
         }
-        command.arg(&self.folder).arg(canvas.path());
-        let Ok(mut child) = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().inspect_err(log::because("starting LibreOffice's engine")) else { return false };
+        command.arg(canvas.path());
+        let Ok(mut child) = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().inspect_err(log::because("starting the document engine")) else { return false };
         let (Some(commands), Some(out)) = (child.stdin.take(), child.stdout.take()) else { return false };
         let (send, events) = channel();
         let ctx = ctx.clone();
@@ -221,11 +224,9 @@ impl Desk {
         }
     }
 
-    /// One of LibreOffice's own commands. Its settings are a name, a kind and a value.
-    pub fn run(&mut self, name: &str, with: &[(&str, &str, &str)]) {
-        let with: serde_json::Map<String, serde_json::Value> = with.iter().map(|(name, kind, value)| ((*name).to_owned(), serde_json::json!({ "type": kind, "value": value }))).collect();
-        let with = if with.is_empty() { String::new() } else { serde_json::Value::Object(with).to_string() };
-        self.tell(&Command::Do(format!(".uno:{name}"), with));
+    /// Does something that leaves the document as it is.
+    pub fn run(&mut self, act: Act) {
+        self.tell(&Command::Do(act));
         if let Some(work) = &mut self.work {
             work.follow = true;
             work.typing = false;
@@ -233,8 +234,8 @@ impl Desk {
     }
 
     /// The same, when it changes the document.
-    pub fn change(&mut self, name: &str, with: &[(&str, &str, &str)]) {
-        self.run(name, with);
+    pub fn change(&mut self, act: Act) {
+        self.run(act);
         if let Some(work) = &mut self.work {
             work.touched();
             work.ready = 3;
@@ -343,8 +344,7 @@ impl App {
             self.desk.asking = true;
             self.open_sheet(Sheet::NewWork(sort));
         } else {
-            let from = if cfg!(windows) { "libreoffice.org" } else { "Software" };
-            self.say(format!("LibreOffice is not on this computer yet. A helper can install it from {from}, and it is free."));
+            self.say("I can't find the part of Companion that does that. A helper can put it back by installing Companion again.");
         }
     }
 
@@ -371,7 +371,7 @@ impl App {
         self.say(match sort {
             Sort::Words => "Here is a clean page. Just start typing. It saves by itself.",
             Sort::Sheet => "Here is a new spreadsheet. Press a box and type in it. It saves by itself.",
-            Sort::Slides => "Here is your first slide. Press twice on the words to change them. It saves by itself.",
+            Sort::Slides => "Here is your first slide. Just start typing its title. Press Tab for the next words. It saves by itself.",
         });
     }
 
@@ -381,6 +381,13 @@ impl App {
         let Some(work) = &mut self.desk.work else { return };
         if work.changed.is_none() || !work.opened {
             return;
+        }
+        if !Sort::can_keep(&work.path) {
+            // Of an older kind, so it is saved as a new one beside it.
+            let folder = work.path.parent().unwrap_or(Path::new("")).to_owned();
+            let new = letters::unused(&folder, &work.title, work.sort.ending());
+            work.older = Some(std::mem::replace(&mut work.path, new));
+            work.fresh = true;
         }
         if work.fresh {
             if let Some(folder) = work.path.parent() {
@@ -468,7 +475,7 @@ impl App {
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => {
                     let _ = running.child.kill();
-                    log::fault("LibreOffice's engine closed by itself", &running.child.wait());
+                    log::fault("the document engine closed by itself", &running.child.wait());
                     self.work_stopped(ctx);
                 }
             }
@@ -514,24 +521,22 @@ impl App {
             Event::Ready | Event::Object(None) => work.object = None,
             Event::Opened { sort } => {
                 (work.opened, work.sort) = (true, sort);
-                let old = !work.fresh;
+                let (old, kept) = (!work.fresh, Sort::can_keep(&work.path));
                 self.desk.shown = None;
-                if old {
+                if !kept {
+                    self.say("This is an older kind of document. If you change it, I will save it as a new one beside it, and leave the old one as it is. A few things in it, such as charts, may not be shown.");
+                } else if old {
                     self.show("");
                 }
             }
             Event::Failed(why) => {
-                let path = work.path.clone();
                 self.desk.work = None;
-                if path.exists() && !why.contains("password") {
-                    self.read_file(&path, ctx);
-                }
-                self.say(if why.is_empty() { "I could not start LibreOffice's engine, so this can only be read here.".to_owned() } else { why });
+                self.say(why);
             }
             Event::Frame { top, bottom, width, height, left, up, scale, whole } => {
                 self.desk.painted(top..bottom, [width, height], Drawn { left: left as f64, top: up as f64, scale }, whole, ctx);
             }
-            Event::Shape { width, height, parts, part, .. } => {
+            Event::Shape { width, height, parts, part } => {
                 if work.part != part {
                     (work.left, work.top) = (0.0, 0.0);
                     work.selected.clear();
@@ -543,16 +548,17 @@ impl App {
             Event::Selected(places) => work.selected = places,
             Event::Cell { place, name, holds } => {
                 work.holds = None;
-                if place.is_some() {
-                    work.cursor = None;
-                }
                 // While a box is being typed in, it has no outline of its own.
                 let place = place.or(work.cell.0);
                 work.cell = (place, name, holds);
             }
             Event::Object(place) => work.object = place,
-            Event::Now { name, value } => {
-                work.now.insert(name, value);
+            Event::Now(now) => work.now = now,
+            Event::Page(page, count) => work.page = (page, count),
+            Event::Say(words) => {
+                let asked = std::mem::take(&mut work.asked);
+                work.said.clone_from(&words);
+                self.tell_blind(words, asked);
             }
             Event::Line { text, at } => (work.line, work.waiting) = ((text, at), false),
             Event::Words(words) => work.words = words,
@@ -573,8 +579,18 @@ impl App {
                 work.saving = false;
                 let had_trouble = std::mem::replace(&mut work.trouble, !ok);
                 if ok {
+                    let older = work.older.take();
+                    let written = work.path.exists();
+                    // Nothing was different, so there was nothing to save.
                     work.fresh = false;
+                    let new = older.is_some() && written;
+                    if let Some(older) = older.filter(|_| !written) {
+                        work.path = older;
+                    }
                     self.told_unsaved = false;
+                    if new {
+                        self.show("This is saved as a new document. The older one is still there, just as it was.");
+                    }
                     if had_trouble {
                         self.say("There is room again, and this is saved now.");
                     }
@@ -601,18 +617,8 @@ impl App {
     pub fn picture_in_work(&mut self, from: &Path, ctx: &Context) {
         let picture = crate::pages::photos::read_whole(from, 1600);
         let to = self.scratch.join("picture.png");
-        if let Some(picture) = picture.filter(|picture| picture.save(&to).is_ok()) {
+        if picture.is_some_and(|picture| picture.save(&to).is_ok()) {
             self.desk.tell(&Command::Picture(to));
-            if let Some(work) = self.desk.work.as_ref().filter(|work| work.sort == Sort::Slides) {
-                // In the middle, and small enough to leave the title alone.
-                let [width, height] = work.size;
-                let (across, down) = (f64::from(picture.width()), f64::from(picture.height()));
-                let size = (width * 0.6 / across).min(height * 0.6 / down);
-                let place = [(width - across * size) / 2.0, height * 0.32 + (height * 0.6 - down * size) / 2.0, across * size, down * size].map(|part| (part as i64).to_string());
-                let names = ["TransformPosX", "TransformPosY", "TransformWidth", "TransformHeight"];
-                let with: Vec<_> = names.iter().zip(&place).map(|(name, part)| (*name, "long", part.as_str())).collect();
-                self.desk.change("TransformDialog", &with);
-            }
             if let Some(work) = &mut self.desk.work {
                 work.touched();
                 work.ready = 3;
@@ -620,6 +626,24 @@ impl App {
             self.close_sheets(ctx);
         } else {
             self.say("I can't use that picture.");
+        }
+    }
+}
+
+/// Makes a PDF of a letter, a spreadsheet or slides inside `folder`, to be read.
+pub fn pages(path: &Path, folder: &Path) -> Option<PathBuf> {
+    let to = folder.join(path.file_stem()?).with_extension("pdf");
+    let mut child = part(Part::Office)?.arg("pages").arg(path).arg(&to).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()?;
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(ended)) => return ended.success().then_some(to),
+            Ok(None) if start.elapsed() < Duration::from_secs(90) => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
         }
     }
 }

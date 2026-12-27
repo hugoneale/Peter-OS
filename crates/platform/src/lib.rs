@@ -16,26 +16,6 @@ pub use self::linux::*;
 
 use std::path::PathBuf;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum OfficeApp {
-    Word,
-    Excel,
-    PowerPoint,
-}
-
-impl OfficeApp {
-    pub fn name(self) -> &'static str {
-        match (self, cfg!(windows)) {
-            (Self::Word, true) => "Microsoft Word",
-            (Self::Excel, true) => "Microsoft Excel",
-            (Self::PowerPoint, true) => "Microsoft PowerPoint",
-            (Self::Word, false) => "LibreOffice Writer",
-            (Self::Excel, false) => "LibreOffice Calc",
-            (Self::PowerPoint, false) => "LibreOffice Impress",
-        }
-    }
-}
-
 /// A wireless network that is close enough to use.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Network {
