@@ -17,6 +17,8 @@ import sys
 import time
 import winreg
 
+sys.stdout.reconfigure(encoding="utf-8")
+
 OLD, NEW = (pathlib.Path(arg).resolve() for arg in sys.argv[1:3])
 PICTURES = pathlib.Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
 LOCAL = pathlib.Path(os.environ["LOCALAPPDATA"])
@@ -192,7 +194,8 @@ press("Change to this newer version", seconds=180)
 sees("Companion is open now")
 check("it can't go on yet", ask("see", SETUP, "Next") == "no")
 press("Close Companion")
-press("Yes, go back", COMPANION)
+# It starts with the computer, so Companion offers to stop that as well.
+press("Yes, just for now", COMPANION)
 press("Next")
 press("Install")
 sees("Companion is ready")

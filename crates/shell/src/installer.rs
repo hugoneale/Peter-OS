@@ -311,7 +311,7 @@ impl Setup {
             _ => add(true, "There is enough room.".into()),
         }
         if self.open {
-            add(false, format!("Companion is open now, so it can’t be changed yet. Press Close Companion. If it asks, say yes, to go back to {}. Setup carries on by itself.", platform::NORMAL_DESKTOP));
+            add(false, format!("Companion is open now, so it can’t be changed yet. Press Close Companion. If it asks about going back to {}, press “Yes, just for now” or “Yes, go back”. Setup carries on by itself.", platform::NORMAL_DESKTOP));
         }
         facts
     }
@@ -463,7 +463,7 @@ impl Setup {
                     Fact::new(true, "Windows starts as it did before Companion."),
                 ];
                 if self.open {
-                    facts.push(Fact::new(false, "Companion is open now. Press Close Companion first. If it asks, say yes."));
+                    facts.push(Fact::new(false, "Companion is open now. Press Close Companion first. If it asks, press “Yes, just for now” or “Yes, go back”."));
                 }
                 Shown {
                     title: "Take Companion off this computer?".into(),
