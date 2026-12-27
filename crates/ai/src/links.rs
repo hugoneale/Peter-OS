@@ -2,6 +2,7 @@
 //! library, a recipe book. The program asks the user before every single use.
 //! https://modelcontextprotocol.io/specification/2026-07-28
 
+use companion_core::log;
 use crate::Service;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
@@ -231,7 +232,7 @@ impl Link {
         if !key.is_empty() {
             request = request.header("Authorization", format!("Bearer {key}"));
         }
-        let mut answer = request.send_json(message).map_err(|_| Fault::Offline)?;
+        let mut answer = request.send_json(message).inspect_err(log::because("asking a connected service")).map_err(|_| Fault::Offline)?;
         let word = |name: &str| answer.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_owned);
         let (code, session) = (answer.status().as_u16(), word("mcp-session-id"));
         let stream = word("content-type").is_some_and(|kind| kind.starts_with("text/event-stream"));

@@ -2,6 +2,7 @@
 //! them, serves a few small websites of its own, and says what worked.
 //!
 //!     check-pages.exe <folder for pictures> [an address on the internet...]
+//!     check-pages.exe <folder for pictures> --parts     (only websites inside a page)
 
 use companion_core::{browse::*, details::Ask};
 use std::{
@@ -29,6 +30,10 @@ fetch('/said?'+encodeURIComponent('secret '+[typeof companionTell,typeof compani
 const FORM: &str = r#"<!doctype html><title>Join us</title><form style="font-size:20px"><label>First name<input name=first autocomplete=given-name></label><br><label>Surname<input name=last autocomplete=family-name></label><br><label>Email<input type=email name=email></label><br>
 <label>Postcode<input name=postcode autocomplete=postal-code></label><br><label>Password<input type=password autocomplete=new-password name=new></label><br><button>Join</button></form>
 <script>addEventListener('input',()=>fetch('/said?'+encodeURIComponent('form '+[...document.querySelectorAll('input')].map(b=>b.value).join('|'))))</script>"#;
+/// Things that an engine likes to show in windows of its own, and something that never stands still.
+const EXTRAS: &str = r#"<!doctype html><title>Extras</title><style>body{margin:0;font:20px sans-serif;height:9000px;background:linear-gradient(#fff,#8ac)}.at{position:absolute;left:20px}</style>
+<p class=at style="top:20px" title="A tooltip that explains this">Rest the mouse here</p><input class=at style="top:90px" type=date><input class=at style="top:140px" list=ideas><datalist id=ideas><option>Tulips<option>Daisies</datalist>
+<input class=at style="top:190px" type=color><video class=at style="top:240px" controls width=300 height=100></video><button class=at style="top:400px" onclick="document.documentElement.requestFullscreen()">Large</button>"#;
 const NEXT: &str = "<!doctype html><title>Next</title><h1>The next page</h1><p>Here we are.</p>";
 
 fn serve(said: std::sync::mpsc::Sender<String>) -> u16 {
@@ -56,6 +61,7 @@ fn serve(said: std::sync::mpsc::Sender<String>) -> u16 {
                     "/" => ("text/html", PAGE.to_owned(), ""),
                     "/form" => ("text/html", FORM.into(), ""),
                     "/next" => ("text/html", NEXT.into(), ""),
+                    "/extras" => ("text/html", EXTRAS.into(), ""),
                     "/checks" => ("text/html", other, ""),
                     "/inside" => ("text/html", inside.into(), "Set-Cookie: b=2; SameSite=None; Secure\r\n"),
                     "/letter.pdf" => ("application/pdf", "%PDF-1.4 pretend".into(), ""),
@@ -174,6 +180,64 @@ impl Pages {
         }
     }
 
+    /// Boxes that must stay inside the page, and how evenly it moves. Whoever runs
+    /// this looks for windows of the engine's own meanwhile.
+    fn extras(&mut self, site: &str) {
+        if !self.open(1, &format!("{site}/extras")) {
+            return;
+        }
+        for (name, y) in [("tooltip", 50.0), ("date", 100.0), ("ideas", 150.0), ("colour", 205.0), ("large", 412.0)] {
+            self.tell(Command::Mouse { x: 60.0, y, what: Mouse::Move });
+            self.wait(1500);
+            if name != "tooltip" {
+                self.click(60.0, y);
+                self.wait(700);
+            }
+            self.keep(&format!("7-{name}"));
+        }
+        self.tell(Command::Key(Key { name: "Escape".into(), down: true, ctrl: false, shift: false, alt: false }));
+        self.open(1, &format!("{site}/extras"));
+        self.wait(500);
+        let (mut last, mut gaps, start) = (self.frames, Vec::new(), Instant::now());
+        let mut drawn = start;
+        let mut turned = start;
+        while start.elapsed() < Duration::from_secs(3) {
+            if turned.elapsed() >= Duration::from_millis(16) {
+                turned = Instant::now();
+                self.tell(Command::Mouse { x: 600.0, y: 500.0, what: Mouse::Wheel { right: 0.0, down: 0.1 } });
+            }
+            if let Ok(event) = self.events.recv_timeout(Duration::from_millis(1)) {
+                if matches!(event, Event::Frame { .. }) {
+                    self.frames += 1;
+                    self.tell(Command::Taken);
+                } else {
+                    self.seen.push(event);
+                }
+            }
+            if self.frames != last {
+                last = self.frames;
+                gaps.push(drawn.elapsed().as_millis());
+                drawn = Instant::now();
+            }
+        }
+        gaps.sort_unstable();
+        println!("      moving for 3 seconds: {} pictures, usually {} ms apart, 95 in 100 within {} ms, longest {} ms", gaps.len(), gaps[gaps.len() / 2], gaps[gaps.len() * 95 / 100], gaps[gaps.len() - 1]);
+    }
+
+    /// Parts of a page that come from another website.
+    fn parts(&mut self, site: &str) {
+        let pages = self;
+        if pages.open(1, &format!("{site}/checks")) {
+            pages.says("answers a cookie question inside another website's part", "frame-no");
+            pages.says("other websites inside a page keep no cookies", "kept nothing");
+            let kept: Vec<_> = pages.heard.iter().filter(|heard| heard.starts_with("kept")).collect();
+            println!("      {kept:?}");
+            pages.until("and scripts there see none", 5, |pages| pages.heard.iter().any(|heard| heard.trim() == "words"));
+            pages.keep("6-parts");
+            pages.tell(Command::AllowChecks(vec!["example.com".into()]));
+        }
+    }
+
     fn dark(&self) -> usize {
         self.picture.2.as_chunks::<4>().0.iter().filter(|dot| dot[0] < 100 && dot[1] < 100 && dot[2] < 100).count()
     }
@@ -214,6 +278,13 @@ fn main() {
     pages.until("draws the page", 10, |pages| pages.frames > 0 && pages.dark() > 500);
     pages.keep("1-page");
     pages.says("keeps our scripts secret from the page", "secret undefined,undefined,undefined,false");
+    let mut args = args.peekable();
+    if args.next_if(|arg| arg == "--parts").is_some() {
+        pages.parts(&site);
+        pages.extras(&site);
+        let _ = pages.child.kill();
+        return;
+    }
 
     pages.clear();
     pages.tell(Command::Focus(true));
@@ -317,13 +388,8 @@ fn main() {
         pages.keep("5-form");
     }
 
-    if pages.open(1, &format!("{site}/checks")) {
-        pages.says("answers a cookie question inside another website's part", "frame-no");
-        pages.says("other websites inside a page keep no cookies", "kept nothing");
-        pages.until("and scripts there see none", 5, |pages| pages.heard.iter().any(|heard| heard.trim() == "words"));
-        pages.keep("6-parts");
-        pages.tell(Command::AllowChecks(vec!["example.com".into()]));
-    }
+    pages.parts(&site);
+    pages.extras(&site);
 
     pages.clear();
     pages.tell(Command::Open { tab: 1, address: "https://paypa1-login.example.com.secure-account.xyz/".into(), accepted: false });
@@ -333,6 +399,15 @@ fn main() {
     pages.saw("stops at a website that can't prove who it is", |event| matches!(event, Event::Stopped { why, can_accept: false, .. } if why.contains("prove")));
 
     for (index, address) in args.enumerate() {
+        // "@200x30" presses there on the page before it.
+        if let Some((x, y)) = address.strip_prefix('@').and_then(|place| place.split_once('x')).and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))) {
+            pages.clear();
+            pages.click(x, y);
+            pages.wait(3000);
+            pages.keep(&format!("web-{}", index + 1));
+            println!("      pressed {address}: {:?}", pages.seen.iter().map(|event| format!("{event:?}").chars().take(160).collect::<String>()).collect::<Vec<_>>());
+            continue;
+        }
         pages.tell(Command::Open { tab: 1, address: "about:blank".into(), accepted: false });
         pages.wait(300);
         pages.open(1, &address);

@@ -1,6 +1,7 @@
 //! Fetches the voice files once. Every file is checked against a fixed
 //! fingerprint before it is used, and a broken download carries on where it was.
 
+use companion_core::log;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -136,7 +137,7 @@ fn fetch_all(folder: &Path, done: &AtomicU64, stop: &AtomicBool, wake: &dyn Fn()
             let file = folder.join(format!("{}.part", part.result));
             fetch(part, &file, before, done, stop, wake)?;
             if part.address.ends_with(".tar.bz2") {
-                unpack(&file, folder, part).map_err(disk)?;
+                unpack(&file, folder, part).inspect_err(log::because("unpacking the voice")).map_err(disk)?;
                 let _ = fs::remove_file(&file);
             } else {
                 fs::rename(&file, folder.join(part.result)).map_err(disk)?;
@@ -164,7 +165,7 @@ fn fetch(part: &Part, file: &Path, before: u64, done: &AtomicU64, stop: &AtomicB
             .build()
             .into();
         let answer = agent.get(part.address).header("Range", format!("bytes={have}-")).call();
-        let answer = answer.map_err(|_| "I could not reach the internet to fetch the voice.".to_owned())?;
+        let answer = answer.inspect_err(log::because("fetching the voice")).map_err(|_| "I could not reach the internet to fetch the voice.".to_owned())?;
         if answer.status() != 206 {
             // The server sent the whole file, so start again from nothing.
             have = 0;
@@ -176,11 +177,11 @@ fn fetch(part: &Part, file: &Path, before: u64, done: &AtomicU64, stop: &AtomicB
             if stop.load(Ordering::Relaxed) {
                 return Err("The download has been stopped.".into());
             }
-            let count = body.read(&mut buffer).map_err(lost)?;
+            let count = body.read(&mut buffer).inspect_err(log::because("fetching the rest of the voice")).map_err(lost)?;
             if count == 0 {
                 break;
             }
-            save.write_all(&buffer[..count]).map_err(disk)?;
+            save.write_all(&buffer[..count]).inspect_err(log::because("saving the voice")).map_err(disk)?;
             have += count as u64;
             done.store(before + have, Ordering::Relaxed);
             wake();

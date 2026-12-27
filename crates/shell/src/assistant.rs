@@ -681,7 +681,7 @@ impl App {
         }
     }
 
-    pub fn end_talking(&mut self, farewell: &str) {
+    pub fn end_talking(&mut self, farewell: impl Into<std::borrow::Cow<'static, str>>) {
         self.say(farewell);
         self.talk = None;
         self.speech.stop_listening();
@@ -744,7 +744,7 @@ impl App {
                 if self.page == Page::Home { self.search_everything(&whole, ctx) } else { self.request(&whole, ctx) }
             }
             Heard::Silence => self.end_talking("I have stopped listening, because it has gone quiet. Press Talk whenever you need me."),
-            Heard::Trouble(why) => self.end_talking(&why),
+            Heard::Trouble(why) => self.end_talking(why),
         }
     }
 

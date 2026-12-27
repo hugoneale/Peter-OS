@@ -15,6 +15,9 @@ mod engine;
 #[path = "windows/effect.rs"]
 mod effect;
 #[cfg(any(windows, test))]
+#[path = "windows/inside.rs"]
+mod inside;
+#[cfg(any(windows, test))]
 #[path = "windows/shape.rs"]
 mod shape;
 

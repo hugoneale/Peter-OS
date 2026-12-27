@@ -21,7 +21,7 @@ use companion_core::{
     activity::{Recent, Task},
     files::{self, Item},
     intent::{self, Intent, Page},
-    letters,
+    letters, log,
     money::{Direction, Ledger, pounds},
     settings::{Background, Settings, StartMode, Theme},
     storage::{Loaded, Store},
@@ -31,6 +31,7 @@ use companion_platform::{self as platform, Battery, Folders, Listener, OfficeApp
 use companion_voice::{Speech, download::Download};
 use eframe::egui::{self, Align, Color32, Frame, Layout, Margin, Panel, RichText, ScrollArea, Stroke, Ui, ViewportCommand, vec2};
 use std::{
+    borrow::Cow,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -169,6 +170,7 @@ pub struct App {
     /// The lesson being shown and the step it has reached.
     pub lesson: Option<(usize, usize)>,
     pub scam: crate::pages::scam::ScamCheck,
+    pub report: crate::report::Report,
     pub setup_step: usize,
     pub settings_part: Option<Part>,
     /// The pop-ups that are open. Only the last is on the screen.
@@ -293,6 +295,7 @@ impl App {
             player: crate::player::Player::new(&store, data.join("stills"), web),
             lesson: None,
             scam: Default::default(),
+            report: Default::default(),
             setup_step: 0,
             settings_part: None,
             sheets: Vec::new(),
@@ -356,11 +359,19 @@ impl App {
 
     /// Everything the assistant says is always written down, and also spoken
     /// when the user has asked for that or is talking with it.
-    pub fn say(&mut self, text: impl Into<String>) {
+    #[track_caller]
+    pub fn say(&mut self, text: impl Into<Cow<'static, str>>) {
         if self.stayed_at.is_some() {
             return;
         }
-        self.caption = text.into();
+        let text = text.into();
+        // Words that are part of the program are the same for everybody. Any others
+        // may hold a name, an amount or a search, so they are not written down.
+        match text {
+            Cow::Borrowed(words) => log::note(words),
+            Cow::Owned(_) => log::said_privately(),
+        }
+        self.caption = text.into_owned();
         // A question in the middle of the screen speaks for itself.
         if self.page == Page::Home && self.chat.is_open() && self.dialog.is_none() {
             self.chat.add(false, &self.caption);
@@ -507,6 +518,7 @@ impl App {
         if self.stays_for_work(ctx) {
             return false;
         }
+        log::choice("page", &page);
         if self.aloud.is_reading() {
             self.stop_reading();
         }
@@ -983,6 +995,7 @@ impl App {
             self.dialog = Some(Dialog::ReturnToWindows);
         }
         let in_front = ctx.input(|i| i.viewport().focused) != Some(false);
+        crate::report::screen_is_alive(in_front);
         let next = if self.mood() == Mood::Ready { 1000 } else { 200 };
         ctx.request_repaint_after(Duration::from_millis(next));
         if in_front {

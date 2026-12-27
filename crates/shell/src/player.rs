@@ -1,6 +1,7 @@
 //! Music and films from the main screen's side: starting the player, what is on,
 //! and remembering where each was left.
 
+use companion_core::log;
 use crate::{
     app::App,
     pages::photos,
@@ -152,7 +153,7 @@ impl Player {
         if self.silent {
             command.env("COMPANION_SILENT", "1");
         }
-        let Ok(mut child) = command.spawn() else { return false };
+        let Ok(mut child) = command.spawn().inspect_err(log::because("starting the player")) else { return false };
         let (Some(commands), Some(out)) = (child.stdin.take(), child.stdout.take()) else { return false };
         let (send, events) = channel();
         let ctx = ctx.clone();
@@ -464,6 +465,7 @@ impl App {
             self.player_said(event, ctx);
         }
         if gone {
+            log::note("FAILED the player closed by itself");
             self.player.leave();
             self.player.stop();
             if let Some(on) = self.player.on.as_mut().filter(|on| on.trouble.is_none()) {
