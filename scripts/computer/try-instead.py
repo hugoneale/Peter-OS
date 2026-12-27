@@ -4,7 +4,7 @@ then breaks it in every way that could leave somebody at an empty screen.
     python3 try-instead.py home|pro|ten WORK FILES
 
 FILES holds old.exe and new.exe, built as in try-updates.py, and a folder `site`
-with version 0.99.0 published and signed in it.
+with version 1000.99.0 published and signed in it.
 """
 import functools, http.server, pathlib, sys, threading, time
 from computer import Computer
@@ -193,7 +193,7 @@ c.restart()
 check("Companion opens again at the next sign-in", COMPANION, 180)
 
 # A new version.
-check("a new version comes", "(Get-Content \"$data\\update\\state.json\" -Raw) -match '0.99.0'", 240)
+check("a new version comes", "(Get-Content \"$data\\update\\state.json\" -Raw) -match '1000.99.0'", 240)
 time.sleep(5)
 c.restart()
 check("the new version is put in place", "(Get-FileHash $exe).Hash -eq (Get-FileHash C:\\try\\new.exe).Hash", 180)
