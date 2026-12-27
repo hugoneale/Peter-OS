@@ -174,7 +174,11 @@ jobs:
           TITLE: ${{ inputs.title }}
         run: |
           title="Companion $VERSION"
-          [ -z "$TITLE" ] || title="$TITLE (version $VERSION)"
+          case "$TITLE" in
+            "") ;;
+            *"$VERSION"*) title="$TITLE" ;;
+            *) title="$TITLE (version $VERSION)" ;;
+          esac
           # Every file is there before anybody can see it.
           gh release create "v$VERSION" made/* --draft --target "$COMMIT" --title "$title" --notes-file news.txt
           if [ "$NOW" = true ]; then
