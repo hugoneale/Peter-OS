@@ -3,21 +3,25 @@
 
 use crate::app::App;
 use companion_core::{
-    albums,
+    albums::{self, Seen},
     backup::{self, Missing, Plan, Report, Source},
-    copying::{Done, Job, Progress},
+    copying::{Bring, Done, Job, Progress, same_file},
     files::{Item, Kind, scan},
     intent::{Page, today},
+    log,
 };
-use companion_platform::{self as platform, Device, JoinStep, Result};
+use companion_platform::{self as platform, Device, DeviceKind, JoinStep, Result, portable};
 use eframe::egui::Context;
 use std::{
+    cell::RefCell,
+    io,
     path::{Path, PathBuf},
     sync::{
         Arc,
+        atomic::Ordering,
         mpsc::{Receiver, Sender, channel},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// One line in a folder on a device.
@@ -27,6 +31,8 @@ pub struct Entry {
     pub path: PathBuf,
     /// `None` for a folder.
     pub kind: Option<Kind>,
+    /// Only for cameras and phones, which are shown newest first.
+    pub changed: Option<SystemTime>,
 }
 
 pub struct Browse {
@@ -35,6 +41,8 @@ pub struct Browse {
     pub folder: PathBuf,
     /// `None` while it is being read, which is slow on phones.
     pub entries: Option<Vec<Entry>>,
+    /// Which page of pictures is shown.
+    pub page: usize,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -50,8 +58,12 @@ pub enum Screen {
 pub enum Answer {
     Opened(Device, Result<PathBuf>),
     Removed(Device, Result<()>),
-    Folder(PathBuf, Vec<Entry>),
-    NewPhotos(Device, Vec<PathBuf>),
+    /// The first folder worth showing, for the device that has this top.
+    First(PathBuf, PathBuf),
+    Folder(PathBuf, io::Result<Vec<Entry>>),
+    /// A file from a camera is here now, and can be shown.
+    Fetched(PathBuf, io::Result<PathBuf>),
+    NewPhotos(Device, io::Result<Vec<PathBuf>>),
     Looking(Result<()>),
     Step(JoinStep, Sender<bool>),
     Joined(Device, Result<()>),
@@ -182,6 +194,72 @@ pub fn about(device: &Device) -> String {
     }
 }
 
+/// Without a folder of its own, so only `portable` can read it.
+fn is_portable(device: &Device) -> bool {
+    device.place.is_none() && matches!(device.kind, DeviceKind::Camera | DeviceKind::Phone)
+}
+
+fn stopped_answering(device: &Device) -> String {
+    let check = if device.kind == DeviceKind::Phone { "Unlock the phone" } else { "Check that it is switched on" };
+    format!("“{}” has stopped answering. {check}, and that the lead is in, then open it again. Nothing on it has been changed.", device.name)
+}
+
+/// Brings one file off a camera, for the copying in `companion_core`.
+fn bring(from: &Path, to: &Path, progress: &Progress) -> io::Result<()> {
+    portable::fetch(from, to, |count| {
+        progress.bytes.fetch_add(count, Ordering::Relaxed);
+        !progress.stop.load(Ordering::Relaxed)
+    })
+    .inspect_err(|why| {
+        if why.kind() != io::ErrorKind::Interrupted {
+            log::fault("copying from a camera or phone", why);
+        }
+    })
+}
+
+/// The photographs and films on a camera that are not among `here`.
+fn new_on_camera(root: &Path, here: &[Item], scratch: &Path) -> io::Result<Vec<PathBuf>> {
+    let found: Vec<Seen> = portable::every_file(root)?
+        .into_iter()
+        .filter(|one| matches!(Kind::of(&one.path), Some(Kind::Photo | Kind::Film)))
+        .map(|one| Seen { path: one.path, size: one.size, changed: one.changed })
+        .collect();
+    let folder = tempfile::tempdir_in(scratch)?;
+    let copy = folder.path().join("compare");
+    let held = RefCell::new(PathBuf::new());
+    albums::not_yet_brought(&found, here, |one, there| {
+        if *held.borrow() != one {
+            held.take();
+            portable::fetch(one, &copy, |_| true)?;
+            held.replace(one.to_owned());
+        }
+        Ok(same_file(&copy, there))
+    })
+}
+
+/// A copy to look at. The one before it is not kept.
+fn fetch_to_show(path: &Path, scratch: &Path) -> io::Result<PathBuf> {
+    let folder = scratch.join("device");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder)?;
+    // A new place each time, because a film that is still playing can't be written over.
+    let to = tempfile::tempdir_in(&folder)?.keep().join(path.file_name().unwrap_or_default());
+    portable::fetch(path, &to, |_| true)?;
+    Ok(to)
+}
+
+fn read_portable(folder: &Path) -> io::Result<Vec<Entry>> {
+    let mut entries: Vec<Entry> = portable::list(folder)?
+        .into_iter()
+        .filter_map(|one| {
+            let kind = if one.folder { None } else { Some(Kind::of(&one.path)?) };
+            Some(Entry { name: one.path.file_name()?.to_string_lossy().into_owned(), path: one.path, kind, changed: one.changed })
+        })
+        .collect();
+    entries.sort_by_key(|entry| (entry.kind.is_some(), entry.kind.and(entry.changed).map(std::cmp::Reverse), entry.name.to_lowercase()));
+    Ok(entries)
+}
+
 fn read_folder(folder: &Path) -> Vec<Entry> {
     let mut entries: Vec<Entry> = std::fs::read_dir(folder)
         .into_iter()
@@ -195,7 +273,7 @@ fn read_folder(folder: &Path) -> Vec<Entry> {
             }
             // Links are not followed, as they can lead off the device.
             let kind = if entry.file_type().ok()?.is_dir() { None } else { Some(Kind::of(&path)?) };
-            Some(Entry { name, path, kind })
+            Some(Entry { name, path, kind, changed: None })
         })
         .collect();
     entries.sort_by_key(|entry| (entry.kind.is_some(), entry.name.to_lowercase()));
@@ -214,7 +292,10 @@ impl App {
             if let Some(copying) = self.devices.copying.take() {
                 self.copied(done, &copying.place);
                 self.look_for_files(ctx);
-                self.refresh_folder(ctx);
+                // Nothing is ever put on a camera, and reading it again is slow.
+                if self.devices.browse.as_ref().is_some_and(|browse| !portable::holds(&browse.folder)) {
+                    self.refresh_folder(ctx);
+                }
             }
         }
         if self.devices.looking.is_some_and(|since| since.elapsed() > Duration::from_secs(60)) {
@@ -233,6 +314,11 @@ impl App {
         let gone: Vec<Device> = old.into_iter().filter(|device| device.kind.is_storage() && !has(&self.devices.list, &device.id)).collect();
         for device in gone {
             let safe = self.devices.removed.iter().any(|id| *id == device.id);
+            let shown = self.devices.browse.as_ref().is_some_and(|browse| browse.device.id == device.id);
+            if shown && !safe && is_portable(&device) {
+                // Many cameras do this by themselves after a minute or two.
+                self.say(format!("“{}” has switched itself off, or its lead has come loose. Nothing on it has been changed. Switch it on again to go on.", device.name));
+            }
             self.devices.removed.retain(|id| *id != device.id);
             if self.devices.browse.as_ref().is_some_and(|browse| browse.device.id == device.id) {
                 self.devices.browse = None;
@@ -283,9 +369,10 @@ impl App {
         let Some(browse) = &mut self.devices.browse else { return };
         browse.folder = folder.clone();
         browse.entries = None;
+        browse.page = 0;
         self.devices.screen = Screen::Browse;
         self.devices.away(ctx, move || {
-            let entries = read_folder(&folder);
+            let entries = if portable::holds(&folder) { read_portable(&folder).inspect_err(log::because("reading a folder on a camera or phone")) } else { Ok(read_folder(&folder)) };
             Answer::Folder(folder, entries)
         });
     }
@@ -305,8 +392,30 @@ impl App {
                     self.go(Page::Files, ctx);
                 }
                 self.say(format!("Here is “{}”.", device.name));
-                self.devices.browse = Some(Browse { device, root: place.clone(), folder: place.clone(), entries: None });
-                self.show_folder(place, ctx);
+                self.devices.browse = Some(Browse { device, root: place.clone(), folder: place.clone(), entries: None, page: 0 });
+                if !portable::holds(&place) {
+                    return self.show_folder(place, ctx);
+                }
+                self.devices.screen = Screen::Browse;
+                self.devices.away(ctx, move || {
+                    let first = portable::first_folder(&place).unwrap_or_else(|_| place.clone());
+                    Answer::First(place, first)
+                });
+            }
+            Answer::First(root, first) => {
+                if self.devices.browse.as_ref().is_some_and(|browse| browse.root == root && browse.folder == root) {
+                    self.show_folder(first, ctx);
+                }
+            }
+            Answer::Fetched(from, result) => {
+                self.devices.busy = None;
+                // Somebody who has gone elsewhere since does not want it now.
+                let Some(browse) = self.devices.browse.as_ref().filter(|browse| from.starts_with(&browse.root)) else { return };
+                match result {
+                    Ok(path) => self.open(&path, ctx),
+                    Err(why) if why.kind() == io::ErrorKind::StorageFull => self.say("There is not enough room on this computer to open that."),
+                    Err(_) => self.say(stopped_answering(&browse.device)),
+                }
             }
             Answer::Opened(_, Err(why)) => {
                 self.devices.busy = None;
@@ -324,11 +433,16 @@ impl App {
             }
             Answer::Folder(folder, entries) => {
                 if let Some(browse) = self.devices.browse.as_mut().filter(|browse| browse.folder == folder) {
-                    browse.entries = Some(entries);
+                    let trouble = entries.is_err().then(|| stopped_answering(&browse.device));
+                    browse.entries = Some(entries.unwrap_or_default());
+                    if let Some(trouble) = trouble {
+                        self.say(trouble);
+                    }
                 }
             }
             Answer::NewPhotos(device, photos) => {
                 self.devices.busy = None;
+                let Ok(photos) = photos else { return self.say(stopped_answering(&device)) };
                 if photos.is_empty() {
                     return self.say("There are no new photographs. Everything on it is already in your Pictures.");
                 }
@@ -392,7 +506,8 @@ impl App {
         }
         self.say(format!("{title}."));
         let ctx = ctx.clone();
-        let job = Job::start(files, to, move || ctx.request_repaint());
+        let by = files.first().is_some_and(|file| portable::holds(file)).then_some(bring as Bring);
+        let job = Job::start(files, to, by, move || ctx.request_repaint());
         self.devices.copying = Some(Copying { title, job, place });
     }
 
@@ -419,16 +534,37 @@ impl App {
         self.copy_files(vec![path], folder, title, name.into(), ctx);
     }
 
+    /// Opens something on a device. From a camera it has to be fetched first.
+    pub fn open_from_device(&mut self, path: &Path, ctx: &Context) {
+        if !portable::holds(path) {
+            return self.open(path, ctx);
+        }
+        if self.devices.is_busy() {
+            return self.say("I am still busy with the last thing. Please wait until that has finished.");
+        }
+        self.devices.busy = Some(format!("Getting “{}”. A film can take a few minutes…", path.file_stem().unwrap_or_default().to_string_lossy()));
+        let (path, scratch) = (path.to_owned(), self.scratch.clone());
+        self.devices.away(ctx, move || {
+            let here = fetch_to_show(&path, &scratch).inspect_err(log::because("opening something on a camera or phone"));
+            Answer::Fetched(path, here)
+        });
+    }
+
     /// Looks through the whole device for photographs that are not here yet.
     pub fn copy_new_photos(&mut self, ctx: &Context) {
         let Some(browse) = &self.devices.browse else { return };
         let (device, root) = (browse.device.clone(), browse.root.clone());
         let here: Vec<Item> = self.files.iter().filter(|item| matches!(item.kind, Kind::Photo | Kind::Film)).cloned().collect();
         self.devices.busy = Some("Looking for new photographs. This can take a few minutes…".into());
+        let scratch = self.scratch.clone();
         self.devices.away(ctx, move || {
+            if portable::holds(&root) {
+                let new = new_on_camera(&root, &here, &scratch).inspect_err(log::because("looking for new photographs on a camera or phone"));
+                return Answer::NewPhotos(device, new);
+            }
             let mut found = scan(&[root]);
             found.retain(|item| matches!(item.kind, Kind::Photo | Kind::Film));
-            Answer::NewPhotos(device, albums::not_yet_copied(&found, &here))
+            Answer::NewPhotos(device, Ok(albums::not_yet_copied(&found, &here)))
         });
     }
 

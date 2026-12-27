@@ -1,11 +1,11 @@
 use crate::{
     app::App,
-    devices::{Screen, about},
+    devices::{Entry, Screen, about},
     layout::{self, Kind as Act, Tile},
     widgets::{self, Icon, Style},
 };
-use companion_core::files::Kind;
-use companion_platform::{Device, DeviceKind, JoinStep};
+use companion_core::files::{Item, Kind};
+use companion_platform::{Device, DeviceKind, JoinStep, portable};
 use eframe::egui::{Context, ProgressBar, Ui};
 
 pub fn icon(kind: DeviceKind) -> Icon {
@@ -237,35 +237,86 @@ impl App {
         if entries.is_empty() {
             widgets::words(ui, &look, "There are no documents, photographs, films or music in this folder.");
         }
-        widgets::panel(ui, &look, |ui| {
-            for entry in entries.iter().take(MOST_ROWS) {
-                let Some(kind) = entry.kind else {
-                    if widgets::row(ui, &look, Icon::Folder, &entry.name, "Folder", "Open").clicked() {
-                        go_to = Some(entry.path.clone());
-                    }
-                    continue;
-                };
-                ui.horizontal(|ui| {
-                    let width = ui.available_width() - 100.0 * look.scale;
-                    ui.scope(|ui| {
-                        ui.set_max_width(width);
-                        if widgets::row(ui, &look, kind_icon(Some(kind)), &entry.name, kind.name(), "Open").clicked() {
-                            self.open(&entry.path, &ctx);
+        // Names such as IMG_0042 help nobody, so a camera's pictures are shown.
+        let (pictures, entries): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| portable::holds(&entry.path) && matches!(entry.kind, Some(Kind::Photo | Kind::Film)));
+        if !entries.is_empty() {
+            widgets::panel(ui, &look, |ui| {
+                for entry in entries.iter().take(MOST_ROWS) {
+                    let Some(kind) = entry.kind else {
+                        if widgets::row(ui, &look, Icon::Folder, &entry.name, "Folder", "Open").clicked() {
+                            go_to = Some(entry.path.clone());
+                        }
+                        continue;
+                    };
+                    ui.horizontal(|ui| {
+                        let width = ui.available_width() - 100.0 * look.scale;
+                        ui.scope(|ui| {
+                            ui.set_max_width(width);
+                            if widgets::row(ui, &look, kind_icon(Some(kind)), &entry.name, kind.name(), "Open").clicked() {
+                                self.open_from_device(&entry.path, &ctx);
+                            }
+                        });
+                        let copy = widgets::small(ui, &look, "Copy", look.navigation, look.on_dark);
+                        ui.ctx().accesskit_node_builder(copy.id, |node| node.set_label(format!("Copy {} to this computer", entry.name)));
+                        if copy.clicked() {
+                            self.copy_here(entry.path.clone(), kind, &ctx);
                         }
                     });
-                    let copy = widgets::small(ui, &look, "Copy", look.navigation, look.on_dark);
-                    ui.ctx().accesskit_node_builder(copy.id, |node| node.set_label(format!("Copy {} to this computer", entry.name)));
-                    if copy.clicked() {
-                        self.copy_here(entry.path.clone(), kind, &ctx);
-                    }
-                });
-            }
-        });
+                }
+            });
+        }
         if entries.len() > MOST_ROWS {
             widgets::words(ui, &look, &format!("There are {} more. Copy them to this computer to see them all.", entries.len() - MOST_ROWS));
         }
+        self.camera_pictures(ui, &pictures);
         if let Some(path) = go_to {
             self.show_folder(path, &ctx);
+        }
+    }
+
+    /// Small pictures of what is on a camera, with a button to copy each one.
+    fn camera_pictures(&mut self, ui: &mut Ui, pictures: &[Entry]) {
+        let look = self.look;
+        let ctx = ui.ctx().clone();
+        let Some(mut page) = self.devices.browse.as_ref().map(|browse| browse.page) else { return };
+        if pictures.is_empty() {
+            return;
+        }
+        self.photos.receive(&ctx);
+        let below = 44.0 + ui.spacing().item_spacing.y;
+        let (columns, rows, size) = layout::pictures(ui, &look, pictures.len(), below);
+        let many = columns * rows;
+        let pages = pictures.len().div_ceil(many);
+        page = page.min(pages - 1);
+        widgets::words(ui, &look, "Newest first. Press one to see it larger.");
+        for row in pictures.iter().skip(page * many).take(many).collect::<Vec<_>>().chunks(columns) {
+            ui.horizontal(|ui| {
+                for entry in row {
+                    let kind = entry.kind.unwrap_or(Kind::Photo);
+                    let changed = entry.changed.map(chrono::DateTime::from).unwrap_or_default();
+                    let name = entry.path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                    let mut says = format!("{} {name}", kind.name());
+                    if entry.changed.is_some() {
+                        says += &changed.format(", %-d %B %Y").to_string();
+                    }
+                    let item = Item { path: entry.path.clone(), name: if kind == Kind::Film { format!("Film {name}") } else { name }, folder: String::new(), kind, changed, taken: changed, online_only: false };
+                    ui.vertical(|ui| {
+                        ui.set_width(size.x);
+                        if self.thumbnail(ui, &item, &says, size, None).clicked() {
+                            self.open_from_device(&entry.path, &ctx);
+                        }
+                        let copy = widgets::small(ui, &look, if kind == Kind::Film { "Copy this film" } else { "Copy" }, look.navigation, look.on_dark);
+                        ui.ctx().accesskit_node_builder(copy.id, |node| node.set_label(format!("Copy {} to this computer", entry.name)));
+                        if copy.clicked() {
+                            self.copy_here(entry.path.clone(), kind, &ctx);
+                        }
+                    });
+                }
+            });
+        }
+        layout::page_turner(ui, &look, &mut page, pages);
+        if let Some(browse) = &mut self.devices.browse {
+            browse.page = page;
         }
     }
 

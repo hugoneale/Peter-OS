@@ -9,6 +9,7 @@ use std::{
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
+    time::{Duration, SystemTime},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,6 +163,49 @@ pub fn not_yet_copied(found: &[Item], photos: &[Item]) -> Vec<PathBuf> {
     found.iter().filter(|item| is_new(&item.path)).map(|item| item.path.clone()).collect()
 }
 
+/// A photograph on a camera that is slow to read, as the camera tells it.
+#[derive(Clone, Debug)]
+pub struct Seen {
+    pub path: PathBuf,
+    pub size: Option<u64>,
+    pub changed: Option<SystemTime>,
+}
+
+/// The same for a camera. One with the same size and time as a picture that is here
+/// has been copied before. `same` reads a whole one, and is asked only when the time
+/// does not settle it.
+pub fn not_yet_brought(found: &[Seen], photos: &[Item], same: impl Fn(&Path, &Path) -> io::Result<bool>) -> io::Result<Vec<PathBuf>> {
+    let mut sizes: BTreeMap<u64, Vec<(&Path, Option<SystemTime>)>> = BTreeMap::new();
+    let mut names: BTreeMap<String, Vec<Option<SystemTime>>> = BTreeMap::new();
+    let name = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    for item in photos {
+        let Ok(about) = fs::metadata(&item.path) else { continue };
+        sizes.entry(about.len()).or_default().push((&item.path, about.modified().ok()));
+        names.entry(name(&item.path)).or_default().push(about.modified().ok());
+    }
+    // Memory cards keep the time to the nearest two seconds.
+    let close = |a: Option<SystemTime>, b: Option<SystemTime>| a.zip(b).is_some_and(|(a, b)| a.duration_since(b).unwrap_or_else(|other| other.duration()) <= Duration::from_secs(2));
+    let mut new = Vec::new();
+    for one in found {
+        let here = match one.size {
+            // Films too large for the camera to measure are known by name and time.
+            None => names.get(&name(&one.path)).is_some_and(|times| times.iter().any(|time| close(*time, one.changed))),
+            Some(size) => {
+                let alike = sizes.get(&size).map(Vec::as_slice).unwrap_or_default();
+                let mut here = alike.iter().any(|(_, time)| close(*time, one.changed));
+                for (path, _) in alike {
+                    here = here || same(&one.path, path)?;
+                }
+                here
+            }
+        };
+        if !here {
+            new.push(one.path.clone());
+        }
+    }
+    Ok(new)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +251,27 @@ mod tests {
         let new = photo(dir.path().join("Camera/2.jpg"), b"diff");
         let (there, camera) = (scan(&[dir.path().join("Pictures")]), scan(&[dir.path().join("Camera")]));
         assert_eq!(not_yet_copied(&camera, &there), [new]);
+    }
+
+    #[test]
+    fn a_camera_is_only_read_when_the_time_does_not_settle_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let time = |seconds| Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
+        for (name, words, when) in [("a.jpg", b"lake", 1_000_000), ("b.jpg", b"boat", 2_000_000)] {
+            let path = photo(dir.path().join(name), words);
+            fs::File::options().write(true).open(path).unwrap().set_modified(time(when).unwrap()).unwrap();
+        }
+        let here = scan(&[dir.path().into()]);
+        let seen = |name: &str, size, changed| Seen { path: Path::new("/camera").join(name), size, changed };
+        let found = [seen("1.jpg", Some(4), time(1_000_001)), seen("2.jpg", Some(4), time(9)), seen("3.jpg", Some(4), None), seen("4.jpg", Some(5), time(1_000_000)), seen("B.JPG", None, time(2_000_000)), seen("c.jpg", None, time(2_000_000))];
+        let asked = std::cell::RefCell::new(Vec::new());
+        let new = not_yet_brought(&found, &here, |one, _| {
+            asked.borrow_mut().push(one.to_owned());
+            Ok(one.ends_with("2.jpg"))
+        });
+        assert_eq!(new.unwrap(), ["/camera/3.jpg", "/camera/4.jpg", "/camera/c.jpg"].map(PathBuf::from));
+        assert!(asked.borrow().iter().all(|path| path.ends_with("2.jpg") || path.ends_with("3.jpg")));
+        assert!(not_yet_brought(&found, &here, |_, _| Err(io::ErrorKind::NotConnected.into())).is_err());
     }
 
     #[test]

@@ -1130,6 +1130,7 @@ dependencies = [
 name = "companion_platform"
 version = "0.17.3"
 dependencies = [
+ "companion_core",
  "rustix 1.1.7",
  "serde",
  "windows 0.101.0",
