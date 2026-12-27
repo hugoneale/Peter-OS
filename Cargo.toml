@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/core", "crates/disc", "crates/platform", "crates/player", "crates/voice", "crates/ai", "crates/browser", "crates/mail", "crates/paper", "crates/feeds", "crates/map", "crates/office", "crates/picture", "crates/sense", "crates/update", "crates/shell"]
 
 [workspace.package]
-version = "0.18.0"
+version = "1.0.0"
 edition = "2024"
 license = "UNLICENSED"
 publish = false

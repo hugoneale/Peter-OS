@@ -64,7 +64,7 @@ jobs:
       - name: Build the new version
         shell: bash
         env:
-          COMPANION_TEST_VERSION: 0.99.0
+          COMPANION_TEST_VERSION: 1000.99.0
         run: |
           cargo build --locked --release -p companion_shell
           cp target/release/CompanionDesktop.exe try/new.exe
