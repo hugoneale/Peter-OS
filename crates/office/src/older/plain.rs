@@ -657,6 +657,15 @@ pub struct Thing {
     pub place: Option<&'static str>,
 }
 
+impl Thing {
+    /// Says that there was something here that could not be brought along.
+    pub fn lost(what: &str, area: Area) -> Self {
+        let mut lines = Lines { shape: Shape { align: Align::Middle, ..Shape::default() }, ..Lines::default() };
+        lines.say(&Look { size: 16.0, ..Look::default() }, &format!("{what} was here. It is still in the old file."), None);
+        Self { what: What::Words { lines: vec![lines], shape: String::new(), fill: Some([238, 238, 238]), edge: Some(Edge { width: 1.0, colour: [120, 120, 120], dash: true }), high: Align::Middle }, area, turn: 0.0, flip: (false, false), name: what.into(), place: None }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct OneSlide {
     pub things: Vec<Thing>,

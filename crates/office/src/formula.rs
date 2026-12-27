@@ -819,6 +819,8 @@ mod tests {
         assert_eq!(tidy("sum(a1:a3").as_deref(), Some("SUM(A1:A3)"));
         assert_eq!(tidy("ifs(a1>2, \"yes\")").as_deref(), Some("_xlfn.IFS(A1>2,\"yes\")"));
         assert_eq!(tidy("a1×2").as_deref(), Some("A1*2"));
-        assert!(["sum(", "a1+", "1 2", "\"open"].iter().all(|text| tidy(text).is_none()));
+        assert_eq!(["a1+", "1 2", "\"open", "sum(+"].map(tidy), [None, None, None, None]);
+        // Nothing to add up is still a sum.
+        assert_eq!(tidy("sum(").as_deref(), Some("SUM()"));
     }
 }

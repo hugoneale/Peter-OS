@@ -25,6 +25,8 @@ mod slides;
 mod story;
 mod sums;
 mod text;
+#[cfg(test)]
+mod tests;
 mod walk;
 mod words;
 mod xml;

@@ -356,6 +356,8 @@ impl<'a> Reader<'a> {
                         lines.pieces.push(Piece::Picture { bytes, size: (size("svg:width"), size("svg:height")), words });
                     } else if let Some(own) = frame.child("draw:text-box") {
                         after.extend(self.parts(own, From::default()));
+                    } else {
+                        lines.say(look, " (A picture or a chart was here. It is still in the old file.) ", None);
                     }
                 }
                 "office:annotation" | "office:annotation-end" | "text:bookmark" | "text:bookmark-start" | "text:bookmark-end" | "text:soft-page-break" | "text:change" | "text:change-start" | "text:change-end" => {}
@@ -952,6 +954,7 @@ impl<'a> Reader<'a> {
                     _ => "rect",
                 };
                 if shape.name == "draw:frame" && shape.child("draw:text-box").is_none() {
+                    all.push(Thing::lost("A picture or a chart", area));
                     continue;
                 }
                 What::Words { lines, shape: kind.into(), fill: fill.filter(|_| filled && !is_line), edge: line.filter(|_| lined || is_line), high }
