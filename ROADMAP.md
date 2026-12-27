@@ -29,6 +29,7 @@ Small releases, each usable on its own.
 | 0.16 (done) | A weather forecast that is free and needs no key or account. A Met Office key is a choice, and one that does not work no longer means no forecast. SafeSerf tells websites its true window size, and helps when a check for robots keeps coming back |
 | 0.17 (done) | A map for planning drives, walks and journeys by bus or train, with notes and printing. Contacts. Shopping, with the user's own details filled in after a yes. Favourites for emails, pictures and documents. Search that works without an AI. The Paper look, in the style of the 1940s, offered once to people already here. The same budget amounts everywhere. Web pages scroll evenly and rest when nobody sees them. SafeSerf is called Internet on the screen |
 | Next | Companion's own editors for letters, spreadsheets and slides, with nothing else to install. Made to be used with the keyboard alone, and to say what they do |
+| Next | The full picture editor, simple at first with the rest behind "More tools", and a viewer that fills the screen. Built in, the same on Linux and Windows |
 
 ## Last of all: the full regression test
 

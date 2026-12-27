@@ -411,11 +411,46 @@ another program loses it.
 In **Documents**, press the star beside a letter, a spreadsheet or slides. **Favourites**
 shows all three kinds together.
 
+## Looking at a picture
+
+Open a picture and use **Previous**, **Next** or the arrow keys. **Closer** and **Further
+away** also work with + and -. **Fill the screen** shows only the picture, and Escape
+comes back. **More choices** has a slide show, printing, the background, and **About
+this picture**: when it was taken, its size, the camera, how large it prints well, and
+whether the camera wrote down where it was taken.
+
 ## Changing a picture
 
-Open a picture and press Change this picture. You can turn, straighten, cut,
-brighten and colour it, put words on it, and mend red eyes. Everything can be
-undone. Your own picture is never changed: the new one is saved beside it.
+Open a picture and press **Change this picture**. It says in words whether the picture
+is dark, pale, dull or sloping, and a few plain tools are there: **Easy** ("Make it
+better for me", "Make it level for me", brighter, more colour), **Turn**, **Cut** and
+**Words**. **More tools** has the rest:
+
+- **Light** and **Colour**: exactly how much, from -100 to 100, of brightness, exposure,
+  contrast, bright parts, dark parts, dark edges, colour, warmth, green to pink, and
+  sharpness.
+- **Looks**: 15 ready-made ones, each shown on the picture itself, and how much of it.
+- **Lamps**: up to three lights, put where you press.
+- **Mend**: brush over something to rub it out, or press on red eyes.
+- **Background**: blurred, one colour or taken away. Companion finds the person or thing
+  from its colours and edges, which can go wrong, such as with hair. Brush over the part
+  it got wrong.
+- **Draw**: pen, highlighter, line, arrows, ring and box. Cut has set shapes as well.
+- **Size**: smaller for email, or up to four times larger, and the kind of file. Larger
+  is smoother, but no new detail is invented.
+
+Everything can be undone, one step at a time, and put back. "See before" shows the
+picture as it was. Your own picture is never changed: the new one is saved beside it,
+with its date and camera. The place it was taken is left out of the new one.
+
+All of it works without a mouse. Each amount is a slider with a name and a number for
+screen readers: arrow keys move it by 1, Page Up and Page Down by 10, and Home puts it
+back. On the picture the arrow keys move a cross, Companion says where it is, and Enter
+presses there. A line or a brush starts with one Enter and ends with the next.
+
+Nothing is sent anywhere and no other program is needed: it is all in `crates/picture`.
+Changing a picture into a painting with an AI, which Windows can do with a Microsoft
+account, is not here. iPhone pictures ending in HEIC can't be opened yet.
 
 ## Locking
 
@@ -763,6 +798,7 @@ Needs Rust 1.95 or newer (`rustc --version`). Use rustup if Fedora's is older.
 | `crates/ai` | AI services, keys, sign-in, and the complete list of actions an AI may ask for. |
 | `crates/feeds` | The weather forecast, the news headlines, and what the map asks for. |
 | `crates/map` | Reads and draws pieces of the map. No screen or internet. |
+| `crates/picture` | Every change to a picture: light, looks, mending, background, drawing and saving. No screen, internet or system calls. |
 | `crates/browser` | SafeSerf's page engine, a separate program. Linux only so far. |
 | `crates/shell` | The screens and the controls. |
 | `packaging` | The Fedora package. |
