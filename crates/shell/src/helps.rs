@@ -104,7 +104,7 @@ pub struct Spot {
 pub const SPOTS: [Spot; 15] = [
     Spot { name: "Contacts", icon: Icon::People, about: "Family and friends", to: To::Page(Page::People) },
     Spot { name: "Pictures", icon: Icon::Photo, about: "My photographs", to: To::Page(Page::Photos) },
-    Spot { name: "Music", icon: Icon::Music, about: "Songs and films", to: To::Page(Page::Player) },
+    Spot { name: "Music and films", icon: Icon::Music, about: "Songs to play, and films", to: To::Page(Page::Player) },
     Spot { name: "Calendar", icon: Icon::Calendar, about: "What is coming up", to: To::Page(Page::Calendar) },
     Spot { name: "Weather", icon: Icon::Weather, about: "Today and tomorrow", to: To::Page(Page::Weather) },
     Spot { name: "News", icon: Icon::News, about: "Today's headlines", to: To::Page(Page::News) },

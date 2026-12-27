@@ -171,7 +171,7 @@ impl App {
             Group::Steady => ("Steady my presses", Icon::Lock, "For hands that shake. It also stops a letter being typed again and again when a key is held.", options(&STEADY, &settings.needs.steady), String::new()),
             Group::Resting => ("Press by resting", Icon::Tick, "Hold the pointer still over something and it is pressed for you. A ring shows when.", options(&RESTING, &settings.needs.rest_to_press), format!("After {} seconds", settings.needs.rest_to_press)),
             Group::Pointer => ("Size of the pointer", Icon::Eye, "", options(&POINTERS, &settings.needs.pointer), String::new()),
-            Group::Turns => ("One button", Icon::Keyboard, "Each choice lights up in turn. Press the space bar, Enter, or your own button when it is the right one.", options(&TURNS, &settings.needs.take_turns), format!("{} seconds each", settings.needs.take_turns)),
+            Group::Turns => ("One button", Icon::Keyboard, "Each choice lights up in turn. Press the space bar, Enter, or your own button when it is the right one. It may not reach everything inside a website.", options(&TURNS, &settings.needs.take_turns), format!("{} seconds each", settings.needs.take_turns)),
             Group::PageColours => ("Colours of websites", Icon::Globe, "Banks and other websites.", options(&PAGE_COLOURS, &settings.needs.page_colours), String::new()),
         };
         Choices { title, icon, about, options, by_hand }

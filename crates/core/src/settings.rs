@@ -115,7 +115,7 @@ impl Simple {
 
 impl Default for Simple {
     fn default() -> Self {
-        Self { on: false, places: ["Contacts", "Pictures", "Music", "Calendar"].map(String::from).to_vec() }
+        Self { on: false, places: ["Contacts", "Pictures", "Music and films", "Calendar"].map(String::from).to_vec() }
     }
 }
 
@@ -457,7 +457,7 @@ impl Settings {
 
     /// Whoever chose one thing in an older version sees it ticked here. Nothing
     /// they see or hear is changed by it.
-    fn from_profile(&mut self) {
+    fn begin_with_profile(&mut self) {
         if self.hard != Hard::default() {
             return;
         }
@@ -494,7 +494,7 @@ impl Settings {
         self.needs.take_turns = if self.needs.take_turns.is_finite() { self.needs.take_turns.clamp(0.0, 10.0) } else { 0.0 };
         self.simple.places.truncate(Simple::MOST);
         self.speech_rate = self.speech_rate.clamp(-10, 10);
-        self.from_profile();
+        self.begin_with_profile();
         self
     }
 }

@@ -91,12 +91,12 @@ fn the_simpler_home_has_little_on_it_and_a_way_back() {
     h.get_by_label_contains("Companion can't ring for you");
     press(&mut h, "Close");
     press(&mut h, "Help");
-    h.get_by_label_contains("bring back everything").click();
+    h.get_by_label_contains("bring back everything").click_accesskit();
     settle(&mut h);
     assert_eq!(h.state().page, Page::Settings);
-    h.get_by_label_contains("What is hard for me").click();
+    h.get_by_label_contains("What is hard for me").click_accesskit();
     settle(&mut h);
-    h.get_by_role_and_label(Role::CheckBox, "Show the simpler Home").click();
+    h.get_by_role_and_label(Role::CheckBox, "Show the simpler Home").click_accesskit();
     settle(&mut h);
     h.get_by_role_and_label(Role::Button, "My Files");
     // Every name that is chosen from is one that is known.
