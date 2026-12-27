@@ -7,7 +7,7 @@ use windows::{
         Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
         System::Registry::{
             HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD,
-            RRF_RT_REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW,
+            RRF_RT_REG_SZ, RegDeleteKeyValueW, RegCloseKey, RegDeleteTreeW, RegGetValueW, RegOpenKeyExW, KEY_READ,
             RegSetKeyValueW,
         },
     },
@@ -21,6 +21,15 @@ pub fn text(key: &str, name: &str) -> Option<String> {
 /// Something about the whole computer, which is only ever read.
 pub fn machine_text(key: &str, name: &str) -> Option<String> {
     read_text(HKEY_LOCAL_MACHINE, key, name)
+}
+
+pub fn machine_key_exists(key: &str) -> bool {
+    let mut found = HKEY::default();
+    // SAFETY: the key is closed straight after it has been opened.
+    unsafe {
+        let result = RegOpenKeyExW(HKEY_LOCAL_MACHINE, &HSTRING::from(key), None, KEY_READ, &mut found);
+        result == ERROR_SUCCESS && RegCloseKey(found) == ERROR_SUCCESS
+    }
 }
 
 fn read_text(root: HKEY, key: &str, name: &str) -> Option<String> {

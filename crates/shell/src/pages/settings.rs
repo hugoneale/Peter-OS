@@ -398,7 +398,7 @@ impl App {
     pub fn replace_desktop_choice(&mut self, ui: &mut Ui, starts: bool) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        let instead = starts && self.settings.start_mode == StartMode::InsteadOfWindows;
+        let instead = starts && platform::starts_instead_of_desktop();
         let about = "For a helper to choose. The normal desktop does not load at all";
         if widgets::choice(ui, &look, "Start instead of Windows", about, instead, false).clicked() {
             if instead {

@@ -8,7 +8,7 @@ pub use around::*;
 pub use devices::*;
 pub use printers::*;
 
-use crate::{Battery, Film, FilmDisc, Folders, Heard, NO_VLC, Power, Result, VLC_FAILED, allow, is_safe_address};
+use crate::{Battery, Film, FilmDisc, Folders, Heard, NO_VLC, Power, Pressed, Result, VLC_FAILED, allow, is_safe_address};
 use std::{
     env, fs,
     os::unix::net::{UnixListener, UnixStream},
@@ -44,6 +44,24 @@ pub fn set_installed_version(_: &str) {}
 pub fn starts_instead_of_desktop() -> bool {
     false
 }
+// Companion never takes the place of the desktop here, so the desktop answers
+// all of these itself.
+pub const AS_SHELL: &str = "--instead-of-windows";
+pub const BEFORE_INSTEAD: &str = "";
+pub fn mend_start() {}
+pub fn is_safe_mode() -> bool {
+    false
+}
+pub fn is_desktop_showing() -> bool {
+    true
+}
+pub fn screen_is_frozen() -> bool {
+    false
+}
+pub fn when_asked_to_leave(_: impl Fn() + Send + 'static) {}
+pub fn close_screen() {}
+pub fn listen_for_helper(_: impl Fn() + Send + 'static) {}
+pub fn listen_for_keys(_: impl Fn(Pressed) + Send + 'static) {}
 
 const APP: &str = "companion-desktop";
 const ICON: &[u8] = include_bytes!("../../../assets/icon.png");

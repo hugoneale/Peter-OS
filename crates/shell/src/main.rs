@@ -65,7 +65,20 @@ fn main() -> ExitCode {
     }
     // For a helper who needs to stop Companion opening by itself.
     if has("--stop-starting") {
-        return match platform::set_starts_with_computer(false, false) {
+        let done = platform::set_starts_with_computer(false, false);
+        if has("--say") {
+            let words = match &done {
+                Ok(()) => "Companion no longer opens by itself. This computer starts with normal Windows from now on.\n\nTo change it back, open Companion, then Settings, then Starting up.",
+                Err(why) => why,
+            };
+            platform::show_message("Companion Desktop", words);
+        }
+        return if done.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+    }
+    // For a helper setting up many computers: the same choice as in Settings,
+    // under Starting up. It changes only the account that it is run in.
+    if has("--start-instead") {
+        return match platform::set_starts_with_computer(true, true) {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         };
@@ -101,7 +114,7 @@ fn main() -> ExitCode {
         let graphics = if has("--alternative-graphics") { Graphics::Alternative } else { Graphics::OpenGl };
         return screen(graphics, has("--window"), has("--trial"));
     }
-    keeper::watch(has("--window"))
+    keeper::watch(has("--window"), has(platform::AS_SHELL))
 }
 
 fn show_windows() -> ExitCode {
@@ -159,6 +172,7 @@ fn screen(graphics: Graphics, in_window: bool, trial: bool) -> ExitCode {
         Box::new(|cc| {
             let mut app = App::new(&cc.egui_ctx, &platform::data_dir(), platform::folders(), true);
             app.updates.trial = trial;
+            app.listen_to_computer(&cc.egui_ctx);
             report::watch_the_screen();
             // A version on trial is not put in place until it has worked.
             if app.settings.setup_done && !trial {

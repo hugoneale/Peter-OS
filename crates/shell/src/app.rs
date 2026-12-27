@@ -31,6 +31,7 @@ use companion_platform::{self as platform, Battery, Folders, Listener, Power, Vo
 use companion_voice::{Speech, download::Download};
 use eframe::egui::{self, Align, Color32, Frame, Layout, Margin, Panel, RichText, ScrollArea, Stroke, Ui, ViewportCommand, vec2};
 use std::{
+    sync::mpsc::Receiver,
     borrow::Cow,
     path::{Path, PathBuf},
     sync::{
@@ -208,6 +209,11 @@ pub struct App {
     battery: Option<Battery>,
     battery_at: Option<Instant>,
     home_pressed: Arc<AtomicBool>,
+    /// The watcher wants this screen saved and closed.
+    asked_to_leave: Arc<AtomicBool>,
+    /// Volume keys, when there is no normal desktop to answer them.
+    pressed: Option<Receiver<platform::Pressed>>,
+    told_battery: bool,
     /// When another app came to the front.
     behind_since: Option<Instant>,
     leaving: bool,
@@ -328,6 +334,9 @@ impl App {
             battery: None,
             battery_at: None,
             home_pressed: Arc::default(),
+            asked_to_leave: Arc::default(),
+            pressed: None,
+            told_battery: false,
             behind_since: None,
             leaving: false,
             settings,
@@ -348,6 +357,22 @@ impl App {
             ctx.request_repaint();
         });
         app
+    }
+
+    /// What only the real screen listens for, and not one made by a test.
+    pub fn listen_to_computer(&mut self, ctx: &egui::Context) {
+        let (asked, context) = (self.asked_to_leave.clone(), ctx.clone());
+        platform::when_asked_to_leave(move || {
+            asked.store(true, Ordering::Relaxed);
+            context.request_repaint();
+        });
+        let (send, pressed) = std::sync::mpsc::channel();
+        let context = ctx.clone();
+        platform::listen_for_keys(move |key| {
+            let _ = send.send(key);
+            context.request_repaint();
+        });
+        self.pressed = Some(pressed);
     }
 
     // ---- Speaking and listening -------------------------------------------
@@ -944,6 +969,16 @@ impl App {
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
 
+    /// Said once each time the battery gets low. Without the normal desktop
+    /// nothing else would say it, and the computer would just go off.
+    fn tell_battery(&mut self) {
+        let low = self.low_battery();
+        if let Some(percent) = low.filter(|_| !self.told_battery) {
+            self.say(format!("The battery is at {percent}%. Please plug in the computer now."));
+        }
+        self.told_battery = low.is_some();
+    }
+
     /// Nothing is open, playing or half done, so closing for a minute loses nothing.
     pub fn is_quiet(&self) -> bool {
         let writing = self.letter_is_unsaved() || self.letter.is_some() && self.page == Page::Documents || self.desk.work.is_some() || self.touch.is_some() || self.email.writing.is_some() || !self.ask.is_empty();
@@ -992,6 +1027,13 @@ impl App {
         if self.battery_at.is_none_or(|at| at.elapsed() > Duration::from_secs(30)) {
             self.battery = platform::battery();
             self.battery_at = Some(Instant::now());
+            self.tell_battery();
+        }
+        if self.asked_to_leave.swap(false, Ordering::Relaxed) {
+            self.leave(ctx);
+        }
+        while let Some(pressed) = self.pressed.as_ref().and_then(|pressed| pressed.try_recv().ok()) {
+            self.sound_key(pressed);
         }
         if self.home_pressed.swap(false, Ordering::Relaxed) {
             self.go(Page::Home, ctx);
@@ -1652,10 +1694,7 @@ impl App {
             ),
             Dialog::ReplaceWindows => (
                 "Start Companion instead of Windows?",
-                "The normal desktop, taskbar and Wi-Fi menu will not load until you press Normal Windows. \
-                 This suits a computer that a helper has already set up. If Companion ever fails, normal Windows comes back by itself. \
-                 Holding the Shift key while signing in also brings it back."
-                    .into(),
+                format!("{} Nothing changes until the next sign-in.", platform::BEFORE_INSTEAD).into(),
                 vec![("Yes, use Companion instead", Style::Main), ("Go back", Style::Plain)],
             ),
         };

@@ -16,6 +16,7 @@ use companion_update::{
 use std::{
     path::{Path, PathBuf},
     process::{Child, Command, ExitCode},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -25,6 +26,9 @@ const BETWEEN_LOOKS: Duration = Duration::from_secs(30 * 60);
 /// While Companion cannot open at all, and is waiting to be mended.
 const WHILE_BROKEN: Duration = Duration::from_secs(10 * 60);
 
+/// A helper has asked for the normal desktop with the keyboard.
+static HELPER: AtomicBool = AtomicBool::new(false);
+
 struct Keeper {
     in_window: bool,
     supervisor: Supervisor,
@@ -33,8 +37,11 @@ struct Keeper {
     folder: Folder,
 }
 
-pub fn watch(in_window: bool) -> ExitCode {
-    if platform::rescue_key_held() {
+/// `as_shell` is whether Windows opened this in place of its desktop. Then
+/// anything but success makes Windows open Companion again, or the desktop.
+pub fn watch(in_window: bool, as_shell: bool) -> ExitCode {
+    // Safe mode is for mending the computer, so the normal desktop is wanted.
+    if platform::rescue_key_held() || platform::is_safe_mode() {
         return show_windows();
     }
     if hand_over(in_window) {
@@ -53,6 +60,17 @@ pub fn watch(in_window: bool) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     log::start(&report::folder(), "start");
+    platform::mend_start();
+    if as_shell {
+        log::note("opened in place of the normal desktop");
+        // The watcher before this one stopped, and its screen is still there.
+        platform::close_screen();
+    }
+    platform::listen_for_helper(|| {
+        log::note("a helper asked for the normal desktop");
+        HELPER.store(true, Ordering::Relaxed);
+        platform::close_screen();
+    });
     let program = std::env::current_exe().unwrap_or_else(|_| "CompanionDesktop.exe".into());
     let mut keeper = Keeper { in_window, supervisor: Supervisor::default(), program, folder: Folder::new(&platform::data_dir()) };
     if platform::CAN_UPDATE {
@@ -133,6 +151,9 @@ impl Keeper {
                 Some(Outcome::Failed(_)) => continue,
                 None => self.screen(&self.program, false).and_then(|mut child| child.wait()).ok().and_then(|status| status.code()),
             };
+            if HELPER.swap(false, Ordering::Relaxed) {
+                return show_windows();
+            }
             if code == Some(EXIT_TO_UPDATE) {
                 if self.folder.state().go_back {
                     self.go_back("You asked to go back.");
@@ -155,7 +176,8 @@ impl Keeper {
                     if self.go_back("It kept stopping.") {
                         log::note("the version before is opened instead");
                     } else if !self.give_up() {
-                        return ExitCode::FAILURE;
+                        // The desktop is there, so nothing more has to be opened.
+                        return if platform::is_desktop_showing() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
                     }
                     self.supervisor = Supervisor::default();
                 }

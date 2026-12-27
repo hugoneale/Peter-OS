@@ -42,6 +42,14 @@ pub struct Online {
     pub wifi_on: bool,
 }
 
+/// A key that changes the sound.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pressed {
+    Louder,
+    Quieter,
+    Mute,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Power {
     TurnOff,

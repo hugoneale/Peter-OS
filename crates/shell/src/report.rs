@@ -64,6 +64,8 @@ pub fn save_without_screen() -> Option<PathBuf> {
 static ALIVE: AtomicU64 = AtomicU64::new(0);
 /// Another app is in front, so few pictures are drawn and that is no fault.
 const BEHIND: u64 = u64::MAX;
+/// Seconds. A slow computer can be busy for a while without being stuck.
+const FROZEN: u32 = 90;
 
 pub fn screen_is_alive(in_front: bool) {
     static COUNT: AtomicU64 = AtomicU64::new(0);
@@ -88,6 +90,13 @@ pub fn watch_the_screen() {
                 rounds += 1;
                 if rounds == 8 {
                     log::note("FAILED the screen has not answered for 8 seconds");
+                }
+                // Whoever is here can't get out of it, so the watcher opens it
+                // again. A question from Windows also stops the pictures, but
+                // then the window still answers.
+                if rounds >= FROZEN && platform::screen_is_frozen() {
+                    log::number("the screen is closed because it was stuck, after seconds", rounds);
+                    std::process::exit(1);
                 }
             }
         }
