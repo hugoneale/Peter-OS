@@ -186,7 +186,11 @@ impl App {
                 painter.rect_stroke(place, 8.0, egui::Stroke::new(4.0, self.look.warning), StrokeKind::Outside);
             }
         }
-        needs::draw(ctx, &self.settings.needs, &self.look);
+        // A question is in the middle, and the pointer is still where it was asked for.
+        // The band would leave the question in the dark.
+        let mut needs = self.settings.needs;
+        needs.band &= self.dialog.is_none();
+        needs::draw(ctx, &needs, &self.look);
     }
 
     /// Called by whatever fills the screen. The last one to do so is what is read.

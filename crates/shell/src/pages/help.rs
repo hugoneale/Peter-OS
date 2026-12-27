@@ -134,15 +134,17 @@ impl App {
             Page::Money => ("These are your money records.", "Press Add money spent to write something down."),
             _ if self.desk.work.is_some() => ("We are working on your document.", "Press on it and type. It saves by itself. Press Finish when you are done."),
             Page::Documents if self.letter.is_some() => ("We are writing your letter.", "Press on the page and type. Press Finish when you are done."),
-            Page::Documents => ("These are your letters and documents.", "Press Write a letter, or press Open beside one."),
-            Page::Spreadsheets | Page::Presentations => ("These are the ones saved on this computer.", "Press Open beside the one you want."),
+            Page::Documents => ("These are your letters and documents.", "Press Write a letter, or press one to open it."),
+            Page::Spreadsheets | Page::Presentations => ("These are the ones saved on this computer.", "Press the one you want to open it."),
             Page::Photos if self.touch.is_some() => ("You are changing a picture. The first one stays as it was.", "Press a button to try it. Undo takes it back."),
             Page::Photos => ("These are your photographs.", "Press a photograph to see it larger."),
+            Page::Email if self.email.accounts().is_empty() => ("You can read and write your email here.", "Press Add my email address to begin."),
             Page::Email => ("You can read and write your email here.", "Press an email to read it, or press Write an email."),
             Page::Files => ("This is everything you have saved.", "Type a word from its name, then press Open."),
             Page::Scam => ("Here you can check anything that worries you.", "Say how it came, type what it says, and press Check it."),
             Page::Help => ("This is where you get help.", "Press What was I doing, or choose something to learn."),
             Page::Weather => ("This is your weather, and your own weather journal.", "Press a day to see more, or press My weather journal to write something down."),
+            Page::People if self.circle.people.living().next().is_none() => ("This is the place for everybody you know.", "Press Add somebody to begin."),
             Page::People => ("These are your contacts: everybody you know.", "Press a name to see their number, or press Add somebody."),
             Page::Games => ("These are puzzles, made for you when you ask.", "Press one. You can leave it at any time and carry on later."),
             Page::Player => ("This is where your music and films are.", "Press one to play it. The large button in the middle stops and starts it."),
@@ -150,7 +152,7 @@ impl App {
             Page::Calendar => ("This is your calendar.", "Type what is on and when, then press Add. I will remind you."),
             Page::Map => ("This is a map. You can plan a journey, or keep notes about places.", "Press Where from? to begin, or press anywhere on the map."),
             Page::News => ("These are the latest headlines.", "Press a headline to read a little more."),
-            Page::Settings => ("You can change how things look and sound.", "Press a choice to try it. You can always change it back."),
+            Page::Settings => ("You can change how Companion works for you.", "Press a choice to try it. You can always change it back."),
         };
         widgets::panel(ui, &look, |ui| {
             widgets::ink(ui, &look, now, 20.0, true);

@@ -277,7 +277,7 @@ impl App {
         self.copy_panel(ui);
         let plan = self.devices.plan.clone();
         if plan.drive.is_empty() {
-            widgets::words(ui, &look, "A backup is a second copy, kept on a drive that you can put away. If this computer breaks or is lost, nothing else is.");
+            widgets::words(ui, &look, "A backup is a second copy, kept on a drive that you can put away. If this computer breaks or is lost, you still have the copy.");
             let drives: Vec<Device> = self.devices.storage().filter(|d| matches!(d.kind, DeviceKind::Stick | DeviceKind::Drive | DeviceKind::Card) && !d.read_only && d.trouble.is_none()).cloned().collect();
             widgets::subheading(ui, &look, if drives.is_empty() { "Plug in a drive or a USB stick to begin" } else { "Which drive shall I use?" });
             for device in drives {

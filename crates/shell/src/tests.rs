@@ -666,7 +666,7 @@ fn pictures_of_every_screen() {
     harness.get_by_label_contains("Photograph Boat,").click();
     pause(&mut harness);
     snap(&mut harness, "pictures-choosing");
-    harness.get_by_label("Folders").click();
+    harness.get_all_by_label("Folders").next().unwrap().click();
     pause(&mut harness);
     snap(&mut harness, "albums");
     press(&mut harness, "Christmas 2025, 1 photograph");
