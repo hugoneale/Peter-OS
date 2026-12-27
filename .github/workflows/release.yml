@@ -10,8 +10,15 @@ on:
       news:
         description: What is new, in a few plain words. Companion says this to the user
         required: true
+      title:
+        description: The name people see on GitHub, such as Release 0.5. Empty means Companion and the version
+        required: false
       now:
         description: Send it as soon as every check has passed. Otherwise it waits for you to press Publish
+        type: boolean
+        default: false
+      skip:
+        description: In a hurry. Skip the tests. The program is still built, opened once and signed
         type: boolean
         default: false
 
@@ -60,6 +67,7 @@ jobs:
 
   check:
     needs: version
+    if: ${{ !inputs.skip }}
     uses: ./.github/workflows/check.yml
     with:
       ref: ${{ needs.version.outputs.commit }}
@@ -113,6 +121,13 @@ jobs:
   publish:
     name: Sign and publish
     needs: [version, check, windows, linux]
+    # Without this, skipped tests would skip this too. Tests that fail still stop it.
+    if: >-
+      ${{ !cancelled()
+      && needs.version.result == 'success'
+      && needs.windows.result == 'success'
+      && needs.linux.result == 'success'
+      && (needs.check.result == 'success' || (inputs.skip && needs.check.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     # The secret key is only given to this job, and only on the main branch.
     environment: release
@@ -142,12 +157,15 @@ jobs:
           VERSION: ${{ inputs.version }}
           COMMIT: ${{ needs.version.outputs.commit }}
           NOW: ${{ inputs.now }}
+          TITLE: ${{ inputs.title }}
         run: |
+          title="Companion $VERSION"
+          [ -z "$TITLE" ] || title="$TITLE (version $VERSION)"
           # Every file is there before anybody can see it.
-          gh release create "v$VERSION" made/* --draft --target "$COMMIT" --title "Companion $VERSION" --notes-file news.txt
+          gh release create "v$VERSION" made/* --draft --target "$COMMIT" --title "$title" --notes-file news.txt
           if [ "$NOW" = true ]; then
             gh release edit "v$VERSION" --draft=false --latest
             echo "Sent. Computers take it within about half an hour of being on." >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "Ready, but not sent. Open [Releases](https://github.com/$GITHUB_REPOSITORY/releases), press the pencil beside Companion $VERSION, then **Publish release**." >> "$GITHUB_STEP_SUMMARY"
+            echo "Ready, but not sent. Open [Releases](https://github.com/$GITHUB_REPOSITORY/releases), press the pencil beside $title, then **Publish release**." >> "$GITHUB_STEP_SUMMARY"
           fi
