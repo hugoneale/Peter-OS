@@ -37,8 +37,8 @@ impl Playing {
     pub fn until(&mut self, what: &str, is: impl Fn(&Event) -> bool) -> Event {
         let start = Instant::now();
         let mut seen = Vec::new();
-        while start.elapsed() < Duration::from_secs(15) {
-            let Ok(event) = self.events.recv_timeout(Duration::from_secs(5)) else { break };
+        // The first film on a computer that has just started can take many seconds.
+        while let Ok(event) = self.events.recv_timeout(Duration::from_secs(40).saturating_sub(start.elapsed())) {
             if matches!(event, Event::Frame { .. }) {
                 self.tell(&Command::Taken);
             }
