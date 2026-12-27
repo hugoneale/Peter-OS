@@ -24,19 +24,31 @@ once, for everybody who uses Companion. Nobody else needs an Azure account.
 
 ## Google, for Gmail
 
-1. Go to <https://console.cloud.google.com>, make a project called Companion, and
-   turn on the **Gmail API** for it.
+Do this with the account of whoever looks after Companion. Google Cloud makes that
+person have 2-Step Verification. The people who then sign in to Gmail don't need it.
+
+1. Go to <https://console.cloud.google.com/projectcreate>, make a project called
+   Companion, and turn on the **Gmail API** for it.
 2. Open **Google Auth Platform**. Fill in the name and your email address, and
    choose **External**.
-3. Under **Audience**, leave it on **Testing** and add your own Gmail address as a
-   test user.
+3. Under **Branding**, fill in the authorised domain (`github.com`), the home page
+   (`https://github.com/hugoneale/Peter-OS`) and the privacy policy
+   (`https://github.com/hugoneale/Peter-OS/blob/main/docs/privacy.md`). Leave the logo
+   out. Without the links, **Publish app** may stay grey.
 4. Under **Data access**, add the permission `https://mail.google.com/`.
-5. Under **Clients**, press **Create client**, choose **Desktop app**, and copy the
-   client ID and the client secret.
+5. Under **Audience**, press **Publish app**, so that it says **In production**.
+6. Under **Clients**, press **Create client**, choose **Desktop app**, and copy the
+   client ID and the client secret. The secret is shown only once.
 
-While it is on Testing, only the test users can sign in, and Google asks them to
-sign in again every seven days. Before other people can use it, Google has to check
-the program, which it says can take several weeks. An app password avoids both.
+Publish before anybody signs in. While it is on Testing, only the test users can sign
+in, and Google asks them to sign in again every seven days.
+
+Until Google has checked the program, it says "Google hasn't verified this app" the
+first time. Press **Advanced**, then **Go to Companion**. At most 100 people can sign in
+that way, ever, for one project. Checking it can take several weeks.
+
+Somebody has to sign in again if they change their Google password, take the permission
+back, or don't use Companion for six months.
 
 ## Telling Companion
 
@@ -51,6 +63,10 @@ Put them in one file. Leave out any you do not have.
       "google_secret": "..."
     }
 
-On Windows the file is `C:\ProgramData\Companion Desktop\email-sign-in.json`. When
-building a package to give to other people, the same three can be built in with
+On Windows the file is `C:\ProgramData\Companion Desktop\email-sign-in.json`. This makes
+it, in **Terminal (Admin)**, and asks for the two parts:
+
+    $d="$env:ProgramData\Companion Desktop"; mkdir $d -Force | Out-Null; @{google_id=(Read-Host 'Client ID').Trim(); google_secret=(Read-Host 'Client secret').Trim()} | ConvertTo-Json | Set-Content "$d\email-sign-in.json" -Encoding ascii
+
+When building a package to give to other people, the same three can be built in with
 `COMPANION_MICROSOFT_ID`, `COMPANION_GOOGLE_ID` and `COMPANION_GOOGLE_SECRET`.
