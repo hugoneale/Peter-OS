@@ -72,7 +72,40 @@ pub fn folders() -> Folders {
         desktop: folder("DESKTOP", "Desktop"),
         music: folder("MUSIC", "Music"),
         films: folder("VIDEOS", "Videos"),
+        also: Some(also),
     }
+}
+
+/// A Windows disk that is open here, on a computer that has both: the folders of
+/// whoever uses it. Sticks and backup drives have their own page.
+fn also() -> Vec<PathBuf> {
+    let mounts = fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+    // A space in a name is written as \040.
+    let disks = mounts.lines().filter_map(|line| Some(line.split(' ').nth(1)?.replace("\\040", " "))).filter(|at| at != "/");
+    disks.map(PathBuf::from).filter(|disk| disk.join("Windows/System32").is_dir()).flat_map(|disk| windows_people(&disk)).collect()
+}
+
+fn windows_people(disk: &Path) -> Vec<PathBuf> {
+    let people = fs::read_dir(disk.join("Users")).into_iter().flatten().flatten();
+    people.filter(|person| !person.file_name().to_string_lossy().starts_with("Default") && person.file_type().is_ok_and(|kind| kind.is_dir())).flat_map(|person| crate::familiar_in(&person.path())).collect()
+}
+
+/// Other people's files are only mentioned on Windows, where it is a common puzzle.
+pub fn other_people() -> Vec<String> {
+    Vec::new()
+}
+
+/// The folders to begin at, when choosing one.
+pub fn beginnings() -> Vec<PathBuf> {
+    let mut all = vec![home()];
+    all.extend(["/mnt", "/media", "/srv"].map(PathBuf::from).into_iter().filter(|path| fs::read_dir(path).is_ok_and(|mut inside| inside.next().is_some())));
+    all.extend(env::var_os("USER").map(|name| Path::new("/run/media").join(name)).filter(|path| path.is_dir()));
+    all
+}
+
+/// Only Windows keeps small pictures for us.
+pub fn small_picture(_: &Path, _: u32) -> Option<(u32, u32, Vec<u8>)> {
+    None
 }
 
 /// Reads a line such as `XDG_PICTURES_DIR="$HOME/Pictures"`. A folder set to the
@@ -486,6 +519,17 @@ impl Listener {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_folders_on_a_windows_disk() {
+        let disk = tempfile::tempdir().unwrap();
+        for folder in ["Users/Peter/Documents", "Users/Peter/OneDrive", "Users/Peter/AppData", "Users/Default/Documents"] {
+            fs::create_dir_all(disk.path().join(folder)).unwrap();
+        }
+        let mut found = windows_people(disk.path());
+        found.sort_unstable();
+        assert_eq!(found, ["Users/Peter/Documents", "Users/Peter/OneDrive"].map(|folder| disk.path().join(folder)));
+    }
 
     #[test]
     fn reads_the_folders_the_user_chose() {

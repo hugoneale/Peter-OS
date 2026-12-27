@@ -22,6 +22,7 @@ mod guides;
 mod layout;
 mod keeper;
 mod links;
+mod lookout;
 mod map;
 mod map_paper;
 mod needs;

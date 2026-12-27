@@ -82,6 +82,22 @@ pub struct Folders {
     pub desktop: Option<PathBuf>,
     pub music: Option<PathBuf>,
     pub films: Option<PathBuf>,
+    /// Finds anywhere else that the user's own files may be. It may have to wake
+    /// a disk, so it is not for the thread that draws the screen.
+    pub also: Option<fn() -> Vec<PathBuf>>,
+}
+
+/// What people call the folders they keep their things in.
+fn is_familiar(name: &str) -> bool {
+    const NAMES: [&str; 17] = ["documents", "my documents", "pictures", "my pictures", "photos", "photographs", "my photos", "music", "my music", "videos", "my videos", "films", "movies", "downloads", "desktop", "scans", "letters"];
+    let name = name.trim().to_lowercase();
+    NAMES.contains(&name.as_str()) || name.starts_with("onedrive")
+}
+
+/// The folders straight inside one that sound like somebody's own things.
+fn familiar_in(folder: &std::path::Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    entries.filter(|entry| is_familiar(&entry.file_name().to_string_lossy()) && entry.file_type().is_ok_and(|kind| kind.is_dir())).map(|entry| entry.path()).collect()
 }
 
 impl Folders {
@@ -433,9 +449,10 @@ pub type Result<T> = std::result::Result<T, String>;
 fn allow(path: &std::path::Path) -> Result<()> {
     const SAFE: &[&str] = &[
         "doc", "docx", "rtf", "odt", "txt", "pdf", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp",
-        "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic",
-        "mp4", "m4v", "mov", "avi", "mkv", "webm", "mts", "mpg", "mpeg", "3gp",
-        "mp3", "m4a", "ogg", "oga", "opus", "flac", "wav",
+        "wps", "wpd", "xps", "oxps", "pps", "ppsx",
+        "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "avif", "tif", "tiff", "jfif", "jpe",
+        "mp4", "m4v", "mov", "avi", "mkv", "webm", "mts", "mpg", "mpeg", "3gp", "wmv", "asf",
+        "mp3", "m4a", "ogg", "oga", "opus", "flac", "wav", "wma", "aac",
     ];
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
     if !SAFE.contains(&ext.as_str()) {

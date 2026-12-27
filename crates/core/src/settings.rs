@@ -233,6 +233,10 @@ pub struct Settings {
     /// Whether documents are read, on this computer, so that Home can answer
     /// questions about them.
     pub know_files: bool,
+    /// Folders that the user added to the ones that are looked in, and those that
+    /// must be left alone.
+    pub look_in: Vec<PathBuf>,
+    pub not_in: Vec<PathBuf>,
     /// Whether faces are looked for in photographs. Off until the user says yes.
     pub know_faces: bool,
     /// How many quiet minutes a private screen stays open.
@@ -275,6 +279,8 @@ impl Default for Settings {
             typing: Typing::default(),
             lock_on_leaving: true,
             know_files: true,
+            look_in: Vec::new(),
+            not_in: Vec::new(),
             know_faces: false,
             lock_minutes: 2,
             pin_offered: false,

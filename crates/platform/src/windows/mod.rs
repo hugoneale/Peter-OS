@@ -1,4 +1,5 @@
 mod around;
+mod own;
 mod devices;
 mod portable;
 mod printers;
@@ -8,6 +9,7 @@ mod speech;
 
 pub use around::*;
 pub use devices::*;
+pub use own::*;
 pub use printers::*;
 pub use setup::*;
 pub use speech::{Listener, Voice};
@@ -85,6 +87,7 @@ pub fn folders() -> Folders {
         desktop: known_folder(&FOLDERID_Desktop),
         music: known_folder(&FOLDERID_Music),
         films: known_folder(&FOLDERID_Videos),
+        also: Some(also),
     }
 }
 

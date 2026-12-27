@@ -54,3 +54,7 @@ windows = { version = "0.101", features = [
 zbus = "5"
 serde.workspace = true
 rustix = { version = "1", features = ["fs"] }
+
+[dev-dependencies]
+companion_core.workspace = true
+tempfile = "3"

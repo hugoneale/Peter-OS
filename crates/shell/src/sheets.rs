@@ -77,6 +77,10 @@ pub enum Sheet {
     ForHelper,
     /// The notes about faults, for whoever is mending Companion.
     Report,
+    /// The folders that are looked in for the user's files.
+    LookIn,
+    /// Choosing another one.
+    PickFolder,
     /// The password of a wireless network.
     Join,
     /// The name of a new document.
@@ -190,6 +194,8 @@ impl App {
             Sheet::AskHelp(_) => ("What do you need help with?".into(), 900.0),
             Sheet::ForHelper => ("How this computer is".into(), 900.0),
             Sheet::Report => ("Something is not working".into(), 900.0),
+            Sheet::LookIn => ("Where I look for your files".into(), 1000.0),
+            Sheet::PickFolder => ("Which folder?".into(), 960.0),
             Sheet::Join => (format!("Join “{}”", self.around.joining.as_ref().map_or("", |network| network.name.as_str())), 760.0),
             Sheet::Addon(guide) => (guide.name().into(), 860.0),
             Sheet::Entry | Sheet::Step => (self.guides.entry.as_ref().map_or_else(String::new, |entry| entry.name.clone()), 1080.0),
@@ -286,6 +292,8 @@ impl App {
             Sheet::TryPaper => self.try_paper_sheet(ui),
             Sheet::ConnectAi => self.connect_ai(ui),
             Sheet::EditAi => self.edit_ai(ui),
+            Sheet::LookIn => self.look_in_sheet(ui),
+            Sheet::PickFolder => self.pick_folder_sheet(ui),
             Sheet::AiModel => self.choose_model(ui),
             Sheet::AiSees => self.ai_may_see(ui),
             Sheet::AiKnows => self.ai_knows(ui),
