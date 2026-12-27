@@ -1,11 +1,11 @@
 use crate::{
     app::App,
-    devices::{Screen, about},
+    devices::{Screen, about, files, is_film_disc},
     layout::{self, Kind as Act, Tile},
     widgets::{self, Icon, Style},
 };
-use companion_core::files::Kind;
-use companion_platform::{Device, DeviceKind, JoinStep};
+use companion_core::{files::Kind, player::clock};
+use companion_platform::{Device, DeviceKind, DiscMusic, JoinStep};
 use eframe::egui::{Context, ProgressBar, Ui};
 
 pub fn icon(kind: DeviceKind) -> Icon {
@@ -219,9 +219,22 @@ impl App {
         if let Some(path) = widgets::place(ui, &look, &parts) {
             go_to = Some(path);
         }
+        if device.kind == DeviceKind::MusicDisc && folder == root {
+            let Some(music) = self.devices.browse.as_ref().and_then(|browse| browse.music.clone()) else {
+                return widgets::words(ui, &look, "Finding the songs…");
+            };
+            self.disc_songs(ui, &music);
+            // Some have photographs or a film as well.
+            if entries.as_ref().is_none_or(Vec::is_empty) || music.songs.is_empty() {
+                return;
+            }
+        }
         let Some(entries) = entries else {
             return widgets::words(ui, &look, "Reading it…");
         };
+        if device.kind == DeviceKind::Disc && folder == root && is_film_disc(&root) {
+            return widgets::words(ui, &look, "This is a film disc. Companion can't play these yet. A film that is an ordinary file, on a disc or a stick, does play.");
+        }
         let camera = matches!(device.kind, DeviceKind::Camera | DeviceKind::Phone | DeviceKind::Card);
         let photos = entries.iter().any(|entry| entry.kind == Some(Kind::Photo));
         ui.horizontal_wrapped(|ui| {
@@ -266,6 +279,36 @@ impl App {
         }
         if let Some(path) = go_to {
             self.show_folder(path, &ctx);
+        }
+    }
+
+    fn disc_songs(&mut self, ui: &mut Ui, music: &DiscMusic) {
+        let look = self.look;
+        let ctx = ui.ctx().clone();
+        if music.songs.is_empty() {
+            return widgets::words(ui, &look, "I could not read the songs on this disc. Take it out, wipe it from the middle outwards with a soft cloth, and put it in again.");
+        }
+        let seconds: u32 = music.songs.iter().map(|song| song.seconds).sum();
+        let title = [music.title.as_str(), music.by.as_str()].into_iter().filter(|name| !name.is_empty()).collect::<Vec<_>>().join(", by ");
+        if !title.is_empty() {
+            widgets::subheading(ui, &look, &title);
+        }
+        widgets::words(ui, &look, &format!("{}, {} altogether.", files(music.songs.len(), "song", "songs"), companion_core::player::said(seconds.into())));
+        let mut chosen = None;
+        if widgets::button(ui, &look, Some(Icon::Music), "Play the whole disc", Style::Main).clicked() {
+            chosen = Some(0);
+        }
+        widgets::panel(ui, &look, |ui| {
+            for (index, song) in music.songs.iter().enumerate() {
+                let length = clock(song.seconds.into());
+                let about = if song.by.is_empty() || song.by == music.by { length } else { format!("{}, {length}", song.by) };
+                if widgets::row(ui, &look, Icon::Music, &song.title, &about, "Play").clicked() {
+                    chosen = Some(index);
+                }
+            }
+        });
+        if let Some(place) = chosen {
+            self.play_disc_song(place, &ctx);
         }
     }
 
@@ -375,7 +418,7 @@ fn trouble_steps(device: &Device) -> &'static [&'static str] {
         DeviceKind::Disc | DeviceKind::MusicDisc => &[
             "Take the disc out and wipe it from the middle outwards with a soft cloth.",
             "Put it in with the printed side up.",
-            "Films on DVD need extra software that this computer does not include.",
+            "Companion can't play film discs, such as DVDs, yet. Music discs and discs with ordinary files are fine.",
         ],
         DeviceKind::Headphones | DeviceKind::Keyboard | DeviceKind::Mouse | DeviceKind::Other if device.wireless => {
             &["Check that it is charged and switched on.", "Bring it closer to the computer.", "Switch it off, count to ten, and switch it on again."]

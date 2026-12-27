@@ -470,6 +470,84 @@ fn a_usb_stick_can_be_looked_at_and_copied_from() {
     harness.get_by_label_contains("was taken out before it was ready");
 }
 
+/// What a music disc looks like once Linux has opened it.
+#[cfg(target_os = "linux")]
+fn music_disc(computer: &Computer) -> companion_platform::Device {
+    let place = computer.dir.path().join("cdda:host=sr0");
+    fs::create_dir_all(&place).unwrap();
+    for number in 1..=11u64 {
+        fs::File::create(place.join(format!("Track {number}.wav"))).unwrap().set_len(44 + 176_400 * (180 + number)).unwrap();
+    }
+    companion_platform::Device { id: "disc".into(), kind: companion_platform::DeviceKind::MusicDisc, name: "Audio CD".into(), read_only: true, drive: None, ..stick(&place) }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_songs_on_a_music_disc_are_shown_and_played_in_order() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    let disc = music_disc(&computer);
+    h.state_mut().devices_changed(vec![]);
+    h.state_mut().devices_changed(vec![disc.clone()]);
+    settle(&mut h);
+    h.get_by_label_contains("Your music disc is ready");
+    h.state_mut().go(companion_core::intent::Page::Player, &ctx);
+    settle(&mut h);
+    h.get_by_label_contains("Audio CD. Music disc in the computer").click();
+    wait_for(&mut h, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.music.is_some() && browse.entries.is_some()));
+    let songs: Vec<String> = h.state().devices.browse.as_ref().unwrap().music.as_ref().unwrap().songs.iter().map(|song| song.title.clone()).collect();
+    assert_eq!(songs, (1..=11).map(|number| format!("Song {number}")).collect::<Vec<_>>());
+    h.get_by_label_contains("11 songs, 34 minutes altogether");
+    h.get_by_label_contains("Play Song 2. 3:02").click();
+    settle(&mut h);
+    let player = &h.state().player;
+    assert_eq!((player.on.as_ref().unwrap().title.as_str(), player.place, player.queue.len()), ("Song 2", 1, 11));
+    // Asking for the disc by name starts it from the beginning.
+    h.state_mut().told_to_play(&companion_core::intent::Playing::Some("cd".into()), &ctx);
+    wait_for(&mut h, |app| app.player.place == 0 && app.player.on.as_ref().is_some_and(|on| on.title == "Song 1"));
+    // Getting it ready to take out puts the song away first.
+    h.state_mut().remove_device(&disc, &ctx);
+    assert!(h.state().player.on.is_none());
+    h.state_mut().devices_changed(vec![]);
+    settle(&mut h);
+    h.state_mut().told_to_play(&companion_core::intent::Playing::Some("disc".into()), &ctx);
+    settle(&mut h);
+    h.get_by_label_contains("There is no music disc in the computer");
+}
+
+#[test]
+fn a_film_disc_says_what_it_is() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    let place = computer.dir.path().join("film");
+    fs::create_dir_all(place.join("VIDEO_TS")).unwrap();
+    let disc = companion_platform::Device { kind: companion_platform::DeviceKind::Disc, name: "HOLIDAY_FILM".into(), read_only: true, ..stick(&place) };
+    h.state_mut().devices_changed(vec![disc.clone()]);
+    h.state_mut().open_device(&disc, &ctx);
+    wait_for(&mut h, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.entries.is_some()));
+    h.get_by_label_contains("This is a film disc");
+}
+
+#[test]
+fn songs_on_a_stick_go_on_to_the_next_one() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    let place = computer.dir.path().join("stick");
+    fs::create_dir_all(&place).unwrap();
+    for name in ["1 Morning.mp3", "2 Noon.mp3", "3 Night.mp3", "Notes.txt"] {
+        fs::write(place.join(name), b"x").unwrap();
+    }
+    h.state_mut().devices_changed(vec![stick(&place)]);
+    h.state_mut().open_device(&stick(&place), &ctx);
+    wait_for(&mut h, |app| app.devices.browse.as_ref().is_some_and(|browse| browse.entries.is_some()));
+    let songs = h.state().on_device_beside(&place.join("2 Noon.mp3")).unwrap();
+    assert_eq!((songs.len(), &songs[1]), (3, &place.join("2 Noon.mp3")));
+    assert!(h.state().on_device_beside(&place.join("Notes.txt")).is_none());
+}
+
 #[test]
 fn backups_are_made_and_lost_files_come_back() {
     let computer = Computer::new(ready());
