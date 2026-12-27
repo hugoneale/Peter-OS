@@ -555,8 +555,17 @@ impl Player {
                 say(&Event::End);
             }
             MF_MEDIA_ENGINE_EVENT_ERROR => {
+                companion_core::log::fault("playing a film or song", &code);
+                if cfg!(debug_assertions) {
+                    eprintln!("the engine says {code:?}, {about}");
+                }
                 let missing = [MF_E_TOPO_CODEC_NOT_FOUND, MF_E_UNSUPPORTED_BYTESTREAM_TYPE, MF_E_INVALIDMEDIATYPE].contains(&code) || about == MF_MEDIA_ENGINE_ERR_SRC_NOT_SUPPORTED.0 as usize && self.is_known();
+                // A film goes on without sound, but a song has nothing else.
+                let no_sound = [MF_E_NO_AUDIO_PLAYBACK_DEVICE, MF_E_AUDIO_PLAYBACK_DEVICE_INVALIDATED, MF_E_AUDIO_SERVICE_NOT_RUNNING].contains(&code)
+                    // Windows says only that there is no way out for the sound. SAFETY: only counts.
+                    || code == MF_E_CANNOT_CREATE_SINK && unsafe { windows::Win32::Media::Audio::waveOutGetNumDevs() } == 0;
                 self.fail(match missing {
+                    _ if no_sound => "I can't find any loudspeakers or headphones to play this through. Please check that they are plugged in and switched on.",
                     _ if is_on_disc(&self.path) => UNREADABLE,
                     true => "This computer does not have the part that plays this kind of file. A helper can add it: the guide that came with Companion says how.",
                     false if !self.path.exists() => GONE,

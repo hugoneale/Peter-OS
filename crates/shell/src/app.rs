@@ -36,7 +36,6 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::Receiver,
     },
     time::{Duration, Instant},
 };
@@ -46,6 +45,8 @@ pub enum Dialog {
     TurnOff,
     RemoveEntry { id: u64, what: String },
     ReplaceWindows,
+    /// To the version of Companion before this one.
+    GoBackAVersion,
     AddMoney { what: String, pence: i64, money_in: bool },
     /// May this private part be sent to the AI service?
     Share { part: &'static str, name: String },
@@ -118,6 +119,7 @@ pub struct App {
     /// Goes up each time the files have been looked for.
     pub files_round: u64,
     pub folders: Folders,
+    pub lookout: crate::lookout::Lookout,
     background: Option<egui::TextureHandle>,
     background_of: Option<(Background, Option<PathBuf>, bool)>,
     /// Made the first time the Paper theme is used.
@@ -137,6 +139,8 @@ pub struct App {
     pub guides: crate::guides::Guides,
     /// The internet, sound and brightness.
     pub around: crate::around::Around,
+    /// New versions of Companion.
+    pub updates: crate::update::Updates,
     pub words: Words,
     pub money: MoneyForm,
     pub list: FileList,
@@ -200,7 +204,6 @@ pub struct App {
     pub download: Option<Download>,
     pub talk: Option<Talk>,
     pub listener: Option<Listener>,
-    scan: Option<Receiver<Vec<Item>>>,
     pub scanned_at: Option<Instant>,
     battery: Option<Battery>,
     battery_at: Option<Instant>,
@@ -257,6 +260,7 @@ impl App {
             recent,
             files: Vec::new(),
             files_round: 0,
+            lookout: crate::lookout::Lookout::new(data, &folders, ctx),
             folders,
             background: None,
             background_of: None,
@@ -272,6 +276,7 @@ impl App {
             circle: crate::people::Circle::new(&store, data.join("calls")),
             guides: crate::guides::Guides::new(&store, data.join("shows")),
             around: crate::around::Around::new(web),
+            updates: crate::update::Updates::new(data),
             money: MoneyForm::default(),
             list: FileList::default(),
             list_page: 0,
@@ -319,7 +324,6 @@ impl App {
             download: None,
             talk: None,
             listener: None,
-            scan: None,
             scanned_at: None,
             battery: None,
             battery_at: None,
@@ -402,7 +406,7 @@ impl App {
     pub fn mood(&self) -> Mood {
         if self.is_speaking() {
             Mood::Speaking
-        } else if self.brain.is_thinking() || self.links.is_asking() || self.scan.is_some() || self.talk.as_ref().is_some_and(|talk| !talk.ready) {
+        } else if self.brain.is_thinking() || self.links.is_asking() || self.lookout.looking || self.talk.as_ref().is_some_and(|talk| !talk.ready) {
             Mood::Working
         } else if self.dialog.is_some() || self.chat.unsure.is_some() {
             Mood::Asking
@@ -434,7 +438,7 @@ impl App {
                 self.list.search(search);
                 let found = self.files.iter().filter(|item| self.list.shows(item)).count();
                 self.say(match found {
-                    _ if self.scan.is_some() => "I am looking through your files now.".to_owned(),
+                    _ if self.lookout.looking => "I am looking through your files now.".to_owned(),
                     0 => "I could not find that. Try just one word from its name.".to_owned(),
                     1 => "I found one. Press Open to look at it.".to_owned(),
                     n => format!("I found {n}. The newest is at the top."),
@@ -593,20 +597,18 @@ impl App {
     }
 
     pub fn is_looking_for_files(&self) -> bool {
-        self.scan.is_some()
+        self.lookout.looking
     }
 
-    pub fn look_for_files(&mut self, ctx: &egui::Context) {
-        if self.scan.is_some() {
-            return;
+    pub fn look_for_files(&mut self, _: &egui::Context) {
+        if !self.lookout.looking {
+            self.lookout.look(&self.settings.look_in, &self.settings.not_in, false);
         }
-        let (send, receive) = std::sync::mpsc::channel();
-        let (folders, ctx) = (self.folders.all(), ctx.clone());
-        std::thread::spawn(move || {
-            let _ = send.send(files::scan(&folders));
-            ctx.request_repaint();
-        });
-        self.scan = Some(receive);
+    }
+
+    /// Everywhere, whatever is known already.
+    pub fn look_everywhere(&mut self) {
+        self.lookout.look(&self.settings.look_in, &self.settings.not_in, true);
     }
 
     /// Opens a file here if it can be, and only otherwise in another program.
@@ -940,13 +942,23 @@ impl App {
         }
     }
 
-    fn leave(&mut self, ctx: &egui::Context) {
+    pub fn leave(&mut self, ctx: &egui::Context) {
         self.save_letter();
         self.save_work();
         self.save_draft();
         self.stop_reading();
         self.leaving = true;
         ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+
+    /// Nothing is open, playing or half done, so closing for a minute loses nothing.
+    pub fn is_quiet(&self) -> bool {
+        let writing = self.letter_is_unsaved() || self.letter.is_some() && self.page == Page::Documents || self.desk.work.is_some() || self.touch.is_some() || self.email.writing.is_some() || !self.ask.is_empty();
+        let looking = self.reader.is_some() || !self.web.pages.is_empty() || self.web.bank.is_some() || self.web.popup.is_some() || self.dialog.is_some() || !self.sheets.is_empty();
+        let busy = self.player.is_playing() || self.is_talking() || self.is_speaking() || self.printing.is_some() || self.download.is_some() || self.devices.is_busy() || self.devices.copying.is_some() || self.devices.backing.is_some() || self.brain.is_thinking();
+        // Another app is in front, or a reminder is waiting to be seen.
+        let elsewhere = self.behind_since.is_some() || !self.days.ringing.is_empty();
+        !(writing || looking || busy || elsewhere)
     }
 
     // ---- Each frame -------------------------------------------------------
@@ -972,11 +984,14 @@ impl App {
         self.player_work(ctx);
         self.email_work(ctx);
         self.lock_when_idle(ctx);
-        if let Some(files) = self.scan.as_ref().and_then(|scan| scan.try_recv().ok()) {
-            self.files = files;
+        self.update_work(ctx);
+        while let Ok(news) = self.lookout.news.try_recv() {
+            self.files = news.items;
             self.files_round += 1;
-            self.scan = None;
-            self.scanned_at = Some(Instant::now());
+            if news.whole {
+                (self.lookout.whole, self.lookout.looking, self.lookout.places) = (true, false, news.places);
+                self.scanned_at = Some(Instant::now());
+            }
         }
         if self.letter.as_ref().is_some_and(Letter::is_time_to_save) {
             self.save_letter();
@@ -1637,6 +1652,11 @@ impl App {
                 format!("“{what}” will be removed. You can put it back with Undo."),
                 vec![("Take it out", Style::Danger), ("Keep it", Style::Plain)],
             ),
+            Dialog::GoBackAVersion => (
+                "Go back to the version before?",
+                "Companion closes and opens again, which takes about a minute. Everything you have written and saved stays. The next new version will come as usual.".into(),
+                vec![("Yes, go back", Style::Main), ("Stay with this one", Style::Plain)],
+            ),
             Dialog::ReplaceWindows => (
                 "Start Companion instead of Windows?",
                 "The normal desktop, taskbar and Wi-Fi menu will not load until you press Normal Windows. \
@@ -1777,6 +1797,7 @@ impl App {
                 let done = self.vault.remove_pin().is_ok();
                 self.say(if done { "Your PIN has been taken away." } else { "Please type your PIN in My Money first." });
             }
+            Dialog::GoBackAVersion => self.go_back_a_version(ctx),
             Dialog::ReplaceWindows => {
                 if self.set_start(true, StartMode::InsteadOfWindows, ctx) {
                     self.say("Done. Next time you sign in, Companion will start instead of the normal desktop.");
