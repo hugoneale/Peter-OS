@@ -61,6 +61,24 @@ jobs:
           path: try
           retention-days: 2
 
+  probe:
+    name: What Windows ${{ matrix.edition }} does by itself
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [home, pro]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo apt-get install -y -q python3-pil
+          sudo chmod a+rw /dev/kvm
+      - run: /usr/bin/python3 -u scripts/computer/probe.py ${{ matrix.edition }} "$RUNNER_TEMP/computer"
+
   computer:
     name: Windows 11 ${{ matrix.edition }} without its desktop
     needs: build
@@ -81,8 +99,9 @@ jobs:
       - name: Make room, and let this user start a computer inside this one
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo apt-get install -y -q python3-pil
           sudo chmod a+rw /dev/kvm
-      - run: python3 -u scripts/computer/try-instead.py ${{ matrix.edition }} "$RUNNER_TEMP/computer" try
+      - run: /usr/bin/python3 -u scripts/computer/try-instead.py ${{ matrix.edition }} "$RUNNER_TEMP/computer" try
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

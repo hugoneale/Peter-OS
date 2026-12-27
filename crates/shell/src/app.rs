@@ -969,6 +969,19 @@ impl App {
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
 
+    /// As if the watcher had asked for this screen to close.
+    #[cfg(test)]
+    pub fn pretend_asked_to_leave(&mut self) {
+        self.asked_to_leave.store(true, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub fn pretend_battery(&mut self, percent: u8, charging: bool) {
+        self.battery = Some(Battery { percent, charging });
+        self.battery_at = Some(Instant::now());
+        self.tell_battery();
+    }
+
     /// Said once each time the battery gets low. Without the normal desktop
     /// nothing else would say it, and the computer would just go off.
     fn tell_battery(&mut self) {

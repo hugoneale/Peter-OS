@@ -1,7 +1,9 @@
 """A whole pretend Windows computer, so that switching on, signing in and the
 keyboard can be tried for real. It needs Linux with KVM and Docker, as GitHub's
 Linux machines have. Nothing here ever touches a real person's computer."""
-import functools, http.server, json, os, pathlib, queue, shutil, socket, subprocess, sys, threading, time
+import base64, functools, http.server, io, json, os, pathlib, queue, shutil, socket, subprocess, sys, threading, time
+
+from PIL import Image  # python3-pil
 
 IMAGE = "docker.io/dockurr/windows@sha256:16fd7c39a3e48bb946d29c59dc6015942e5b900a1fa5d7e5552053bfc48ee2ea"
 # Microsoft's own keys for choosing an edition during set-up. They activate nothing.
@@ -17,6 +19,7 @@ class Computer:
         self.pictures = self.work / "pictures"
         self.storage.mkdir(parents=True, exist_ok=True)
         self.pictures.mkdir(exist_ok=True)
+        self.heard = time.time()
         self.asks, self.answers = queue.Queue(), queue.Queue()
         self.serve(files)
         found = subprocess.run(["docker", "run", "--rm", "--entrypoint", "cat", IMAGE, ANSWERS], check=True, capture_output=True, text=True).stdout
@@ -35,6 +38,7 @@ class Computer:
             def do_GET(self):
                 if self.path != "/next":
                     return super().do_GET()
+                computer.heard = time.time()
                 try:
                     body = computer.asks.get(timeout=20).encode()
                     self.send_response(200)
@@ -68,7 +72,12 @@ class Computer:
 
     def wait_until_on(self, seconds):
         end = time.time() + seconds
+        since = time.time()
         while time.time() < end:
+            if time.time() - since > 150:
+                since = time.time()
+                print(f"last heard from {time.time() - self.heard:.0f} seconds ago", flush=True)
+                self.picture("waiting")
             if self.asks.empty():
                 self.asks.put("'here'")
             try:
@@ -102,6 +111,11 @@ class Computer:
             self.told("screendump", filename="/storage/shot.png", format="png")
             subprocess.run(["sudo", "chmod", "a+r", str(self.storage / "shot.png")], check=True)
             shutil.copy(self.storage / "shot.png", self.pictures / f"{name}.png")
+            # Small and in the log too, where it can be seen beside what happened.
+            small, held = Image.open(self.storage / "shot.png").convert("RGB"), io.BytesIO()
+            small.thumbnail((760, 760))
+            small.save(held, "JPEG", quality=60)
+            print(f"PICTURE {name.replace(' ', '_')} {base64.b64encode(held.getvalue()).decode()}", flush=True)
         except Exception as why:
             print("no picture:", why, flush=True)
 
