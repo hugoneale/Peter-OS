@@ -30,8 +30,6 @@ struct Keeper {
     supervisor: Supervisor,
     /// The copy to open.
     program: PathBuf,
-    /// Where it is installed, if new versions can be put there.
-    installed: Option<PathBuf>,
     folder: Folder,
 }
 
@@ -43,16 +41,30 @@ pub fn watch(in_window: bool) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if !platform::only_copy_running() {
+        // A newer download was opened while the older copy is still open.
+        let older = platform::installed_version().and_then(|version| Version::read(&version)).is_some_and(|version| version < own());
+        if older && !platform::is_installed_copy() {
+            platform::show_message(
+                "Companion Desktop",
+                &format!("This is a newer Companion, but the older one is still open.\n\nPress OK. Then press {} in Companion, and open this one again. Everything you have saved stays.", platform::LEAVE_BUTTON),
+            );
+        }
         platform::bring_to_front();
         return ExitCode::SUCCESS;
     }
     log::start(&report::folder(), "start");
     let program = std::env::current_exe().unwrap_or_else(|_| "CompanionDesktop.exe".into());
-    let mut keeper = Keeper { in_window, supervisor: Supervisor::default(), program, installed: None, folder: Folder::new(&platform::data_dir()) };
+    let mut keeper = Keeper { in_window, supervisor: Supervisor::default(), program, folder: Folder::new(&platform::data_dir()) };
     if platform::CAN_UPDATE {
         keeper.settle();
     }
     keeper.keep()
+}
+
+/// Whether there is a place to put new versions. The first time Companion is
+/// used, that is only so once it has been set up.
+fn can_change() -> bool {
+    platform::CAN_UPDATE && platform::installed().is_some()
 }
 
 /// An old download was opened, but this computer has a newer copy than that.
@@ -68,7 +80,6 @@ fn hand_over(in_window: bool) -> bool {
 
 impl Keeper {
     fn settle(&mut self) {
-        self.installed = platform::installed();
         // The power went off while a new version was being tried.
         if let Some(copy) = self.folder.state().trying {
             log::note("the computer went off while a new version was being tried, so the records go back to how they were");
@@ -81,14 +92,14 @@ impl Keeper {
             state.settle();
         });
         self.folder.tidy();
-        if let Some(installed) = &self.installed {
-            place::tidy(installed);
+        if let Some(installed) = platform::installed() {
+            place::tidy(&installed);
         }
         let folder = self.folder.clone();
         std::thread::spawn(move || {
             std::thread::sleep(FIRST_LOOK);
             loop {
-                if !folder.state().off && platform::installed().is_some() {
+                if !folder.state().off && can_change() {
                     look(&folder);
                 }
                 std::thread::sleep(BETWEEN_LOOKS);
@@ -167,7 +178,7 @@ impl Keeper {
                 &format!("Companion could not start, so the normal desktop is showing instead. Nothing has been lost.\n\nTo try again, open Companion Desktop like any other app.{report}"),
             );
         };
-        if self.installed.is_none() || self.folder.state().off {
+        if !can_change() || self.folder.state().off {
             tell();
             return false;
         }
@@ -186,7 +197,7 @@ impl Keeper {
     /// Tries the version that is waiting, if there is one. The user sees Companion
     /// open as it always does.
     fn try_new(&mut self) -> Option<Outcome> {
-        let installed = self.installed.clone()?;
+        let installed = platform::installed()?;
         let notice = self.folder.state().ready?;
         let version = notice.version;
         let program = self.folder.program(version);
@@ -283,7 +294,7 @@ impl Keeper {
     }
 
     fn go_back(&mut self, why: &'static str) -> bool {
-        let Some(installed) = self.installed.clone() else { return false };
+        let Some(installed) = platform::installed() else { return false };
         let Some(before) = self.folder.state().can_go_back() else {
             let _ = self.folder.change(|state| state.go_back = false);
             return false;

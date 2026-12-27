@@ -162,7 +162,13 @@ fn screen(graphics: Graphics, in_window: bool, trial: bool) -> ExitCode {
             report::watch_the_screen();
             // A version on trial is not put in place until it has worked.
             if app.settings.setup_done && !trial {
-                std::thread::spawn(platform::update_installed_copy);
+                std::thread::spawn(move || {
+                    // Only an installed copy can take new versions. In a window it is being tested.
+                    if platform::CAN_UPDATE && platform::installed().is_none() && !in_window {
+                        let _ = platform::install();
+                    }
+                    platform::update_installed_copy();
+                });
             }
             Ok(Box::new(app))
         }),

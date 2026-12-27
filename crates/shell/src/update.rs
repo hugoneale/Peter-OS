@@ -101,10 +101,15 @@ impl App {
             self.say(said);
         }
         let updates = &mut self.updates;
-        if !updates.possible || updates.trial || updates.read_at.is_some_and(|at| at.elapsed() < Duration::from_secs(5)) {
+        if updates.trial || updates.read_at.is_some_and(|at| at.elapsed() < Duration::from_secs(5)) {
             return;
         }
         updates.read_at = Some(Instant::now());
+        // Companion installs itself a moment after it is set up.
+        updates.possible = updates.possible || platform::CAN_UPDATE && platform::installed().is_some();
+        if !updates.possible {
+            return;
+        }
         updates.state = updates.folder.state();
         if updates.state.untold {
             let words = told(&updates.state);
@@ -160,7 +165,7 @@ impl App {
         widgets::panel(ui, &look, |ui| {
             widgets::ink(ui, &look, &format!("This is Companion {}", own()), 26.0, true);
             if !updates.possible {
-                let why = if platform::CAN_UPDATE { "New versions come by themselves once Companion starts with the computer. You can choose that in Settings, under Starting up." } else { "On this computer, new versions come as a package. Ask whoever helps you." };
+                let why = if platform::CAN_UPDATE { "New versions come by themselves once Companion is set up. Please close it and open it again." } else { "On this computer, new versions come as a package. Ask whoever helps you." };
                 return widgets::ink(ui, &look, why, 20.0, false);
             }
             if let Some(looking) = &updates.looking {

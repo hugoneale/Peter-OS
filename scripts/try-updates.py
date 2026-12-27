@@ -75,10 +75,10 @@ def processes(only_screens):
                     line = (entry / "cmdline").read_bytes().decode(errors="replace")
                 except OSError:
                     continue
-                if "CompanionDesktop" in line.split("\0")[0] and ("--screen" in line or not only_screens):
+                if ("CompanionDesktop" in line or "old.exe" in line.split("\0")[0]) and ("--screen" in line or not only_screens):
                     found.append(int(entry.name))
         return found
-    query = "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'CompanionDesktop*' } | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"
+    query = "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'CompanionDesktop*' -or $_.Name -eq 'old.exe' } | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"
     out = subprocess.run(["powershell", "-NoProfile", "-Command", query], capture_output=True, text=True).stdout
     return [int(line.split()[0]) for line in out.splitlines() if line.strip() and ("--screen" in line or not only_screens)]
 
@@ -133,12 +133,13 @@ stop()
 shutil.rmtree(DATA, ignore_errors=True)
 shutil.rmtree(INSTALLED.parent, ignore_errors=True)
 DATA.mkdir(parents=True)
-INSTALLED.parent.mkdir(parents=True)
-shutil.copy(OLD, INSTALLED)
 (DATA / "settings.json").write_text(json.dumps({"setup_done": True, "seen_paper": True, "name": "Grandpa"}))
 (DATA / "my-words.json").write_text(PEOPLE)
-key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\CompanionDesktop"
-subprocess.run([*WINE, "reg", "add", key, "/v", "DisplayVersion", "/d", "0.0.1", "/f"], check=True, capture_output=True)
+
+# Somebody already has records, and opens a download that is not installed.
+subprocess.Popen([*WINE, str(OLD)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+wait("an opened download installs itself", lambda: same(INSTALLED, OLD))
+time.sleep(3)
 
 # A program that closes with a fault at once.
 publish("0.97.0", WHOAMI)
@@ -169,11 +170,14 @@ time.sleep(5)
 check("it is not tried again", state().get("ready") is None and same(INSTALLED, NEW))
 
 # A fault that only shows later: the screen keeps closing by itself.
+# A computer that can't draw the first way has had a fault of its own by then.
 for _ in range(4):
     wait("the screen is open", lambda: processes(True))
+    if refused("0.99.0"):
+        break
     time.sleep(3)
     stop(only_screens=True)
-    time.sleep(2)
+    time.sleep(4)
 wait("the old version is put back after four faults", lambda: refused("0.99.0") and (state().get("now") or {}).get("version") != "0.99.0")
 check("the old version is installed", same(INSTALLED, OLD))
 wait("the old version is open", lambda: processes(True))

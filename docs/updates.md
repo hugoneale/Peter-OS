@@ -68,7 +68,11 @@ must never be in the code, a chat or an email.
 
 ## Before the first computer
 
-- Companion has to be installed, which happens when **Start with the computer** is chosen.
+- Companion installs itself the first time it is opened after its first questions are
+  answered. Until then it can't take new versions.
+- **Over an early copy, without this in it:** press **Normal Windows** in the old one, then
+  open the new download. It uses the same settings and records, and replaces the old copy.
+  If it was opened from the Desktop, delete that old file so that it isn't opened by mistake.
 - Look in Windows Security, App and browser control, **Smart App Control**. When it is on,
   Windows blocks programs that it does not know and that have no certificate, and each new
   version of Companion is one. Buying a certificate, or turning that off, is the way round it.
