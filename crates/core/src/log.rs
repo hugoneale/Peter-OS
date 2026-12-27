@@ -220,7 +220,9 @@ mod tests {
 
     #[test]
     fn what_helps_is_kept() {
-        assert_eq!(plain(&format!("{:?}", std::io::Error::from_raw_os_error(28))).split(", message").next(), Some("Os { code: 28, kind: StorageFull"));
+        // Each system has its own number for a full disk.
+        let full = if cfg!(windows) { 112 } else { 28 };
+        assert_eq!(plain(&format!("{:?}", std::io::Error::from_raw_os_error(full))).split(", message").next(), Some(format!("Os {{ code: {full}, kind: StorageFull").as_str()));
         assert_eq!(plain("Error { code: HRESULT(0x80070005), message: \"Access is denied.\" }"), "Error { code: HRESULT(0x80070005), message:…");
         assert_eq!(plain("index out of bounds: the len is 3 but the index is 7"), "index out of bounds: the len is 3 but the index is 7");
     }

@@ -31,7 +31,14 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - name: Turn sound on, which a server leaves off
+        run: Start-Service Audiosrv; Get-Service Audiosrv, AudioEndpointBuilder
       - run: cargo test --locked -p companion_update -p companion_core -p companion_paper -p companion_player --no-fail-fast
+      - name: The same song with the other C runtime
+        if: failure()
+        env:
+          RUSTFLAGS: ""
+        run: cargo test --locked -p companion_player --test windows
 
   updates:
     name: Try updates on Windows
