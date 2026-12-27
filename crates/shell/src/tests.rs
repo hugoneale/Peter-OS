@@ -3012,6 +3012,7 @@ fn a_spreadsheet_adds_up() {
     rest(&mut h, 300);
     press(&mut h, "Column B");
     rest(&mut h, 200);
+    press(&mut h, "Numbers…");
     press(&mut h, "Pounds £");
     rest(&mut h, 600);
     keep(&mut h, "Work-Sheet");

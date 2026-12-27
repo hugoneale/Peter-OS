@@ -105,6 +105,19 @@ fn column_name(mut column: i64) -> String {
     }
 }
 
+/// What the marked boxes are called, with whole columns and rows by their own names.
+fn boxes_name(name: &str) -> String {
+    let Some((from, to)) = name.split_once(':') else { return format!("Box {name}") };
+    let parts = |spot: &str| -> (String, String) { spot.chars().partition(char::is_ascii_alphabetic) };
+    let (from, to) = (parts(from), parts(to));
+    let whole = |kind: &str, from: &str, to: &str| if from == to { format!("{kind} {from}") } else { format!("{kind}s {from} to {to}") };
+    match () {
+        () if from.1 == "1" && to.1 == "1048576" => whole("Column", &from.0, &to.0),
+        () if from.0 == "A" && to.0 == "XFD" => whole("Row", &from.1, &to.1),
+        () => format!("Boxes {name}"),
+    }
+}
+
 /// The columns or rows between two places: which, where it starts, and its size.
 fn between(runs: &[(i64, i64)], from: f64, to: f64) -> Vec<(i64, f64, f64)> {
     let mut found = Vec::new();
@@ -268,9 +281,6 @@ impl App {
                     if tool(ui, &look, "Add up", false) {
                         self.desk.change(Act::Sum(Sum::Total));
                     }
-                    if tool(ui, &look, "Pounds £", false) {
-                        self.desk.change(Act::Show(As::Pounds));
-                    }
                     for (name, tools) in [("Work out…", Tools::Answers), ("Rows…", Tools::Rows), ("Numbers…", Tools::Numbers)] {
                         if tool(ui, &look, name, false) {
                             open = Some(tools);
@@ -301,11 +311,8 @@ impl App {
             if chosen && tool(ui, &look, "Its size…", false) {
                 open = Some(Tools::Size);
             }
-            if tool(ui, &look, "Spelling…", false) {
-                self.save_work();
-                if let Some(work) = &mut self.desk.work {
-                    work.mistake = 0;
-                }
+            if sort != Sort::Slides && tool(ui, &look, "Spelling…", false) {
+                self.start_spelling();
                 open = Some(Tools::Spelling);
             }
             if sort != Sort::Slides && tool(ui, &look, "Larger", false) {
@@ -317,6 +324,13 @@ impl App {
         });
         if let Some(tools) = open {
             self.open_sheet(Sheet::Work(tools));
+        }
+    }
+
+    fn start_spelling(&mut self) {
+        self.save_work();
+        if let Some(work) = &mut self.desk.work {
+            work.mistake = 0;
         }
     }
 
@@ -333,7 +347,7 @@ impl App {
         let Some(work) = self.desk.work.as_mut().filter(|work| work.sort == Sort::Sheet) else { return };
         let mut text = work.holds.clone().unwrap_or_else(|| work.cell.2.clone());
         let mut done = false;
-        let name = if work.cell.1.contains(':') { format!("Boxes {}", work.cell.1) } else { format!("Box {}", work.cell.1) };
+        let name = boxes_name(&work.cell.1);
         ui.horizontal(|ui| {
             ui.set_row_height(44.0);
             let label = ui.label(egui::RichText::new(&name).font(look.bold(20.0)).color(look.on_dark));
@@ -1046,10 +1060,19 @@ impl App {
             Tools::More => {
                 let can_go_back = self.desk.work.as_ref().is_some_and(|work| work.before.is_some());
                 let mut choices = vec!["Find some words", "Mark everything", "Show it in its usual size", "Where am I?"];
+                const SPELLING: &str = "Check spelling";
+                const BACK: &str = "Put it back as it was when I opened it";
+                if sort == Sort::Slides {
+                    choices.push(SPELLING);
+                }
                 if can_go_back {
-                    choices.push("Put it back as it was when I opened it");
+                    choices.push(BACK);
                 }
                 match Self::picked(ui, &look, "What would you like to do?", &choices) {
+                    Some(pick) if choices[pick] == SPELLING => {
+                        self.start_spelling();
+                        self.open_sheet(Sheet::Work(Tools::Spelling));
+                    }
                     Some(0) => self.open_sheet(Sheet::Work(Tools::Find)),
                     Some(1) => {
                         self.desk.run(Act::MarkAll);
@@ -1233,6 +1256,11 @@ mod tests {
     #[test]
     fn columns_are_named_as_everybody_knows_them() {
         assert_eq!([0, 25, 26, 51, 52, 701, 702].map(column_name), ["A", "Z", "AA", "AZ", "BA", "ZZ", "AAA"]);
+    }
+
+    #[test]
+    fn marked_boxes_are_called_what_people_call_them() {
+        assert_eq!(["B7", "A1:C3", "B1:B1048576", "A2:XFD4"].map(boxes_name), ["Box B7", "Boxes A1:C3", "Column B", "Rows 2 to 4"]);
     }
 
     #[test]
