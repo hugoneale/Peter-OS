@@ -87,11 +87,11 @@ class Computer:
                 since = time.time()
                 print(f"last heard from {time.time() - self.heard:.0f} seconds ago", flush=True)
                 self.picture("waiting")
-                if stuck_after and time.time() - self.heard > stuck_after:
-                    # Now and then a machine inside a machine stops at its first picture.
-                    print("it is stuck while starting, so it is switched off and on", flush=True)
-                    self.heard = time.time()
-                    self.told("system_reset")
+            if stuck_after and time.time() - self.heard > stuck_after:
+                # Now and then a machine inside a machine stops at its first picture.
+                print("it is stuck while starting, so it is switched off and on", flush=True)
+                self.heard = time.time()
+                self.told("system_reset")
             if self.asks.empty() and not self.order:
                 self.asks.put("'here'")
             try:
@@ -146,13 +146,13 @@ class Computer:
     def hold(self, name, down):
         self.told("input-send-event", events=[{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}])
 
-    def restart(self, seconds=600):
+    def restart(self, seconds=1200):
         before = self.ask("(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.Ticks")
         self.ask("shutdown /r /f /t 3")
         end = time.time() + seconds
         while time.time() < end:
             time.sleep(8)
-            self.wait_until_on(seconds, 170)
+            self.wait_until_on(seconds, 110)
             if self.ask("(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.Ticks") != before:
                 return
         sys.exit("the computer did not restart")

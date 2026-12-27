@@ -28,7 +28,6 @@ function Mine { Get-CimInstance Win32_Process | ? { $_.SessionId -ne 0 } }
 function Screens { ,@(Mine | ? { $_.CommandLine -match '--screen' }) }
 function Watchers { ,@(Mine | ? { $_.CommandLine -match '--guarded' }) }
 function Guards { ,@(Mine | ? { $_.CommandLine -match '--instead-of-windows' }) }
-function Kill($those) { $those | % { Stop-Process -Id $_.ProcessId -Force } }
 function Desktop { @(Mine | ? { $_.Name -eq 'explorer.exe' }).Count -gt 0 }
 function Shell { "$((Get-ItemProperty $wl -ErrorAction SilentlyContinue).Shell)" }
 """
@@ -56,6 +55,16 @@ def check(what, script, seconds=90):
         print(ask("Shell; Mine | % { \"$($_.Name)[$($_.ProcessId)<$($_.ParentProcessId)] $($_.CommandLine)\" }; Get-Content (Get-ChildItem \"$data\\logs\" -File | sort LastWriteTime | select -Last 1).FullName -Tail 25"), flush=True)
 
 
+def stop(which):
+    """Stops these with a fault, and makes sure that it really happened. The guard
+    goes first, as it would open the others again."""
+    gone = ask(f"$those = @({which}) | % {{ $_ }} | sort {{ $_.CommandLine -notmatch '--instead' }}; $those | % {{ Stop-Process -Id $_.ProcessId -Force }}; sleep 1; \"$(@($those).Count) $(@($those | ? {{ Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }}).Count)\"")
+    if gone.startswith("0 ") or not gone.endswith(" 0"):
+        failed.append(f"stopping {which}: {gone}")
+        print("FAILED  to stop", which, gone, flush=True)
+
+
+ALL = "Mine | ? { $_.Name -like 'CompanionDesktop*' }"
 COMPANION = "(Screens).Count -eq 1 -and (Watchers).Count -eq 1 -and (Guards).Count -eq 1 -and -not (Desktop)"
 INSTEAD = "(Shell) -match 'CompanionDesktop.exe'"
 NORMAL = "(Desktop) -and (Screens).Count -eq 0"
@@ -97,20 +106,20 @@ ask("Mine | ? { $_.Name -like 'old*' } | % { Stop-Process -Id $_.ProcessId -Forc
 choose()
 
 # Faults while it is open.
-ask("Kill (Screens)")
+stop("Screens")
 time.sleep(3)
 check("a screen that stops is opened again", COMPANION)
 for turn in ("once", "twice"):
     time.sleep(12)
-    ask("Kill (Watchers)")
+    stop("Watchers")
     time.sleep(12)
     check(f"a watcher that stops {turn} is opened again, with one screen", COMPANION)
 time.sleep(12)
-ask("Kill (Watchers)")
+stop("Watchers")
 check("the third time, the normal desktop comes", NORMAL)
 check("and it stays for good", "-not (Shell)")
 choose()
-ask("$all = Mine | ? { $_.Name -like 'CompanionDesktop*' }; Kill ($all | sort { $_.CommandLine -notmatch '--instead' })")
+stop(ALL)
 time.sleep(5)
 c.picture("everything stopped at the same moment")
 c.restart()
@@ -130,7 +139,7 @@ check("Companion is in front of them", COMPANION)
 # The keys.
 time.sleep(10)
 ask("Get-CimInstance Win32_SoundDevice | select -Expand Name; $data")
-for key in ("volumedown", "volumeup", "volumemute"):
+for key in ("volumedown", "volumeup", "audiomute"):
     c.key(key)
     time.sleep(3)
     c.picture(f"after {key}")
@@ -194,18 +203,20 @@ check("the new version opens by itself", COMPANION, 180)
 check("and it is still chosen", INSTEAD)
 
 # Files that are missing or spoiled.
-GONE = "Kill (Mine | ? { $_.Name -like 'CompanionDesktop*' } | sort { $_.CommandLine -notmatch '--instead' }); sleep 2; "
-ask(GONE + "Remove-Item $folder -Recurse -Force; Test-Path $exe")
+stop(ALL)
+ask("sleep 2; " + "Remove-Item $folder -Recurse -Force; Test-Path $exe")
 for turn in ("first", "second"):
     c.restart()
     check(f"with the program gone, the normal desktop comes the {turn} time", "Desktop", 120)
 choose()
-ask(GONE + "[IO.File]::WriteAllText($exe, 'not a program ' * 9999)")
+stop(ALL)
+ask("sleep 2; " + "[IO.File]::WriteAllText($exe, 'not a program ' * 9999)")
 c.restart()
 check("with a spoiled program, the normal desktop comes", "Desktop", 120)
 ask("Remove-Item $exe -Force")
 choose()
-ask(GONE + "[IO.File]::WriteAllBytes($exe, [IO.File]::ReadAllBytes($exe)[0..200000])")
+stop(ALL)
+ask("sleep 2; " + "[IO.File]::WriteAllBytes($exe, [IO.File]::ReadAllBytes($exe)[0..200000])")
 c.restart()
 check("with half a program, the normal desktop comes", "Desktop", 120)
 ask("Remove-Item $exe -Force")
@@ -213,7 +224,7 @@ choose()
 
 # A program that can never stay open.
 for _ in range(4):
-    ask("Kill (Screens)")
+    stop("Screens")
     time.sleep(6)
 check("after four faults, the normal desktop comes", "Desktop", 120)
 check("and it stays", "-not (Shell)")
