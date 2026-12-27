@@ -4,6 +4,7 @@ use crate::{
     editor::Editor,
     pack::{Pack, Trouble},
     sheet::Sheets,
+    slides::Slides,
     words::Words,
 };
 use companion_core::office::Sort;
@@ -16,12 +17,16 @@ pub fn open(bytes: &[u8], _: &Path) -> Result<(Box<dyn Editor>, Sort), Trouble> 
     if main.starts_with("xl/") || pack.has("xl/workbook.xml") {
         return Ok((Box::new(Sheets::from_pack(pack)?), Sort::Sheet));
     }
+    if main.starts_with("ppt/") || pack.has("ppt/presentation.xml") {
+        return Ok((Box::new(Slides::from_pack(pack)?), Sort::Slides));
+    }
     Ok((Box::new(Words::from_pack(pack)?), Sort::Words))
 }
 
 pub fn new(sort: Sort) -> Box<dyn Editor> {
     match sort {
         Sort::Sheet => Box::new(Sheets::new()),
-        _ => Box::new(Words::new()),
+        Sort::Slides => Box::new(Slides::new()),
+        Sort::Words => Box::new(Words::new()),
     }
 }

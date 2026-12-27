@@ -162,7 +162,8 @@ pub fn draw(canvas: &mut dyn Canvas, area: Area, root: &Element, theme: &Theme, 
     for (from, to) in [((x, y), (x + w, y)), ((x, y + h), (x + w, y + h)), ((x, y), (x, y + h)), ((x + w, y), (x + w, y + h))] {
         canvas.line(from, to, 0.6, GREY, None);
     }
-    let size = (w / 38.0).clamp(6.0, 14.0);
+    let said = root.child("c:txPr").and_then(|says| says.find("a:defRPr")).and_then(|says| says.number("sz")).map(|size| (size / 100.0).clamp(6.0, w / 20.0));
+    let size = said.unwrap_or((w / 34.0).clamp(6.0, 18.0));
     let look = Look { size, colour: [70, 70, 70], ..Look::default() };
     let (mut top, mut bottom) = (y + size * 0.6, y + h - size * 0.6);
     let (left, mut right) = (x + size * 0.8, x + w - size * 0.8);
@@ -312,7 +313,7 @@ fn axes(canvas: &mut dyn Canvas, [mut left, top, mut right, mut bottom]: [f64; 4
         high = low + 1.0;
     }
     let step = steps(low, high, if on_side { (right - left) / (size * 5.0) } else { (bottom - top) / (size * 2.4) });
-    let (low, high) = (limit("c:min").unwrap_or((low / step - 1e-9).floor() * step), limit("c:max").unwrap_or_else(|| ((high * if whole { 1.0 } else { 1.02 }) / step - 1e-9).ceil() * step));
+    let (low, high) = (limit("c:min").unwrap_or((low / step + 1e-9).floor() * step), limit("c:max").unwrap_or_else(|| ((high * if whole { 1.0 } else { 1.02 }) / step - 1e-9).ceil() * step));
     let high = if high <= low { low + step } else { high };
     let ticks: Vec<f64> = (0..=((high - low) / step + 1e-6).min(50.0) as usize).map(|at| low + at as f64 * step).collect();
     let said = |value: f64| if whole { format!("{value:.0}%") } else { numbers::written((value / step).round() * step, format, false).0 };

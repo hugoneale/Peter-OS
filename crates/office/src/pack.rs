@@ -101,6 +101,11 @@ impl Pack {
         self.places = self.parts.iter().enumerate().map(|(place, (name, _))| (name.to_lowercase(), place)).collect();
     }
 
+    /// The names of all the parts that start like this.
+    pub fn names(&self, start: &str) -> Vec<String> {
+        self.parts.iter().map(|(name, _)| name).filter(|name| name.starts_with(start)).cloned().collect()
+    }
+
     pub fn part(&self, name: &str) -> Option<&[u8]> {
         self.places.get(&name.to_lowercase()).map(|place| self.parts[*place].1.as_slice())
     }

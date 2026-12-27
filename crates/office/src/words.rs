@@ -4,10 +4,10 @@ use crate::{
     canvas::{Area, Canvas, Colour, Paper, Picture, Screen, WHITE},
     docx::{self, Book},
     editor::{Editor, Told},
-    flow::{self, Known, Laid, Line, Room, Rooms},
+    flow::{self, Known, Laid, Room, Rooms},
     pack::{Pack, Trouble},
     story::{self, Block, Cell, Change, Para, Path, Pen, Place, Story, Table, TableRow},
-    text::{Align, Edge, LINE, Letter, Look, PAGE, Style, THING, Thing},
+    text::{Align, Edge, Letter, Look, Style, THING, Thing},
     xml::{Element, Node},
 };
 use companion_core::office::{Act, List, Move, Now, Side, Writing};
@@ -313,100 +313,6 @@ impl Words {
         self.before.push((self.story.clone(), self.pen.head.clone()));
         if self.before.len() > 300 {
             self.before.remove(0);
-        }
-    }
-
-    fn line_of(&self, place: &Place) -> Option<&Line> {
-        let mut last = None;
-        for line in self.laid.lines.iter().filter(|line| *line.path == place.path) {
-            if place.at < line.row().to {
-                return Some(line);
-            }
-            last = Some(line);
-        }
-        last
-    }
-
-    fn place_at(&self, x: f64, y: f64) -> Option<Place> {
-        // The line at this height, and of those the one that is nearest across.
-        let away = |line: &&Line| {
-            let row = line.row();
-            let down = if y < line.y { line.y - y } else { (y - line.y - row.height).max(0.0) };
-            let (from, to) = (line.x + row.x, line.x + row.at(row.to));
-            let across = if x < from { from - x } else { (x - to).max(0.0) };
-            // Boxes of a table that are side by side are told apart by where they are across.
-            (down * 1000.0 + across * if line.path.len() > 1 { 10.0 } else { 0.01 }) as i64
-        };
-        let line = self.laid.lines.iter().min_by_key(away)?;
-        let para = story::para(&self.story, &line.path)?;
-        Some(Place { path: line.path.as_ref().clone(), at: line.row().nearest(x - line.x, &para.letters) })
-    }
-
-    fn cursor_area(&self, place: &Place) -> Option<Area> {
-        let line = self.line_of(place)?;
-        let row = line.row();
-        Some([line.x + row.at(place.at), line.y, 0.0, row.height])
-    }
-
-    fn to_line(&self, down: bool, far: f64) -> Option<Place> {
-        let here = self.cursor_area(&self.pen.head)?;
-        let x = self.across.unwrap_or(here[0]);
-        let line = self.line_of(&self.pen.head)?;
-        // The next line that is above or below, and under the same place.
-        let in_table = line.path.len();
-        let other = self
-            .laid
-            .lines
-            .iter()
-            .filter(|other| if down { other.y >= here[1] + here[3] - 1.0 + far } else { other.y + other.row().height <= here[1] + 1.0 - far })
-            .min_by_key(|other| {
-                let gap = if down { other.y - here[1] } else { here[1] - other.y };
-                let row = other.row();
-                let across = if x < other.x + row.x { other.x + row.x - x } else { (x - other.x - row.at(row.to)).max(0.0) };
-                (gap as i64) * 4 + if other.path.len() > 1 || in_table > 1 { across as i64 * 4 } else { 0 }
-            })?;
-        let para = story::para(&self.story, &other.path)?;
-        Some(Place { path: other.path.as_ref().clone(), at: other.row().nearest(x - other.x, &para.letters) })
-    }
-
-    fn move_by(&mut self, to: Move, marking: bool) {
-        self.typing = false;
-        let here = self.pen.head.clone();
-        let story = &self.story;
-        let marked = self.pen.marked().filter(|_| !marking);
-        let next = match to {
-            Move::Left => marked.map(|(from, _)| from).or_else(|| story::left(story, &here)),
-            Move::Right => marked.map(|(_, to)| to).or_else(|| story::right(story, &here)),
-            Move::WordLeft => story::word_left(story, &here),
-            Move::WordRight => story::word_right(story, &here),
-            Move::Up | Move::Down | Move::PageUp | Move::PageDown => {
-                let down = matches!(to, Move::Down | Move::PageDown);
-                let far = if matches!(to, Move::PageUp | Move::PageDown) { 420.0 } else { 0.0 };
-                self.across = self.across.or_else(|| self.cursor_area(&here).map(|area| area[0]));
-                let place = self.to_line(down, far).or_else(|| (far > 0.0).then(|| if down { story::last(story) } else { story::first(story) }));
-                if let Some(place) = place {
-                    self.pen.go(place, marking);
-                }
-                return;
-            }
-            Move::LineStart => self.line_of(&here).map(|line| Place { path: here.path.clone(), at: line.row().from }),
-            Move::LineEnd => self.line_of(&here).map(|line| {
-                let row = line.row();
-                let hangs = row.to > row.from && (line.index + 1 < line.rows.len() || story::para(story, &here.path).is_some_and(|para| matches!(para.letters[row.to - 1].c, LINE | PAGE)));
-                Place { path: here.path.clone(), at: row.to - usize::from(hangs) }
-            }),
-            Move::Start => Some(story::first(story)),
-            Move::End => Some(story::last(story)),
-            Move::ParaUp | Move::ParaDown => {
-                let paths = story::paths(story);
-                let index = paths.iter().position(|path| *path == here.path).unwrap_or(0);
-                let to = if to == Move::ParaDown { Some(index + 1) } else if here.at > 0 { Some(index) } else { index.checked_sub(1) };
-                to.and_then(|to| paths.get(to)).map(|path| Place { path: path.clone(), at: 0 })
-            }
-        };
-        self.across = None;
-        if let Some(next) = next {
-            self.pen.go(next, marking);
         }
     }
 
@@ -724,7 +630,7 @@ impl Words {
 
     fn add_table(&mut self, across: usize, down: usize) {
         self.pen.remove_marked(&mut self.story);
-        let Some(line) = self.line_of(&self.pen.head) else { return };
+        let Some(line) = self.laid.line_of(&self.pen.head) else { return };
         let page = &self.pages[line.page.min(self.pages.len() - 1)];
         let section = &self.sections[page.section];
         let inner = section.wide - section.margins[0] - section.margins[2];
@@ -765,7 +671,7 @@ impl Words {
         let Some(picture) = Picture::read(bytes) else { return false };
         self.keep(false);
         let (w, h) = (f64::from(picture.size().0), f64::from(picture.size().1));
-        let page = self.line_of(&self.pen.head).map_or(0, |line| line.page).min(self.pages.len() - 1);
+        let page = self.laid.line_of(&self.pen.head).map_or(0, |line| line.page).min(self.pages.len() - 1);
         let section = &self.sections[self.pages[page].section];
         let room = if self.pen.head.path.len() > 1 { (160.0, 160.0) } else { (section.wide - section.margins[0] - section.margins[2], (section.tall - section.margins[1] - section.margins[3]) * 0.6) };
         // As large as it was meant to be, but never larger than the page.
@@ -795,7 +701,7 @@ impl Words {
 
     fn picture_size(&mut self, by: f64) {
         let Some((place, size)) = self.marked_picture() else { return };
-        let page = self.line_of(&place).map_or(0, |line| line.page).min(self.pages.len() - 1);
+        let page = self.laid.line_of(&place).map_or(0, |line| line.page).min(self.pages.len() - 1);
         let section = &self.sections[self.pages[page].section];
         let most = ((section.wide - section.margins[0] - section.margins[2]) / size.0).min((section.tall - section.margins[1] - section.margins[3]) / size.1);
         let by = by.min(most).max(24.0 / size.0.max(size.1));
@@ -881,35 +787,23 @@ impl Editor for Words {
     fn press(&mut self, x: f64, y: f64, count: i32, shift: bool) {
         self.typing = false;
         self.across = None;
-        let Some(place) = self.place_at(x, y) else { return };
+        let Some(place) = self.laid.place_at(&self.story, x, y) else { return };
         // A picture is chosen by pressing on it.
         if count == 1 && !shift && let Some(para) = story::para(&self.story, &place.path) {
             for at in [place.at, place.at.wrapping_sub(1)] {
                 let is_picture = para.letters.get(at).is_some_and(|letter| matches!(letter.style.thing, Some(Thing::Picture { .. })));
-                let (Some(from), Some(size)) = (self.cursor_area(&Place { at, ..place.clone() }).filter(|_| is_picture), para.letters.get(at).map(crate::text::width)) else { continue };
+                let (Some(from), Some(size)) = (self.laid.cursor_area(&Place { at, ..place.clone() }).filter(|_| is_picture), para.letters.get(at).map(crate::text::width)) else { continue };
                 if (from[0]..from[0] + size).contains(&x) {
                     self.pen = Pen { tail: Place { at, ..place.clone() }, head: Place { at: at + 1, ..place }, next: None };
                     return;
                 }
             }
         }
-        match count {
-            2 => {
-                if let Some(para) = story::para(&self.story, &place.path) {
-                    let (from, to) = story::word_at(para, place.at);
-                    self.pen = Pen { tail: Place { at: from, ..place.clone() }, head: Place { at: to, ..place }, next: None };
-                }
-            }
-            3.. => {
-                let end = story::para(&self.story, &place.path).map_or(0, |para| para.letters.len());
-                self.pen = Pen { tail: Place { at: 0, ..place.clone() }, head: Place { at: end, ..place }, next: None };
-            }
-            _ => self.pen.go(place, shift),
-        }
+        self.pen.press(&self.story, place, count, shift);
     }
 
     fn drag(&mut self, x: f64, y: f64) {
-        if let Some(place) = self.place_at(x, y) {
+        if let Some(place) = self.laid.place_at(&self.story, x, y) {
             self.pen.go(place, true);
         }
     }
@@ -919,7 +813,7 @@ impl Editor for Words {
     }
 
     fn link_at(&self, x: f64, y: f64) -> Option<String> {
-        let place = self.place_at(x, y)?;
+        let place = self.laid.place_at(&self.story, x, y)?;
         let letter = story::para(&self.story, &place.path)?.letters.get(place.at)?;
         let link = letter.style.inside.as_ref()?;
         let id = if link.name == "w:hyperlink" { link.attr("r:id") } else { link.find("w:hyperlink").and_then(|link| link.attr("r:id")) }?;
@@ -927,7 +821,8 @@ impl Editor for Words {
     }
 
     fn go(&mut self, to: Move, marking: bool) {
-        self.move_by(to, marking);
+        self.typing = false;
+        self.laid.step(&self.story, &mut self.pen, &mut self.across, to, marking);
     }
 
     fn type_in(&mut self, text: &str) {
@@ -1073,26 +968,7 @@ impl Editor for Words {
 
     fn put_right(&mut self, wrong: &str, right: &str) {
         self.keep(false);
-        let mut stay = self.pen.head.clone();
-        let mut pen = Pen::at(story::first(&self.story));
-        let mut last = None;
-        while pen.find(&self.story, wrong, true) {
-            // The search starts again from the top, and then it is finished.
-            if last.as_ref().is_some_and(|last| pen.tail <= *last) {
-                break;
-            }
-            let same: String = story::para(&self.story, &pen.tail.path).map(|para| para.letters[pen.tail.at..pen.head.at].iter().map(|letter| letter.c).collect()).unwrap_or_default();
-            if same == wrong {
-                let (from, to) = (pen.tail.at, pen.head.at);
-                pen.type_in(&mut self.story, right);
-                // The person carries on writing where they were.
-                if stay.path == pen.head.path && stay.at > from {
-                    stay.at = if stay.at >= to { stay.at + pen.head.at - to } else { pen.head.at };
-                }
-            }
-            last = Some(Place { at: pen.head.at.max(1) - 1, ..pen.head.clone() });
-        }
-        self.pen = Pen::at(stay);
+        self.pen.put_right(&mut self.story, wrong, right);
         self.set_out();
     }
 
@@ -1101,26 +977,15 @@ impl Editor for Words {
         let picture = self.marked_picture();
         let mut places = Vec::new();
         if picture.is_none() && marked.is_some() {
-            let parts: HashMap<Path, (usize, usize)> = self.pen.parts(&self.story).into_iter().map(|(path, from, to)| (path, (from, to))).collect();
-            for line in &self.laid.lines {
-                let (Some((from, to)), row) = (parts.get(line.path.as_ref()), line.row()) else { continue };
-                if *from <= row.to && *to >= row.from && (from < to || parts.len() > 1) {
-                    let (left, right) = (row.at((*from).max(row.from)), row.at((*to).min(row.to)));
-                    // The end of a paragraph shows as a small mark.
-                    let wide = (right - left).max(if parts.len() > 1 { 4.0 } else { 0.0 });
-                    if wide > 0.0 {
-                        places.push([line.x + left, line.y, wide, row.height]);
-                    }
-                }
-            }
+            places = self.laid.marked(&self.story, &self.pen);
         }
-        let object = picture.as_ref().and_then(|(place, size)| self.cursor_area(place).map(|area| [area[0], area[1] + area[3] - size.1, size.0, size.1]));
+        let object = picture.as_ref().and_then(|(place, size)| self.laid.cursor_area(place).map(|area| [area[0], area[1] + area[3] - size.1, size.0, size.1]));
         let look: Look = self.pen.look(&self.story);
         let shape = story::para(&self.story, &self.pen.head.path).map(|para| para.shape.clone()).unwrap_or_default();
         let (line, at) = self.row_text().unwrap_or_default();
-        let page = self.line_of(&self.pen.head).map_or(0, |line| line.page);
+        let page = self.laid.line_of(&self.pen.head).map_or(0, |line| line.page);
         Told {
-            cursor: self.cursor_area(&self.pen.head).filter(|_| object.is_none()),
+            cursor: self.laid.cursor_area(&self.pen.head).filter(|_| object.is_none()),
             marked: places,
             object,
             line: line.replace(THING, " "),

@@ -56,6 +56,10 @@ pub trait Editor {
     fn put_right(&mut self, wrong: &str, right: &str);
 
     fn told(&self) -> Told;
+    /// Where this is, in words, when there is more to say than the line with the cursor.
+    fn whereabouts(&self) -> String {
+        String::new()
+    }
     /// What is marked, in words.
     fn marked_words(&self) -> String;
     /// All that it says.

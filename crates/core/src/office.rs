@@ -98,7 +98,7 @@ pub enum Act {
     Layout(Layout),
     CopySlide,
     TakeSlide,
-    /// Puts the slide that is shown at another place.
+    /// Moves the slide that is shown: -1 is one nearer to the start.
     MoveSlide(i32),
     /// A new box of words on a slide.
     NewBox,

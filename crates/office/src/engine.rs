@@ -180,14 +180,18 @@ impl Engine {
             Command::Picture(path) => {
                 modified = std::fs::read(path).is_ok_and(|bytes| editor.picture(&bytes));
                 if !modified {
-                    tell(&Event::NoPicture);
+                    return tell(&Event::NoPicture);
                 }
+                let told = editor.told();
+                say = if told.spoken.is_empty() { "The picture is put in".into() } else { told.spoken };
             }
             Command::Copy => return tell(&Event::Copied(editor.copied())),
             Command::Do(act) => {
                 editor.act(&act);
                 modified = !matches!(act, Act::MarkAll | Act::PickRow(_) | Act::PickColumn(_) | Act::GoTo(_) | Act::Next(_));
-                say = done(&act, &editor.told());
+                let told = editor.told();
+                // When something could not be done on a slide, it says why.
+                say = if sort == Sort::Slides && !told.spoken.is_empty() { told.spoken } else { done(&act, &told) };
             }
             Command::Part(part) => {
                 editor.show_part(part.max(0) as usize);
@@ -207,7 +211,8 @@ impl Engine {
             Command::Where => {
                 let marked = editor.marked_words();
                 let told = editor.told();
-                say = if marked.trim().is_empty() { place(&told, sort) } else { format!("Marked: {marked}") };
+                let here = editor.whereabouts();
+                say = if marked.trim().is_empty() { if here.is_empty() { place(&told, sort) } else { here } } else { format!("Marked: {marked}") };
                 if sort == Sort::Words {
                     say = format!("{say}. Page {} of {}.", told.page.0, told.page.1);
                 }
@@ -320,12 +325,13 @@ fn press_key(editor: &mut dyn Editor, sort: Sort, key: &Key, before: &Told) -> O
         "Return" => {
             editor.enter(key.shift);
             let told = editor.told();
-            return Some((true, if sort == Sort::Sheet { told.spoken } else { "New line".into() }));
+            return Some((true, if sort == Sort::Sheet || !told.spoken.is_empty() { told.spoken } else { "New line".into() }));
         }
         "BackSpace" | "Delete" => {
             let gone = taken(before, key.name == "BackSpace", key.ctrl);
             editor.erase(key.name == "BackSpace", key.ctrl);
-            return Some((true, gone));
+            let said = editor.told().spoken;
+            return Some((true, if sort == Sort::Sheet || said.is_empty() { gone } else { said }));
         }
         "Tab" => {
             let changed = editor.tab(key.shift);
@@ -341,6 +347,10 @@ fn press_key(editor: &mut dyn Editor, sort: Sort, key: &Key, before: &Told) -> O
     let was = if key.shift { editor.marked_words() } else { String::new() };
     editor.go(to, key.shift);
     let told = editor.told();
+    // An arrow key moves what is chosen on a slide.
+    if sort == Sort::Slides && (before.object.is_some() || !told.spoken.is_empty()) {
+        return Some((before.object.is_some() && before.object != told.object && before.page == told.page, told.spoken));
+    }
     if key.shift && sort != Sort::Sheet {
         let now = editor.marked_words();
         // Only what is new, so that a long part is not read again each time.

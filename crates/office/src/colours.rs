@@ -63,6 +63,12 @@ pub fn mixed(from: Colour, to: Colour, part: f64) -> Colour {
     std::array::from_fn(|at| (f64::from(from[at]) + (f64::from(to[at]) - f64::from(from[at])) * part.clamp(0.0, 1.0)).round() as u8)
 }
 
+/// Mixed as light is, which is how tints and shades are meant.
+pub fn lit(from: Colour, to: Colour, part: f64) -> Colour {
+    let light = |side: u8| (f64::from(side) / 255.0).powf(2.2);
+    std::array::from_fn(|at| ((light(from[at]) + (light(to[at]) - light(from[at])) * part.clamp(0.0, 1.0)).powf(1.0 / 2.2) * 255.0).round() as u8)
+}
+
 impl Theme {
     pub fn read(theme: Option<&Element>) -> Self {
         let mut own = Self { colours: ORDER.iter().zip(USUAL).map(|(name, colour)| ((*name).to_owned(), colour)).collect(), ..Self::default() };
@@ -158,8 +164,8 @@ impl Theme {
                 "a:lumMod" => colour = from_hsl([turn, strong, light * by]),
                 "a:lumOff" => colour = from_hsl([turn, strong, light + by]),
                 "a:satMod" => colour = from_hsl([turn, strong * by, light]),
-                "a:shade" => colour = mixed(BLACK, colour, by.powf(0.6)),
-                "a:tint" => colour = mixed(WHITE, colour, by),
+                "a:shade" => colour = lit(BLACK, colour, by),
+                "a:tint" => colour = lit(WHITE, colour, by),
                 "a:alpha" => shows = by,
                 _ => {}
             }
