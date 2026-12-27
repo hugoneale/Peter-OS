@@ -1631,12 +1631,31 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
         app.player.whole = true;
         app.player.moved = std::time::Instant::now();
     })));
-    for tool in [crate::pages::touch::Tool::Light, crate::pages::touch::Tool::Cut, crate::pages::touch::Tool::Words] {
+    for tool in crate::pages::touch::Tool::PLAIN.into_iter().chain(crate::pages::touch::Tool::MORE) {
         all.push((format!("Change-{tool:?}"), Box::new(move |app, ctx| {
             app.go(Page::Photos, ctx);
-            let path = app.folders.pictures.clone().unwrap().join("Garden.png");
+            // Another picture can be looked at instead.
+            let path = std::env::var("PICTURE").map_or_else(|_| app.folders.pictures.clone().unwrap().join("Garden.png"), Into::into);
             app.touch_up(path, ctx);
-            app.touch.as_mut().unwrap().tool = tool;
+            let touch = app.touch.as_mut().unwrap();
+            (touch.tool, touch.more) = (tool, crate::pages::touch::Tool::MORE.contains(&tool));
+            // With as many controls as each tool can show.
+            touch.changes.look = 4;
+            touch.changes.better = 100;
+            touch.changes.deep.behind.how = companion_picture::How::Blur;
+            for at in [(0.3, 0.4), (0.7, 0.4)] {
+                touch.changes.lamps.push(companion_picture::Lamp { at, bright: 50, wide: 30, glow: companion_picture::Glow::Gold, on: true });
+            }
+            touch.changes.lines.push(companion_picture::Line { mark: companion_picture::Mark::Arrow, colour: [214, 30, 38], width: 0.014, spots: vec![(0.3, 0.3), (0.5, 0.5)] });
+        })));
+    }
+    for sheet in [Sheet::PhotoMore, Sheet::AboutPhoto] {
+        all.push((format!("Sheet-{sheet:?}"), Box::new(move |app, ctx| {
+            app.touch = None;
+            app.go(Page::Photos, ctx);
+            let path = app.folders.pictures.clone().unwrap().join("Garden.png");
+            app.photos.open_one(&path);
+            app.open_sheet(sheet);
         })));
     }
     for view in [crate::pages::photos::View::Folders, crate::pages::photos::View::Years] {
@@ -1913,7 +1932,14 @@ fn pictures_at_every_size() {
                 std::thread::sleep(Duration::from_millis(100));
                 harness.run_steps(1);
             }
-            if name.starts_with("Change-") || name.contains("picture") {
+            for _ in 0..200 {
+                if !name.starts_with("Change-") || harness.state().touch.as_ref().is_none_or(crate::pages::touch::Touch::is_shown) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+                harness.run_steps(1);
+            }
+            if name.contains("picture") {
                 std::thread::sleep(Duration::from_millis(700));
                 harness.run_steps(4);
                 std::thread::sleep(Duration::from_millis(400));
@@ -2850,14 +2876,14 @@ fn a_picture_is_changed_and_saved_beside_the_first() {
     press(&mut h, "Pictures");
     let ctx = h.ctx.clone();
     h.state_mut().touch_up(folder.join("Garden.png"), &ctx);
-    h.run_steps(3);
+    wait(&mut h, &|app| app.touch.as_ref().unwrap().small.is_some());
     press(&mut h, "Save the new picture");
     assert_eq!(h.state().caption(), "Nothing has been changed yet.");
     press(&mut h, "Brighter");
     press(&mut h, "Darker");
     press(&mut h, "Make it better for me");
     press(&mut h, "Undo");
-    assert!(!h.state().touch.as_ref().unwrap().changes.better);
+    assert_eq!(h.state().touch.as_ref().unwrap().changes.better, 0);
     h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "Turn").click();
     h.run_steps(3);
     press(&mut h, "Turn right");
@@ -2875,6 +2901,177 @@ fn a_picture_is_changed_and_saved_beside_the_first() {
     let new = image::open(folder.join("Garden (changed).png")).unwrap();
     assert_eq!((new.width(), new.height()), (400, 480));
     assert_eq!(fs::read(folder.join("Garden.png")).unwrap(), before);
+}
+
+/// Goes to something by its name, as the Tab key would.
+fn focus(h: &mut Harness<'_, App>, role: egui::accesskit::Role, label: &str) {
+    h.get_by_role_and_label(role, label).focus();
+    h.run_steps(2);
+}
+
+#[test]
+fn a_picture_is_changed_with_the_keyboard_alone() {
+    use egui::{Key, accesskit::Role};
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    press(&mut h, "Pictures");
+    let ctx = h.ctx.clone();
+    h.state_mut().touch_up(computer.dir.path().join("Pictures/Garden.png"), &ctx);
+    let drawn = |h: &mut Harness<'_, App>| {
+        for _ in 0..100 {
+            h.run_steps(1);
+            if h.state().touch.as_ref().unwrap().small.is_some() && h.query_by_role(Role::Image).is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        h.run_steps(3);
+    };
+    drawn(&mut h);
+    fn changes(h: &Harness<'_, App>) -> companion_picture::Changes {
+        h.state().touch.as_ref().unwrap().changes.clone()
+    }
+    assert!(h.query_by_role_and_label(Role::RadioButton, "Light").is_none(), "only a few tools at first");
+    press(&mut h, "More tools");
+    h.get_by_role_and_label(Role::RadioButton, "Light").click();
+    h.run_steps(3);
+    // Small steps with the arrow keys are one thing to undo, and are said in words.
+    focus(&mut h, Role::Slider, "Exposure");
+    for _ in 0..3 {
+        h.key_press(Key::ArrowRight);
+        h.run_steps(2);
+    }
+    h.key_press(Key::PageUp);
+    h.run_steps(2);
+    assert_eq!((changes(&h).exposure, h.state().caption()), (13, "Exposure 13"));
+    // What the Tab key reaches is brought into sight.
+    focus(&mut h, Role::Slider, "Dark edges");
+    h.run_steps(20);
+    let bar = h.get_by_label_contains("Companion:").rect();
+    let edges = h.get_by_role_and_label(Role::Slider, "Dark edges").rect();
+    assert!(edges.bottom() <= bar.top() + 1.0, "{edges:?} {bar:?}");
+    press(&mut h, "Less contrast");
+    assert_eq!((changes(&h).contrast, h.state().caption()), (-10, "Contrast minus 10"));
+    press(&mut h, "Undo");
+    press(&mut h, "Undo");
+    assert_eq!(changes(&h), companion_picture::Changes::default());
+    press(&mut h, "Redo");
+    assert_eq!(changes(&h).exposure, 13);
+
+    h.get_by_role_and_label(Role::RadioButton, "Draw").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::RadioButton, "Arrow").click();
+    h.run_steps(3);
+    let on_picture = "Garden: press on the picture";
+    focus(&mut h, Role::Button, on_picture);
+    let keys = |h: &mut Harness<'_, App>, key: Key, times: usize| {
+        for _ in 0..times {
+            h.key_press(key);
+            h.run_steps(2);
+        }
+    };
+    keys(&mut h, Key::ArrowLeft, 10);
+    assert_eq!(h.state().caption(), "The cross is half way down, left.");
+    keys(&mut h, Key::Enter, 1);
+    keys(&mut h, Key::ArrowRight, 20);
+    keys(&mut h, Key::Enter, 1);
+    let line = &changes(&h).lines[0];
+    assert!(line.mark == companion_picture::Mark::Arrow && (line.spots[0].0 - 0.3).abs() < 0.01 && (line.spots.last().unwrap().0 - 0.7).abs() < 0.01, "{line:?}");
+    assert_eq!(h.state().caption(), "Arrow drawn, half way down, right.");
+
+    h.get_by_role_and_label(Role::RadioButton, "Mend").click();
+    h.run_steps(3);
+    focus(&mut h, Role::Button, on_picture);
+    keys(&mut h, Key::Space, 1);
+    keys(&mut h, Key::ArrowUp, 3);
+    keys(&mut h, Key::Space, 1);
+    assert_eq!(changes(&h).deep.gone.len(), 1, "{}", h.state().caption());
+    assert!(h.state().caption().starts_with("Rubbed out"), "{}", h.state().caption());
+}
+
+#[test]
+fn a_picture_is_brushed_and_cut_with_the_pointer() {
+    use egui::accesskit::Role;
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    press(&mut h, "Pictures");
+    let ctx = h.ctx.clone();
+    h.state_mut().touch_up(computer.dir.path().join("Pictures/Garden.png"), &ctx);
+    for _ in 0..60 {
+        h.run_steps(1);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    press(&mut h, "More tools");
+    h.get_by_role_and_label(Role::RadioButton, "Draw").click();
+    h.run_steps(3);
+    let drag = |h: &mut Harness<'_, App>, from: egui::Pos2, to: egui::Pos2| {
+        h.drag_at(from);
+        h.run_steps(1);
+        for step in 1..=5 {
+            h.hover_at(from + (to - from) * step as f32 / 5.0);
+            h.run_steps(1);
+        }
+        h.drop_at(to);
+        h.run_steps(3);
+    };
+    let place = h.get_by_role_and_label(Role::Button, "Garden: press on the picture").rect();
+    drag(&mut h, place.lerp_inside(egui::vec2(0.25, 0.5)), place.lerp_inside(egui::vec2(0.75, 0.5)));
+    let line = h.state().touch.as_ref().unwrap().changes.lines[0].clone();
+    assert!((line.spots[0].0 - 0.25).abs() < 0.02 && (line.spots.last().unwrap().0 - 0.75).abs() < 0.02 && (line.spots[0].1 - 0.5).abs() < 0.02, "{line:?}");
+    h.get_by_role_and_label(Role::RadioButton, "Cut").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::RadioButton, "Square").click();
+    h.run_steps(3);
+    let place = h.get_by_role_and_label(Role::Image, "Garden").rect();
+    let at = |h: &Harness<'_, App>| h.state().touch.as_ref().unwrap().frame;
+    let shape = |frame: [f32; 4]| (frame[2] - frame[0]) * 600.0 / ((frame[3] - frame[1]) * 400.0);
+    assert!((shape(at(&h)) - 1.0).abs() < 0.01);
+    let before = at(&h);
+    let corner = |frame: [f32; 4]| place.lerp_inside(egui::vec2(frame[2], frame[3]));
+    drag(&mut h, corner(before), place.center());
+    let smaller = at(&h);
+    assert!(smaller[2] < before[2] - 0.1 && (shape(smaller) - 1.0).abs() < 0.01, "{smaller:?}");
+    let middle = place.lerp_inside(egui::vec2((smaller[0] + smaller[2]) / 2.0, (smaller[1] + smaller[3]) / 2.0));
+    drag(&mut h, middle, middle + egui::vec2(place.width() * 0.2, 0.0));
+    assert!((at(&h)[0] - smaller[0] - 0.2).abs() < 0.03 && (shape(at(&h)) - 1.0).abs() < 0.01, "{:?}", at(&h));
+}
+
+#[test]
+fn pictures_fill_the_screen_and_follow_one_another() {
+    use egui::Key;
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    press(&mut h, "Pictures");
+    let first = computer.dir.path().join("Pictures/Garden.png");
+    h.state_mut().photos.open_one(&first);
+    h.run_steps(3);
+    let now = |h: &Harness<'_, App>| h.state().photos.open_now().unwrap();
+    h.ctx.memory_mut(|memory| memory.stop_text_input());
+    let forward = if h.query_by_role_and_label(egui::accesskit::Role::Button, "Next").is_some_and(|node| !node.accesskit_node().is_disabled()) { (Key::ArrowRight, Key::ArrowLeft) } else { (Key::ArrowLeft, Key::ArrowRight) };
+    if let Some(focused) = h.ctx.memory(|memory| memory.focused()) {
+        h.ctx.memory_mut(|memory| memory.surrender_focus(focused));
+    }
+    h.key_press(forward.0);
+    h.run_steps(3);
+    let second = now(&h);
+    assert_ne!(second, first);
+    assert!(h.state().caption().contains(" of 7."), "{}", h.state().caption());
+    press(&mut h, "Fill the screen");
+    if let Some(focused) = h.ctx.memory(|memory| memory.focused()) {
+        h.ctx.memory_mut(|memory| memory.surrender_focus(focused));
+    }
+    h.key_press(forward.1);
+    h.run_steps(3);
+    assert_eq!(now(&h), first);
+    assert!(h.query_by_label("Make it smaller").is_some());
+    h.key_press(Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_label("Make it smaller").is_none() && now(&h) == first);
+    press(&mut h, "More choices");
+    let about = h.query_all_by_label_contains("About this picture").next().unwrap();
+    about.click();
+    settle(&mut h);
+    assert!(h.query_all_by_label_contains("600 by 400 points").next().is_some());
 }
 
 /// Waits for LibreOffice's engine, which is another program.

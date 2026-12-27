@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/platform", "crates/player", "crates/voice", "crates/ai", "crates/browser", "crates/mail", "crates/paper", "crates/feeds", "crates/map", "crates/office", "crates/sense", "crates/shell"]
+members = ["crates/core", "crates/platform", "crates/player", "crates/voice", "crates/ai", "crates/browser", "crates/mail", "crates/paper", "crates/feeds", "crates/map", "crates/office", "crates/picture", "crates/sense", "crates/shell"]
 
 [workspace.package]
 version = "0.17.3"
@@ -21,6 +21,7 @@ companion_paper = { path = "crates/paper" }
 companion_feeds = { path = "crates/feeds" }
 companion_sense = { path = "crates/sense" }
 companion_map = { path = "crates/map" }
+companion_picture = { path = "crates/picture" }
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "json"] }
 sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
@@ -41,4 +42,8 @@ opt-level = 3
 
 # So is drawing a map.
 [profile.dev.package.companion_map]
+opt-level = 3
+
+# And changing a picture.
+[profile.dev.package.companion_picture]
 opt-level = 3

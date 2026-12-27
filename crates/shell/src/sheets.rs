@@ -96,6 +96,9 @@ pub enum Sheet {
     NameFace,
     /// Speed, words and everything else about what is playing.
     PlayerMore,
+    /// More to do with the picture that is open.
+    PhotoMore,
+    AboutPhoto,
     /// What would go into the form on a website.
     FillForm,
     /// How a new puzzle should be.
@@ -197,6 +200,8 @@ impl App {
             Sheet::NewGame(kind) => (format!("A new one: {}", kind.name()), 980.0),
             Sheet::Clues => ("All the clues".into(), 1000.0),
             Sheet::FillForm => ("Shall I fill this in?".into(), 860.0),
+            Sheet::PhotoMore => ("More choices".into(), 860.0),
+            Sheet::AboutPhoto => ("About this picture".into(), 860.0),
             Sheet::PlayerMore => ("How it plays".into(), 960.0),
             Sheet::MapFind => (self.map_find_title().into(), 860.0),
             Sheet::MapSpot => (self.map.chosen.as_ref().map_or_else(String::new, |place| companion_core::map::short(&place.name).to_owned()), 860.0),
@@ -303,6 +308,8 @@ impl App {
             Sheet::NewGame(kind) => self.new_game_sheet(ui, kind),
             Sheet::Clues => self.clues_sheet(ui),
             Sheet::FillForm => self.fill_form_sheet(ui),
+            Sheet::PhotoMore => self.photo_more_sheet(ui),
+            Sheet::AboutPhoto => self.about_photo_sheet(ui),
             Sheet::PlayerMore => self.player_sheet(ui),
             Sheet::Outlets => self.outlets_sheet(ui),
             Sheet::Story => self.story_sheet(ui),

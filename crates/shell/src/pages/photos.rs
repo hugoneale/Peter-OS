@@ -9,12 +9,12 @@ use companion_core::{
     albums::{self, Album, Moved},
     files::{Item, Kind},
 };
+use companion_picture::Facts;
 use chrono::Datelike;
 use eframe::egui::{
-    self, ColorImage, Context, Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2,
+    self, Color32, ColorImage, Context, Id, Key as Pressed, Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2,
     WidgetInfo, pos2, vec2,
 };
-use image::{DynamicImage, ImageDecoder, ImageReader, Limits, RgbaImage};
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
@@ -22,6 +22,7 @@ use std::{
         Arc,
         mpsc::{Receiver, Sender, channel},
     },
+    time::{Duration, Instant},
 };
 
 type Key = (PathBuf, u32);
@@ -38,6 +39,12 @@ pub struct Photos {
     page: usize,
     showing: Option<PathBuf>,
     zoom: f32,
+    /// The picture fills the screen, and the next one comes at this time.
+    whole: bool,
+    slides: Option<Instant>,
+    /// When something was last pressed or moved, for the buttons to go away.
+    moved: Instant,
+    facts: Option<(PathBuf, Option<Facts>)>,
     pictures: HashMap<Key, Picture>,
     /// The small ones, oldest first.
     order: VecDeque<Key>,
@@ -94,6 +101,9 @@ pub enum Naming {
 const KEPT: usize = 40;
 const SMALL: u32 = 480;
 const LARGE: u32 = 2400;
+/// How long each picture stays in a slide show.
+const STAYS: Duration = Duration::from_secs(7);
+const CLOSEST: f32 = 8.0;
 
 impl Photos {
     pub fn new(ctx: &Context) -> Self {
@@ -110,7 +120,7 @@ impl Photos {
                 ctx.request_repaint();
             }
         });
-        Self { page: 0, showing: None, zoom: 1.0, pictures: HashMap::new(),
+        Self { page: 0, showing: None, zoom: 1.0, whole: false, slides: None, moved: Instant::now(), facts: None, pictures: HashMap::new(),
  order: VecDeque::new(), view: View::All, place: None, shelf: 0, choosing: None, naming: None, naming_face: None, wrong: None, undo: None, lists: None, wanted, loaded }
     }
 
@@ -118,6 +128,7 @@ impl Photos {
         self.showing = None;
         self.page = 0;
         self.zoom = 1.0;
+        (self.whole, self.slides, self.facts) = (false, None, None);
         self.pictures.clear();
         self.order.clear();
         self.view = View::All;
@@ -208,20 +219,7 @@ pub fn read(path: &Path, size: u32) -> Option<ColorImage> {
 }
 
 /// The right way up, and no larger than this.
-pub fn read_whole(path: &Path, size: u32) -> Option<RgbaImage> {
-    let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
-    let mut limits = Limits::default();
-    limits.max_alloc = Some(1024 * 1024 * 1024);
-    reader.limits(limits);
-    let mut decoder = reader.into_decoder().ok()?;
-    let turned = decoder.orientation().ok()?;
-    let mut image = DynamicImage::from_decoder(decoder).ok()?;
-    if image.width() > size || image.height() > size {
-        image = image.thumbnail(size, size);
-    }
-    image.apply_orientation(turned);
-    Some(image.into_rgba8())
-}
+pub use companion_picture::read as read_whole;
 
 impl App {
     /// Every photograph, newest first by the day it was taken, and the folders
@@ -868,21 +866,41 @@ impl App {
                 if self.settings.know_faces { self.open_sheet(Sheet::Faces) } else { self.dialog = Some(Dialog::KnowFaces) }
             }
             if widgets::button(ui, &look, None, "Closer", Style::Outline).clicked() {
-                self.photos.zoom = (self.photos.zoom * 1.5).min(5.0);
+                self.photos.zoom = (self.photos.zoom * 1.5).min(CLOSEST);
             }
-            if self.photos.zoom > 1.0 && widgets::button(ui, &look, None, "Whole picture", Style::Outline).clicked() {
-                self.photos.zoom = 1.0;
+            if self.photos.zoom > 1.0 {
+                if widgets::button(ui, &look, None, "Further away", Style::Outline).clicked() {
+                    self.photos.zoom = (self.photos.zoom / 1.5).max(1.0);
+                }
+                if widgets::button(ui, &look, None, "Whole picture", Style::Outline).clicked() {
+                    self.photos.zoom = 1.0;
+                }
             }
-            if widgets::button(ui, &look, None, "Use as my background", Style::Outline).clicked() {
-                let ctx = ui.ctx().clone();
-                self.settings.own_picture = Some(item.path.clone());
-                self.settings.background = companion_core::settings::Background::Own;
-                self.settings_changed(&ctx);
-                self.say("That is your background now. You can change it in Settings, under Colours and pictures.");
+            if widgets::button(ui, &look, None, "Fill the screen", Style::Outline).clicked() {
+                self.fill_the_screen(false);
+            }
+            if widgets::button(ui, &look, None, "More choices", Style::Outline).clicked() {
+                self.open_sheet(Sheet::PhotoMore);
             }
         });
         widgets::words(ui, &look, &format!("{}, {}, in {}", item.name, day(item.taken), item.folder));
         let room = vec2(ui.available_width(), (ui.ctx().content_rect().height() * 0.6).max(300.0));
+        let free = self.sheets.is_empty() && self.dialog.is_none() && ui.ctx().memory(|memory| memory.focused().is_none());
+        if free && !self.photos.whole {
+            let key = |key| ui.input(|input| input.key_pressed(key));
+            if key(Pressed::ArrowRight) && at + 1 < photos.len() {
+                go_to = Some(at + 1);
+            } else if key(Pressed::ArrowLeft) && at > 0 {
+                go_to = Some(at - 1);
+            } else if key(Pressed::Plus) || key(Pressed::Equals) {
+                self.photos.zoom = (self.photos.zoom * 1.5).min(CLOSEST);
+            } else if key(Pressed::Minus) {
+                self.photos.zoom = (self.photos.zoom / 1.5).max(1.0);
+            }
+        }
+        if let Some(next) = self.whole_photo(ui.ctx(), photos, at) {
+            go_to = Some(next);
+        }
         let zoom = self.photos.zoom;
         let mut open = false;
         match self.photos.get(item, LARGE) {
@@ -910,9 +928,189 @@ impl App {
             self.touch_up(path, &ui.ctx().clone());
         }
         if let Some(next) = go_to {
-            self.photos.showing = Some(photos[next].path.clone());
+            let path = photos[next].path.clone();
             self.photos.zoom = 1.0;
-            self.photos.pictures.retain(|(_, size), _| *size == SMALL);
+            // The one that is already waiting is kept.
+            self.photos.pictures.retain(|(kept, size), _| *size == SMALL || *kept == path);
+            self.photos.showing = Some(path);
+            if self.photos.slides.is_none() {
+                self.say(format!("{}, {}. {} of {}.", photos[next].name, day(photos[next].taken), next + 1, photos.len()));
+            }
         }
+    }
+
+    fn fill_the_screen(&mut self, slides: bool) {
+        self.photos.whole = true;
+        self.photos.moved = Instant::now();
+        self.photos.slides = slides.then(|| Instant::now() + STAYS);
+        self.say(if slides { "The pictures change by themselves. Press Escape to come back." } else { "The arrow keys show the next picture. Press Escape to come back." });
+    }
+
+    /// One picture on the whole screen, with a few buttons that go away by
+    /// themselves. Returns the picture to go to.
+    fn whole_photo(&mut self, ctx: &Context, photos: &[&Item], at: usize) -> Option<usize> {
+        if !self.photos.whole || !self.sheets.is_empty() || self.dialog.is_some() {
+            return None;
+        }
+        let look = self.look;
+        let item = photos[at];
+        let last = at + 1 == photos.len();
+        let playing = self.photos.slides.is_some();
+        if ctx.input(|input| input.pointer.delta() != Vec2::ZERO || input.pointer.any_down() || input.events.iter().any(|event| matches!(event, egui::Event::Key { .. } | egui::Event::Touch { .. } | egui::Event::AccessKitActionRequest(_)))) {
+            self.photos.moved = Instant::now();
+        }
+        let resting = Duration::from_secs(5);
+        let shown = self.photos.moved.elapsed() < resting;
+        let screen = ctx.content_rect();
+        let key = |key| ctx.input(|input| input.key_pressed(key));
+        let mut leave = key(Pressed::Escape);
+        let mut go_to = None;
+        let mut play = None;
+        let free = ctx.memory(|memory| memory.focused().is_none());
+        if free && key(Pressed::ArrowRight) || key(Pressed::PageDown) {
+            go_to = Some(at + 1);
+        } else if free && key(Pressed::ArrowLeft) || key(Pressed::PageUp) {
+            go_to = at.checked_sub(1);
+        } else if free && key(Pressed::Space) {
+            play = Some(!playing);
+        }
+        egui::Modal::new(Id::unique("whole photograph")).frame(egui::Frame::new().fill(Color32::BLACK)).backdrop_color(Color32::BLACK).show(ctx, |ui| {
+            Self::is_the_page(ui);
+            ui.set_min_size(screen.size());
+            ui.set_max_size(screen.size());
+            let area = Rect::from_min_size(ui.min_rect().min, screen.size());
+            let place = ui.interact(area, Id::unique("the photograph"), Sense::hover());
+            place.widget_info(|| WidgetInfo::labeled(Role::Image, true, format!("{}, {}", item.name, day(item.taken))));
+            let middle = |ui: &Ui, words: &str| ui.painter().text(area.center(), egui::Align2::CENTER_CENTER, words, look.bold(24.0), Color32::WHITE);
+            match self.photos.get(item, LARGE) {
+                Picture::Ready(texture) => {
+                    let whole = texture.resolution_vec2();
+                    let size = whole * (area.width() / whole.x).min(area.height() / whole.y);
+                    egui::Image::new(texture).paint_at(ui, Rect::from_center_size(area.center(), size));
+                }
+                Picture::Loading => {
+                    middle(ui, "Loading your photograph…");
+                }
+                Picture::Elsewhere => {
+                    middle(ui, "I can't show this kind of photograph here.");
+                }
+            }
+            // The next one is made ready, so that nobody waits for it.
+            if let Some(next) = photos.get(at + 1) {
+                self.photos.get(next, LARGE);
+            }
+            if !shown {
+                return;
+            }
+            let bar = Rect::from_min_max(pos2(area.left(), area.bottom() - widgets::small_height(ui, &look) - 32.0), area.max);
+            ui.painter().rect_filled(bar, 0.0, Color32::from_black_alpha(225));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(20.0, 16.0))), |ui| {
+                ui.horizontal(|ui| {
+                    let press = |ui: &mut Ui, on: bool, name: &str| ui.add_enabled_ui(on, |ui| widgets::small(ui, &look, name, look.navigation, look.on_dark)).inner.clicked();
+                    if press(ui, at > 0, "Previous") {
+                        go_to = at.checked_sub(1);
+                    }
+                    if press(ui, !last, "Next") {
+                        go_to = Some(at + 1);
+                    }
+                    if press(ui, photos.len() > 1, if playing { "Stop the slide show" } else { "Slide show" }) {
+                        play = Some(!playing);
+                    }
+                    leave |= press(ui, true, "Make it smaller");
+                    let words = format!("{}, {}", item.name, day(item.taken));
+                    ui.add(egui::Label::new(egui::RichText::new(words).font(look.bold(18.0)).color(Color32::WHITE)).truncate());
+                });
+            });
+        });
+        if let Some(on) = play {
+            self.photos.slides = on.then(|| Instant::now() + STAYS);
+        }
+        if leave {
+            (self.photos.whole, self.photos.slides) = (false, None);
+            return None;
+        }
+        let now = Instant::now();
+        if let Some(when) = self.photos.slides {
+            let waiting = matches!(self.photos.pictures.get(&(item.path.clone(), LARGE)), Some(Picture::Loading));
+            if go_to.is_some() || waiting {
+                self.photos.slides = Some(now + STAYS);
+            } else if when <= now {
+                // After the last one it begins again.
+                go_to = Some(if last { 0 } else { at + 1 });
+                self.photos.slides = Some(now + STAYS);
+            }
+            ctx.request_repaint_after(self.photos.slides.map_or(STAYS, |when| when.saturating_duration_since(now)) + Duration::from_millis(20));
+        }
+        if shown {
+            ctx.request_repaint_after(resting.saturating_sub(self.photos.moved.elapsed()) + Duration::from_millis(50));
+        } else {
+            ctx.set_cursor_icon(egui::CursorIcon::None);
+        }
+        go_to.filter(|next| *next < photos.len())
+    }
+
+    /// What is wanted less often than the buttons beside the picture.
+    pub fn photo_more_sheet(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        let ctx = ui.ctx().clone();
+        let Some(path) = self.photos.showing.clone() else { return };
+        let tiles = [
+            Tile { icon: Some(Icon::Slides), title: "Slide show", about: "The pictures fill the screen, one after another", kind: Press::Open },
+            Tile { icon: Some(Icon::Help), title: "About this picture", about: "When and how it was taken, and how large it is", kind: Press::Open },
+            Tile { icon: Some(Icon::Document), title: "Print it", about: "Shows how it will look on paper first", kind: Press::Open },
+            Tile { icon: Some(Icon::Desktop), title: "Use as my background", about: "It goes behind everything", kind: Press::Open },
+        ];
+        match layout::tiles(ui, &look, 280.0, 2, &tiles) {
+            Some(0) => {
+                self.close_sheets(&ctx);
+                self.fill_the_screen(true);
+            }
+            Some(1) => self.open_sheet(Sheet::AboutPhoto),
+            Some(2) => {
+                self.close_sheets(&ctx);
+                let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                self.print(Icon::Photo, "Pictures", &name, companion_paper::Source::Picture(path), &ctx);
+            }
+            Some(3) => {
+                self.close_sheets(&ctx);
+                self.settings.own_picture = Some(path);
+                self.settings.background = companion_core::settings::Background::Own;
+                self.settings_changed(&ctx);
+                self.say("That is your background now. You can change it in Settings, under Colours and pictures.");
+            }
+            _ => {}
+        }
+    }
+
+    pub fn about_photo_sheet(&mut self, ui: &mut Ui) {
+        let look = self.look;
+        let Some(path) = self.photos.showing.clone() else { return };
+        if self.photos.facts.as_ref().is_none_or(|(of, _)| *of != path) {
+            let facts = std::panic::catch_unwind(|| companion_picture::facts(&path)).ok().flatten();
+            self.photos.facts = Some((path.clone(), facts));
+        }
+        let item = self.files.iter().find(|item| item.path == path);
+        let mut lines = vec![("Name", path.file_name().unwrap_or_default().to_string_lossy().into_owned())];
+        if let Some(item) = item {
+            lines.push(("Taken", format!("{}, at {}", item.taken.format("%-d %B %Y"), item.taken.format("%-I:%M %p"))));
+            lines.push(("Folder", item.folder.clone()));
+        }
+        let facts = self.photos.facts.as_ref().and_then(|(_, facts)| facts.as_ref());
+        if let Some(facts) = facts {
+            let millions = f64::from(facts.wide) * f64::from(facts.high) / 1e6;
+            lines.push(("Size", format!("{} by {} points, which is {millions:.1} million", facts.wide, facts.high)));
+            // At 200 points to the inch a print still looks sharp.
+            let inches = |points: u32| f64::from(points) / 200.0;
+            lines.push(("Good for printing", format!("up to {:.0} by {:.0} inches", inches(facts.wide).max(1.0), inches(facts.high).max(1.0))));
+            lines.push(("Room it takes", if facts.bytes < 1_000_000 { format!("{} KB", facts.bytes.div_ceil(1000)) } else { format!("{:.1} MB", facts.bytes as f64 / 1e6) }));
+            lines.extend(facts.camera.clone().map(|camera| ("Camera", camera)));
+            lines.extend(facts.shot.clone().map(|shot| ("Settings", shot)));
+            lines.push(("Place", if facts.has_place { "The camera wrote down where it was taken. Anybody you send it to can see that." } else { "Nothing is written about where it was taken." }.into()));
+        }
+        widgets::panel(ui, &look, |ui| {
+            for (name, words) in &lines {
+                widgets::ink(ui, &look, &format!("{name}: {words}"), 20.0, false);
+            }
+        });
     }
 }

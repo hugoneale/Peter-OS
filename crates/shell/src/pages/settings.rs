@@ -157,7 +157,7 @@ impl App {
                 if settings.own_picture.is_none() {
                     list.pop();
                 }
-                ("Background", Icon::Photo, "To use your own, open it in Pictures and press Use as my background.", list, String::new())
+                ("Background", Icon::Photo, "To use your own, open it in Pictures, press More choices, then Use as my background.", list, String::new())
             }
             Group::Menu => ("Colours of the list on the left", Icon::Palette, "", options(&MENUS, &settings.menu), String::new()),
             Group::Voice => {

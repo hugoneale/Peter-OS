@@ -1,0 +1,15 @@
+[package]
+name = "companion_picture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "webp"] }
+ab_glyph = "0.2"
+# The day a photograph was taken goes along with the changed one.
+kamadak-exif = "0.6"
+
+[dev-dependencies]
+tempfile = "3"

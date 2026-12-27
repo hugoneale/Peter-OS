@@ -1126,6 +1126,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "companion_picture"
+version = "0.17.3"
+dependencies = [
+ "ab_glyph",
+ "image",
+ "kamadak-exif",
+ "tempfile",
+]
+
+[[package]]
 name = "companion_platform"
 version = "0.17.3"
 dependencies = [
@@ -1173,6 +1183,7 @@ dependencies = [
  "companion_map",
  "companion_office",
  "companion_paper",
+ "companion_picture",
  "companion_platform",
  "companion_player",
  "companion_sense",
