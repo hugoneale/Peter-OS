@@ -55,7 +55,7 @@ impl Computer {
     fn open_at(&self, size: [f32; 2], web: bool) -> Harness<'static, App> {
         let root = self.dir.path().to_owned();
         let folder = |name: &str| Some(root.join(name));
-        let folders = Folders { documents: folder("Documents"), pictures: folder("Pictures"), downloads: None, desktop: None, music: folder("Music"), films: folder("Videos") };
+        let folders = Folders { documents: folder("Documents"), pictures: folder("Pictures"), downloads: None, desktop: None, music: folder("Music"), films: folder("Videos"), also: None };
         let data = root.join("data");
         let mut harness = Harness::builder()
             .with_size(size)
@@ -4420,4 +4420,62 @@ fn a_report_says_what_went_wrong_and_nothing_private() {
     for private in ["zebedee", "swordfish", "987.65", "98765"] {
         assert!(!report.to_lowercase().contains(private), "{private} is in {report}");
     }
+}
+
+#[test]
+fn files_come_and_go_by_themselves_and_are_remembered() {
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    let root = computer.dir.path().to_owned();
+    let has = |h: &Harness<'_, App>, name: &str| h.state().files.iter().any(|item| item.name == name);
+    // Nobody asks for another look: the change itself is noticed.
+    let wait_for = |h: &mut Harness<'_, App>, name: &str, there: bool| {
+        for _ in 0..200 {
+            h.run_steps(1);
+            if has(h, name) == there {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("{name} should be there: {there}");
+    };
+    fs::create_dir_all(root.join("Documents/New folder/Inside")).unwrap();
+    fs::write(root.join("Documents/New folder/Inside/Will.docx"), b"x").unwrap();
+    wait_for(&mut harness, "Will", true);
+    fs::write(root.join("Documents/New folder/Inside/Deeds.wps"), b"x").unwrap();
+    wait_for(&mut harness, "Deeds", true);
+    fs::remove_dir_all(root.join("Documents/New folder")).unwrap();
+    wait_for(&mut harness, "Will", false);
+    // The list is written down without the names being readable.
+    let kept = || fs::read_dir(root.join("data/recall")).into_iter().flatten().flatten().map(|entry| fs::read(entry.path()).unwrap()).collect::<Vec<_>>();
+    for _ in 0..200 {
+        if !kept().is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!kept().is_empty() && kept().iter().all(|bytes| !bytes.windows(6).any(|part| part == b"Garden")));
+}
+
+#[test]
+fn another_place_can_be_looked_in_and_one_can_be_left_out() {
+    let computer = Computer::new(ready());
+    let old = computer.dir.path().join("Old computer");
+    fs::create_dir_all(old.join("Papers")).unwrap();
+    fs::write(old.join("Papers/Pension.pdf"), b"x").unwrap();
+    let mut harness = computer.open();
+    let has = |h: &Harness<'_, App>, name: &str| h.state().files.iter().any(|item| item.name == name);
+    assert!(!has(&harness, "Pension"));
+    press(&mut harness, "My Files");
+    press(&mut harness, "Where I look");
+    assert!(harness.state().lookout.places.iter().any(|place| place.path.ends_with("Videos") && place.state == companion_core::finder::State::Missing));
+    press(&mut harness, "Look somewhere else too");
+    harness.state_mut().lookout.picking = Some(old.clone());
+    harness.run_steps(2);
+    press(&mut harness, "Look in this folder");
+    assert!(has(&harness, "Pension"));
+    assert_eq!(harness.state().settings.look_in, [old]);
+    harness.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Pictures").click();
+    settle(&mut harness);
+    assert!(!has(&harness, "Garden") && has(&harness, "Household"));
 }

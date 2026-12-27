@@ -107,6 +107,19 @@ impl Open {
 }
 
 /// Whether it is on a USB lead, a memory card, or something else.
+/// The drives inside the computer, such as "D:\\". One that can be unplugged has
+/// its own page, and must be free to be taken out.
+pub(super) fn inside_drives() -> Vec<std::path::PathBuf> {
+    // SAFETY: takes no arguments.
+    let letters = unsafe { GetLogicalDrives() };
+    let is_fixed = |letter: &char| {
+        // SAFETY: the string outlives the call.
+        let kind = unsafe { GetDriveTypeW(&HSTRING::from(format!("{letter}:\\"))) };
+        kind == FIXED && joined_by(*letter) != Some(BY_USB)
+    };
+    (0..26u8).filter(|n| letters & (1 << n) != 0).map(|n| char::from(b'A' + n)).filter(is_fixed).map(|letter| format!("{letter}:\\").into()).collect()
+}
+
 fn joined_by(letter: char) -> Option<i32> {
     let drive = open(&format!("\\\\.\\{letter}:"), 0)?;
     let ask = STORAGE_PROPERTY_QUERY { PropertyId: StorageDeviceProperty, QueryType: PropertyStandardQuery, ..Default::default() };

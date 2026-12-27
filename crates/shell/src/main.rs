@@ -20,6 +20,7 @@ mod games;
 mod guides;
 mod layout;
 mod links;
+mod lookout;
 mod map;
 mod map_paper;
 mod needs;

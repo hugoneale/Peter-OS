@@ -410,6 +410,17 @@ make a large print copy.
 
 ## My Files
 
+- Companion looks in Documents, Pictures, Downloads, Desktop, Music and Videos, all
+  of OneDrive, the old folders that OneDrive leaves behind, the Public folders, and
+  folders with names like those on other drives inside the computer. On Linux it also
+  looks at a Windows disk that is open. **Where I look** shows each place and how many
+  files are in it, switches one off, or adds another.
+- The list is kept in secret code between starts, so files are there at once. After
+  that only folders where something changed are looked in again.
+- Pictures that OneDrive only keeps online show the small version that Windows has.
+  Opening one downloads it.
+- It does not run as an administrator, and does not need to. Files that belong to
+  somebody else's Windows account stay private to them.
 The kinds are down the side, each with how many there are: everything, documents,
 pictures, music, films and downloads. Typing a word looks in all of them,
 by name, by meaning and by what is inside documents.

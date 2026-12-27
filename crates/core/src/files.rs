@@ -3,13 +3,14 @@
 
 use crate::intent::{When, words};
 use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, TimeZone};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
 };
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Kind {
     Document,
     Spreadsheet,
@@ -23,12 +24,12 @@ impl Kind {
     pub fn of(path: &Path) -> Option<Self> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         Some(match ext.as_str() {
-            "doc" | "docx" | "rtf" | "odt" | "txt" | "pdf" => Self::Document,
+            "doc" | "docx" | "rtf" | "odt" | "txt" | "pdf" | "wps" | "wpd" | "xps" | "oxps" => Self::Document,
             "xls" | "xlsx" | "ods" | "csv" => Self::Spreadsheet,
-            "ppt" | "pptx" | "odp" => Self::Presentation,
-            "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp" | "heic" => Self::Photo,
-            "mp4" | "m4v" | "mov" | "avi" | "mkv" | "webm" | "mts" | "mpg" | "mpeg" | "3gp" => Self::Film,
-            "mp3" | "m4a" | "ogg" | "oga" | "opus" | "flac" | "wav" => Self::Music,
+            "ppt" | "pptx" | "pps" | "ppsx" | "odp" => Self::Presentation,
+            "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp" | "heic" | "heif" | "avif" | "tif" | "tiff" | "jfif" | "jpe" => Self::Photo,
+            "mp4" | "m4v" | "mov" | "avi" | "mkv" | "webm" | "mts" | "mpg" | "mpeg" | "3gp" | "wmv" | "asf" => Self::Film,
+            "mp3" | "m4a" | "ogg" | "oga" | "opus" | "flac" | "wav" | "wma" | "aac" => Self::Music,
             _ => return None,
         })
     }
@@ -45,7 +46,7 @@ impl Kind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
     pub path: PathBuf,
     pub name: String,
@@ -61,7 +62,8 @@ pub struct Item {
 const MAX_ITEMS: usize = 20_000;
 const MAX_DEPTH: usize = 8;
 
-/// Looks through the folders and returns the newest files first.
+/// Looks through a device that was plugged in, and returns the newest files first.
+/// The user's own places are looked through by [`crate::finder`].
 pub fn scan(folders: &[PathBuf]) -> Vec<Item> {
     let mut items = Vec::new();
     for folder in folders {
@@ -82,7 +84,7 @@ fn walk(folder: &Path, depth: usize, items: &mut Vec<Item>) {
         let name = entry.file_name().to_string_lossy().into_owned();
         // `file_type` does not follow links, so a looping folder link is skipped.
         let Ok(kind) = entry.file_type() else { continue };
-        if name.starts_with('.') || name.starts_with("~$") {
+        if !passes(&name) {
             continue;
         }
         let path = entry.path();
@@ -93,19 +95,30 @@ fn walk(folder: &Path, depth: usize, items: &mut Vec<Item>) {
             }
         } else if let Some(kind) = Kind::of(&path) {
             let Ok(meta) = entry.metadata() else { continue };
-            let changed = meta.modified().map(DateTime::from).unwrap_or_default();
-            let online_only = is_online_only(&meta);
-            let taken = if kind == Kind::Photo { taken(&path, changed, online_only) } else { changed };
-            items.push(Item {
-                name: path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
-                folder: folder.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-                kind,
-                changed,
-                taken,
-                online_only,
-                path,
-            });
+            items.push(item(path, kind, &meta, taken));
         }
+    }
+}
+
+/// Whether something with this name is the user's own, and not hidden away or
+/// made for a moment by an office program.
+pub(crate) fn passes(name: &str) -> bool {
+    !name.starts_with('.') && !name.starts_with("~$")
+}
+
+/// `taken` is asked for photographs only.
+pub(crate) fn item(path: PathBuf, kind: Kind, meta: &std::fs::Metadata, taken: impl Fn(&Path, DateTime<Local>, bool) -> DateTime<Local>) -> Item {
+    let changed = meta.modified().map(DateTime::from).unwrap_or_default();
+    let online_only = is_online_only(meta);
+    let name = |part: Option<&std::ffi::OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
+    Item {
+        name: name(path.file_stem()),
+        folder: name(path.parent().and_then(Path::file_name)),
+        kind,
+        changed,
+        taken: if kind == Kind::Photo { taken(&path, changed, online_only) } else { changed },
+        online_only,
+        path,
     }
 }
 
@@ -119,21 +132,29 @@ fn taken(path: &Path, changed: DateTime<Local>, online_only: bool) -> DateTime<L
     {
         return *taken;
     }
-    let camera = || {
-        // Reading one that is only in the cloud would download it.
-        let file = std::fs::File::open(path).ok().filter(|_| !online_only)?;
-        let exif = exif::Reader::new().read_from_container(&mut std::io::BufReader::new(file)).ok()?;
-        let field = exif.get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY)?;
-        let exif::Value::Ascii(said) = &field.value else { return None };
-        let said = std::str::from_utf8(said.first()?).ok()?;
-        NaiveDateTime::parse_from_str(said.trim(), "%Y:%m:%d %H:%M:%S").ok()
-    };
-    let named = || date_in_name(&path.file_stem()?.to_string_lossy())?.and_hms_opt(12, 0, 0);
-    // A camera whose clock was never set says something impossible.
-    let sensible = |when: &NaiveDateTime| (1900..=Local::now().year()).contains(&when.year()) && *when != NaiveDate::from_ymd_opt(1970, 1, 1).unwrap_or_default().and_hms_opt(0, 0, 0).unwrap_or_default();
-    let taken = camera().filter(sensible).or_else(named).and_then(|when| Local.from_local_datetime(&when).earliest()).unwrap_or(changed);
+    // Reading one that is only in the cloud would download it.
+    let taken = if online_only { None } else { camera_date(path) }.unwrap_or_else(|| guessed_date(path, changed));
     KNOWN.lock().unwrap_or_else(|broken| broken.into_inner()).insert(path.to_owned(), (changed, taken));
     taken
+}
+
+/// What the camera wrote inside the picture.
+pub(crate) fn camera_date(path: &Path) -> Option<DateTime<Local>> {
+    let file = std::fs::File::open(path).ok()?;
+    let exif = exif::Reader::new().read_from_container(&mut std::io::BufReader::new(file)).ok()?;
+    let field = exif.get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY)?;
+    let exif::Value::Ascii(said) = &field.value else { return None };
+    let said = std::str::from_utf8(said.first()?).ok()?;
+    let when = NaiveDateTime::parse_from_str(said.trim(), "%Y:%m:%d %H:%M:%S").ok()?;
+    // A camera whose clock was never set says something impossible.
+    let sensible = (1900..=Local::now().year()).contains(&when.year()) && when != chrono::DateTime::UNIX_EPOCH.naive_utc();
+    sensible.then(|| Local.from_local_datetime(&when).earliest())?
+}
+
+/// As near as can be told without opening it.
+pub(crate) fn guessed_date(path: &Path, changed: DateTime<Local>) -> DateTime<Local> {
+    let named = || date_in_name(&path.file_stem()?.to_string_lossy())?.and_hms_opt(12, 0, 0);
+    named().and_then(|when| Local.from_local_datetime(&when).earliest()).unwrap_or(changed)
 }
 
 /// Phones and messages use names such as IMG_20150612_101500 and "WhatsApp Image 2015-06-12".
@@ -156,6 +177,10 @@ fn is_online_only(meta: &std::fs::Metadata) -> bool {
 #[cfg(not(windows))]
 fn is_online_only(_: &std::fs::Metadata) -> bool {
     false
+}
+
+pub fn is_only_online(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| is_online_only(&meta))
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
