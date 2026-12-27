@@ -30,7 +30,6 @@ pub struct Told {
 pub trait Editor {
     /// How large all of it is, in points.
     fn size(&self) -> (f64, f64);
-    fn pages(&self) -> Vec<Area>;
     /// Draws the part that shows.
     fn paint(&self, screen: &mut Screen, area: Area);
 

@@ -9,7 +9,6 @@ use companion_core::{
     vault::Drawer,
 };
 use companion_paper::Pdf;
-use companion_platform as platform;
 use companion_sense::{
     ask::Known,
     faces::{self, Face, Picture},
@@ -90,7 +89,7 @@ fn pages(path: &Path, scratch: &Path) -> Vec<Vec<String>> {
             use std::io::Read;
             vec![String::from_utf8_lossy(&read().unwrap_or_default()).lines().map(str::to_owned).collect()]
         }
-        "doc" | "rtf" => platform::to_pdf(path, scratch).map(|made| {
+        "doc" | "rtf" | "xls" | "ppt" => crate::office::pages(path, scratch).map(|made| {
             let pages = pdf(&made);
             let _ = std::fs::remove_file(made);
             pages
@@ -116,7 +115,7 @@ const READER: &[u8] = b"2";
 fn forget_unread(index: &mut Index) {
     index.entries.retain(|path, entry| {
         let ending = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-        !entry.passages.is_empty() || !matches!(ending.as_str(), "pdf" | "doc" | "rtf")
+        !entry.passages.is_empty() || !matches!(ending.as_str(), "pdf" | "doc" | "rtf" | "xls" | "ppt")
     });
 }
 

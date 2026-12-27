@@ -8,7 +8,7 @@ pub use around::*;
 pub use devices::*;
 pub use printers::*;
 
-use crate::{Battery, Folders, Heard, OfficeApp, Power, Result, allow, is_safe_address};
+use crate::{Battery, Folders, Heard, Power, Result, allow, is_safe_address};
 use std::{
     env, fs,
     os::unix::net::{UnixListener, UnixStream},
@@ -315,66 +315,6 @@ pub fn open_web(address: &str) -> Result<()> {
 
 fn on_path(name: &str) -> bool {
     env::var_os("PATH").is_some_and(|path| env::split_paths(&path).any(|folder| folder.join(name).is_file()))
-}
-
-const FLATPAK_OFFICE: &str = "org.libreoffice.LibreOffice";
-
-fn has_flatpak_office() -> bool {
-    let place = format!("flatpak/exports/bin/{FLATPAK_OFFICE}");
-    on_path("flatpak")
-        && (Path::new("/var/lib").join(&place).exists() || xdg("XDG_DATA_HOME", ".local/share").join(place).exists())
-}
-
-pub fn has_office(_: OfficeApp) -> bool {
-    on_path("libreoffice") || has_flatpak_office()
-}
-
-/// Whether letters and spreadsheets can be turned into pages to look at.
-pub fn can_make_pdf() -> bool {
-    on_path("soffice") || on_path("libreoffice")
-}
-
-/// Turns a letter, spreadsheet or slides into a PDF inside `folder`, without
-/// showing anything. This can take half a minute the first time.
-pub fn to_pdf(path: &Path, folder: &Path) -> Option<PathBuf> {
-    allow(path).ok()?;
-    let own = folder.join("office");
-    let mut make = command(if on_path("soffice") { "soffice" } else { "libreoffice" });
-    // Its own settings folder, so an open LibreOffice does not get in the way.
-    // Nothing in the document may run.
-    make.arg(format!("-env:UserInstallation=file://{}", own.to_str()?.replace(' ', "%20")));
-    make.args(["--headless", "--norestore", "--nolockcheck", "--convert-to", "pdf", "--outdir"]).arg(folder);
-    let mut child = make.arg(std::path::absolute(path).ok()?).spawn().ok()?;
-    let deadline = Instant::now() + Duration::from_secs(90);
-    while child.try_wait().ok()?.is_none() {
-        if Instant::now() > deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    let made = folder.join(path.file_stem()?).with_extension("pdf");
-    made.exists().then_some(made)
-}
-
-pub fn open_office(app: OfficeApp) -> Result<()> {
-    let part = match app {
-        OfficeApp::Word => "--writer",
-        OfficeApp::Excel => "--calc",
-        OfficeApp::PowerPoint => "--impress",
-    };
-    let mut office = if on_path("libreoffice") {
-        command("libreoffice")
-    } else if has_flatpak_office() {
-        let mut flatpak = command("flatpak");
-        flatpak.args(["run", FLATPAK_OFFICE]);
-        flatpak
-    } else {
-        return Err(format!("{} is not installed on this computer.", app.name()));
-    };
-    office.arg(part);
-    if launch(office) { Ok(()) } else { Err(format!("I could not open {}.", app.name())) }
 }
 
 pub fn power(action: Power) -> Result<()> {

@@ -23,8 +23,6 @@ pub struct Slide {
     pub part: Rc<str>,
     pub root: Rc<Element>,
     pub layout: Rc<str>,
-    /// Not shown when all of them are.
-    pub hidden: bool,
 }
 
 /// A layout with its master.
@@ -183,7 +181,7 @@ impl Deck {
             let Some(link) = id.attr("r:id").and_then(|id| links.iter().find(|link| link.id == id)) else { continue };
             let own = pack.xml(&link.to).ok_or(Trouble::Damaged)?;
             let layout = pack.linked(&link.to, "slideLayout").ok_or(Trouble::Damaged)?;
-            slides.push(Slide { part: link.to.as_str().into(), hidden: own.attr("show") == Some("0"), root: Rc::new(own), layout: layout.into() });
+            slides.push(Slide { part: link.to.as_str().into(), root: Rc::new(own), layout: layout.into() });
         }
         let size = root.child("p:sldSz").map_or((720.0, 540.0), |size| (emu(size, "cx").unwrap_or(720.0), emu(size, "cy").unwrap_or(540.0)));
         let mut deck = Self { pack, main, root, came: slides.clone(), slides, size: (size.0.clamp(50.0, 5000.0), size.1.clamp(50.0, 5000.0)), behind: RefCell::default(), pictures: RefCell::default() };
@@ -255,7 +253,7 @@ impl Deck {
         self.pack.kind(&part, "application/vnd.openxmlformats-officedocument.presentationml.slide+xml");
         self.pack.link(&part, "slideLayout", &layout, false);
         let at = at.min(self.slides.len());
-        self.slides.insert(at, Slide { part: part.into(), root: Rc::new(root), layout, hidden: false });
+        self.slides.insert(at, Slide { part: part.into(), root: Rc::new(root), layout });
         Some(at)
     }
 
@@ -1294,10 +1292,6 @@ impl Dialect for Item {
         let mut look = style.look.clone();
         run_look(&mut look, &raw, &self.theme);
         Style { raw, inside: style.inside.clone(), look, thing: None }
-    }
-
-    fn plain(&self, para: &Para, _: &Style) -> Style {
-        Style { inside: None, thing: None, ..para.end.as_ref().clone() }
     }
 }
 

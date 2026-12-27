@@ -1290,10 +1290,6 @@ impl Editor for Sheets {
         (self.columns.start(columns.max(self.head.1 + 1)), self.rows.start(rows.max(self.head.0 + 1)))
     }
 
-    fn pages(&self) -> Vec<Area> {
-        Vec::new()
-    }
-
     fn paint(&self, screen: &mut Screen, area: Area) {
         // From the corner that shows, because the last rows are further down than
         // the numbers of a drawing can tell.

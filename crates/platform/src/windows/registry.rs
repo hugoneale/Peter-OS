@@ -6,8 +6,8 @@ use windows::{
     Win32::{
         Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
         System::Registry::{
-            HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD,
-            RRF_RT_REG_SZ, RegCloseKey, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegOpenKeyExW,
+            HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD,
+            RRF_RT_REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW,
             RegSetKeyValueW,
         },
     },
@@ -97,18 +97,4 @@ pub fn remove_key(key: &str) {
     unsafe {
         let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key));
     }
-}
-
-pub fn exists_anywhere(key: &str) -> bool {
-    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().any(|root| {
-        let mut opened = HKEY::default();
-        // SAFETY: the key is closed again as soon as it has opened.
-        unsafe {
-            let ok = RegOpenKeyExW(root, &HSTRING::from(key), None, KEY_READ, &mut opened) == ERROR_SUCCESS;
-            if ok {
-                let _ = RegCloseKey(opened);
-            }
-            ok
-        }
-    })
 }

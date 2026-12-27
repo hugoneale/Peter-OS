@@ -133,7 +133,6 @@ pub enum Restyle {
     Colour(Colour),
     Behind(Option<Colour>),
     Align(Align),
-    Wrap(bool),
     Format(String),
 }
 
@@ -713,11 +712,6 @@ impl Styles {
                     Align::Right => "right",
                     _ => "left",
                 });
-                xf.set("applyAlignment", "1");
-            }
-            Restyle::Wrap(on) => {
-                new.wrap = *on;
-                xf.need("alignment", &["alignment", "protection"]).set("wrapText", if *on { "1" } else { "0" });
                 xf.set("applyAlignment", "1");
             }
             change => {

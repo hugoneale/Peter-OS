@@ -39,11 +39,6 @@ pub struct Link {
 }
 
 impl Pack {
-    pub fn open(path: &Path) -> Result<Self, Trouble> {
-        let bytes = std::fs::read(path).map_err(|_| Trouble::Damaged)?;
-        Self::read(&bytes)
-    }
-
     pub fn read(bytes: &[u8]) -> Result<Self, Trouble> {
         // Office puts a document with a password inside an older kind of file.
         if bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]) {

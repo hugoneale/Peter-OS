@@ -687,10 +687,6 @@ impl Editor for Slides {
         self.deck.size
     }
 
-    fn pages(&self) -> Vec<Area> {
-        vec![[0.0, 0.0, self.deck.size.0, self.deck.size.1]]
-    }
-
     fn paint(&self, screen: &mut Screen, _: Area) {
         self.draw(screen);
     }

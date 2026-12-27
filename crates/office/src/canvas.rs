@@ -42,6 +42,14 @@ impl Picture {
         Some(Self { pixels, bytes: bytes.into(), sized: RefCell::default() })
     }
 
+    /// What has been drawn, as a picture of its own.
+    pub fn of(screen: Screen) -> Option<Self> {
+        let pixels = RgbaImage::from_raw(screen.pixmap.width(), screen.pixmap.height(), screen.pixmap.take())?;
+        let mut bytes = Vec::new();
+        pixels.write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png).ok()?;
+        Some(Self { pixels, bytes, sized: RefCell::default() })
+    }
+
     pub fn size(&self) -> (u32, u32) {
         self.pixels.dimensions()
     }

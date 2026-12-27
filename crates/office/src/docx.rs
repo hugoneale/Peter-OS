@@ -1,7 +1,9 @@
 //! Word's own files: what they say, and writing it back.
 
 use crate::{
-    canvas::{BLACK, Colour, Picture},
+    canvas::{BLACK, Colour, Picture, Screen, WHITE},
+    chart,
+    colours::Theme,
     pack::{Link, Pack, Trouble},
     story::{Block, Cell, Change, Dialect, Para, Story, Table, TableRow, paths},
     text::{Align, Edge, LINE, Letter, Look, PAGE, Shape, Spacing, Stop, Style, THING, Tab, Thing, Worked, in_letters, in_roman},
@@ -128,6 +130,8 @@ pub struct Book {
     pub links: HashMap<String, Link>,
     pictures: Rc<RefCell<HashMap<String, Option<Rc<Picture>>>>>,
     parts: Rc<HashMap<String, Vec<u8>>>,
+    charts: Rc<HashMap<String, Element>>,
+    hues: Rc<Theme>,
     /// Numbers of pages are worked out, as in what is at the top of each page.
     works_out: bool,
 }
@@ -186,6 +190,10 @@ impl Book {
             }
         }
         book.parts = Rc::new(parts);
+        book.charts = Rc::new(links.iter().filter(|link| link.kind == "chart" && !link.outside).filter_map(|link| Some((link.id.clone(), pack.xml(&link.to)?))).collect());
+        if !book.charts.is_empty() {
+            book.hues = Rc::new(Theme::read(part("theme").as_ref()));
+        }
         book.links = links.into_iter().map(|link| (link.id.clone(), link)).collect();
         book
     }
@@ -235,6 +243,19 @@ impl Book {
 
     fn picture(&self, id: &str) -> Option<Rc<Picture>> {
         self.pictures.borrow_mut().entry(id.into()).or_insert_with(|| self.parts.get(id).and_then(|bytes| Picture::read(bytes)).map(Rc::new)).clone()
+    }
+
+    /// A chart, drawn large enough to be sharp on paper.
+    fn chart(&self, id: &str, size: (f64, f64)) -> Option<Rc<Picture>> {
+        const FINER: f64 = 4.0;
+        let draw = || {
+            let root = self.charts.get(id)?;
+            let (wide, tall) = (size.0.clamp(20.0, 1000.0), size.1.clamp(20.0, 1000.0));
+            let mut screen = Screen::new((wide * FINER) as u32, (tall * FINER) as u32, 0.0, 0.0, FINER, WHITE)?;
+            chart::draw(&mut screen, [0.0, 0.0, wide, tall], root, &self.hues, &|_| None);
+            Picture::of(screen).map(Rc::new)
+        };
+        self.pictures.borrow_mut().entry(format!("chart {id}")).or_insert_with(draw).clone()
     }
 
     /// From the one it all starts with to the style itself.
@@ -908,7 +929,10 @@ impl Reading<'_> {
     }
 
     fn found_picture(&self, element: &Element) -> (Option<Rc<Picture>>, [f64; 4]) {
-        let Some(fill) = element.find("pic:blipFill") else { return (None, [0.0; 4]) };
+        let Some(fill) = element.find("pic:blipFill") else {
+            let chart = element.find("c:chart").and_then(|chart| chart.attr("r:id"));
+            return (chart.and_then(|id| self.book.chart(id, extent(element).unwrap_or((300.0, 200.0)))), [0.0; 4]);
+        };
         let picture = fill.child("a:blip").and_then(|blip| blip.attr("r:embed")).and_then(|id| self.book.picture(id));
         (picture, fill.child("a:srcRect").map(crop_of).unwrap_or_default())
     }
@@ -1170,12 +1194,6 @@ impl Dialect for Book {
             self.run(&mut look, &raw);
         }
         Style { raw, inside: style.inside.clone(), look, thing: None }
-    }
-
-    fn plain(&self, para: &Para, _: &Style) -> Style {
-        let raw = Element::new("w:rPr");
-        let look = self.letters_look(&self.worked_out(&para.raw, &Around::default()).1, &raw);
-        Style { raw, inside: None, look, thing: None }
     }
 }
 

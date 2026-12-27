@@ -19,8 +19,6 @@ This is an early version, put here so it can be tried while the testing goes on:
 
 - The Internet, music, films, PDFs and the PC's settings passed their checks on a real
   Windows 11 PC. The full regression test is not finished.
-- Letters, spreadsheets and slides only open if LibreOffice is installed. Companion's
-  own editors are being built and will replace it.
 - The weather forecast is switched off in this build.
 - It cannot update itself yet. When the first full release comes out, replace it by hand.
 
@@ -30,11 +28,6 @@ This is an early version, put here so it can be tried while the testing goes on:
 
 Then open **Companion Desktop** from the app list. The first screen asks your
 name, then takes you through reading, colours, voice, AI, a PIN and starting up.
-
-LibreOffice's engine draws letters, spreadsheets and slides. Fedora usually adds
-it by itself. If it is not there:
-
-    sudo dnf install libreoffice-writer libreoffice-calc libreoffice-impress
 
 To remove it: `companion-desktop --uninstall`, then `sudo dnf remove companion-desktop`.
 Letters and money records are kept.
@@ -119,9 +112,9 @@ filling in a form needs our own page engine. Edge has a form filler of its own.
 
 ## Letters, spreadsheets and slides
 
-Documents opens and makes Word, Excel and PowerPoint files, and LibreOffice's own,
-inside Companion. The engine is LibreOffice, run as a separate program with none
-of its windows, so the buttons and pop-ups are all Companion's.
+Documents opens and makes Word, Excel and PowerPoint files inside Companion. The
+editors are Companion's own, with their own letters, so no other office program is
+needed and they are the same on Windows and Linux.
 
 - Everything saves by itself in **Companion Documents**, two seconds after the
   last change. A file is only written over when the new one is complete.
@@ -132,6 +125,28 @@ of its windows, so the buttons and pop-ups are all Companion's.
 - Words are offered while typing, and **Spelling** goes through the ones nobody
   knows. Both use your own dictionary.
 - Documents with a password can't be opened here yet.
+- Older kinds of file (.doc, .xls, .ppt, .odt, .ods, .odp and .rtf) open too. When
+  one is changed it is saved as a new document beside it, and the old one is never
+  touched. Charts and comments in these are not carried over.
+- What an editor can't show or change yet, such as SmartArt, is kept in the file.
+  Headers and notes are shown, but can't be changed. Arabic, Hebrew and Indian
+  scripts are not drawn properly yet.
+
+### Without the mouse, or without looking
+
+With **Read out what I point at** switched on in Settings, each move and each change
+is said: letters, words, boxes, headings, places in a table and things on a slide.
+
+| Keys | What they do |
+| --- | --- |
+| F9 | Says where you are, or what is marked |
+| Ctrl and Tab | Goes from the page to the buttons |
+| Ctrl and the arrow keys | A word or a paragraph at a time |
+| Shift and the arrow keys | Marks words or boxes |
+| F2 | In a spreadsheet, changes what is in the box |
+| Ctrl with Page Up or Page Down | The sheet or the slide before, or the next |
+| Tab, then Enter, then Escape | On a slide: the next thing, change its words, finish with it |
+| Arrow keys on a slide | Moves the thing that is chosen. With Shift, changes its size |
 
 ## Email
 

@@ -1,5 +1,5 @@
-//! The screen for a letter, a spreadsheet or slides. LibreOffice's engine draws
-//! the document itself, and everything around it is Companion's own.
+//! The screen for a letter, a spreadsheet or slides. The engine draws
+//! the document itself, and everything around it is here.
 
 use crate::{
     app::App,
@@ -15,7 +15,7 @@ use crate::{
 use companion_core::{
     browse::{Key, Mouse},
     files::{Item, Kind},
-    office::{Command, Place, Sort},
+    office::{Act, Command, Layout, List, Place, Show as As, Side, Sort, Sum, Writing},
     words,
 };
 use companion_paper::Pdf;
@@ -31,8 +31,11 @@ pub enum Tools {
     Add,
     Table,
     Picture,
+    Size,
     Rows,
     Numbers,
+    Answers,
+    SheetName,
     Slide,
     Find,
     Spelling,
@@ -47,8 +50,11 @@ impl Tools {
             Self::Add => "What would you like to add?",
             Self::Table => "How large a table?",
             Self::Picture => "Which picture?",
+            Self::Size => "This picture or box",
             Self::Rows => "Rows and columns",
             Self::Numbers => "Numbers and sorting",
+            Self::Answers => "Work something out",
+            Self::SheetName => "What is this sheet called?",
             Self::Slide => "This slide",
             Self::Find => "Find some words",
             Self::Spelling => "Check spelling",
@@ -78,10 +84,6 @@ const COLOURS: [(&str, [u8; 3]); 8] = [
 ];
 
 const FILLS: [(&str, [u8; 3]); 5] = [("Yellow", [255, 242, 150]), ("Blue", [200, 226, 250]), ("Green", [208, 240, 208]), ("Pink", [252, 214, 224]), ("White", [255, 255, 255])];
-
-fn number([red, green, blue]: [u8; 3]) -> String {
-    (u32::from(red) << 16 | u32::from(green) << 8 | u32::from(blue)).to_string()
-}
 
 /// A tool that may be on, which it says in more ways than its colour.
 fn tool(ui: &mut Ui, look: &Look, name: &str, on: bool) -> bool {
@@ -197,7 +199,7 @@ impl App {
         } else {
             "Saves by itself"
         };
-        let (title, undo, redo) = (work.title.clone(), work.can("Undo"), work.can("Redo"));
+        let (title, undo, redo) = (work.title.clone(), work.now.undo, work.now.redo);
         let mut finish = false;
         ui.horizontal_wrapped(|ui| {
             ui.set_row_height(46.0);
@@ -210,10 +212,10 @@ impl App {
             });
             finish = widgets::small(ui, &look, "Finish", look.accent, look.on_accent).clicked();
             if undo && widgets::small(ui, &look, "Undo", look.navigation, look.on_dark).clicked() {
-                self.desk.change("Undo", &[]);
+                self.desk.change(Act::Undo);
             }
             if redo && widgets::small(ui, &look, "Do again", look.navigation, look.on_dark).clicked() {
-                self.desk.change("Redo", &[]);
+                self.desk.change(Act::Redo);
             }
             if speaking {
                 if widgets::small(ui, &look, "Stop reading", look.navigation, look.on_dark).clicked() {
@@ -242,12 +244,13 @@ impl App {
         let look = self.look;
         let Some(work) = &self.desk.work else { return };
         let sort = work.sort;
-        let on = ["Bold", "Italic", "Underline"].map(|name| work.is(name));
+        let on = [("Bold", work.now.bold, Act::Bold), ("Italic", work.now.italic, Act::Italic), ("Underline", work.now.underline, Act::Underline)];
+        let (in_table, chosen) = (work.now.table.is_some(), work.object.is_some());
         let mut open = None;
         ui.horizontal_wrapped(|ui| {
-            for (name, on) in ["Bold", "Italic", "Underline"].into_iter().zip(on) {
+            for (name, on, act) in on {
                 if (sort == Sort::Words || name == "Bold") && tool(ui, &look, name, on) {
-                    self.desk.change(name, &[]);
+                    self.desk.change(act);
                 }
             }
             if tool(ui, &look, "Letters…", false) {
@@ -263,15 +266,12 @@ impl App {
                 }
                 Sort::Sheet => {
                     if tool(ui, &look, "Add up", false) {
-                        self.desk.change("AutoSum", &[]);
-                        for down in [true, false] {
-                            self.desk.tell(&Command::Key(Key { name: "Return".into(), down, ctrl: false, shift: false, alt: false }));
-                        }
+                        self.desk.change(Act::Sum(Sum::Total));
                     }
                     if tool(ui, &look, "Pounds £", false) {
-                        self.desk.change("NumberFormatCurrency", &[]);
+                        self.desk.change(Act::Show(As::Pounds));
                     }
-                    for (name, tools) in [("Rows…", Tools::Rows), ("Numbers…", Tools::Numbers)] {
+                    for (name, tools) in [("Work out…", Tools::Answers), ("Rows…", Tools::Rows), ("Numbers…", Tools::Numbers)] {
                         if tool(ui, &look, name, false) {
                             open = Some(tools);
                         }
@@ -279,10 +279,12 @@ impl App {
                 }
                 Sort::Slides => {
                     if tool(ui, &look, "New slide", false) {
-                        self.desk.change("InsertPage", &[]);
+                        self.desk.change(Act::NewSlide);
                     }
-                    if tool(ui, &look, "Picture…", false) {
-                        open = Some(Tools::Picture);
+                    for (name, tools) in [("Lines…", Tools::Lines), ("Add…", Tools::Add)] {
+                        if tool(ui, &look, name, false) {
+                            open = Some(tools);
+                        }
                     }
                     if tool(ui, &look, "This slide…", false) {
                         open = Some(Tools::Slide);
@@ -293,7 +295,13 @@ impl App {
                     }
                 }
             }
-            if sort != Sort::Slides && tool(ui, &look, "Spelling…", false) {
+            if in_table && tool(ui, &look, "Table…", false) {
+                open = Some(Tools::Rows);
+            }
+            if chosen && tool(ui, &look, "Its size…", false) {
+                open = Some(Tools::Size);
+            }
+            if tool(ui, &look, "Spelling…", false) {
                 self.save_work();
                 if let Some(work) = &mut self.desk.work {
                     work.mistake = 0;
@@ -340,7 +348,7 @@ impl App {
         });
         if done {
             work.holds = None;
-            self.desk.change("EnterString", &[("StringName", "string", &text)]);
+            self.desk.change(Act::PutIn(text));
         }
     }
 
@@ -466,6 +474,7 @@ impl App {
 
         // Read out as it changes: the box, or the line with the cursor.
         let words = match work.sort {
+            _ if !work.said.is_empty() => work.said.clone(),
             Sort::Sheet => format!("Box {}. {}", work.cell.1, if work.cell.2.is_empty() { "Empty" } else { &work.cell.2 }),
             _ if work.line.0.is_empty() => "An empty line".to_owned(),
             _ => work.line.0.clone(),
@@ -473,6 +482,7 @@ impl App {
         page.widget_info(|| WidgetInfo::labeled(Role::Document, true, "Your document"));
         ctx.accesskit_node_builder(page.id, |node| {
             node.set_value(words.as_str());
+            node.set_description("Press Ctrl and Tab to go to the buttons");
             node.set_live(egui::accesskit::Live::Polite);
         });
 
@@ -522,9 +532,8 @@ impl App {
             }
         }
         if let Some((is_column, index)) = pick {
-            let index = index.to_string();
-            let (name, which) = if is_column { ("SelectColumn", "Col") } else { ("SelectRow", "Row") };
-            self.desk.run(name, &[(which, "long", &index), ("Modifier", "short", "0")]);
+            let index = index as u32;
+            self.desk.run(if is_column { Act::PickColumn(index) } else { Act::PickRow(index) });
         }
     }
 
@@ -609,13 +618,14 @@ impl App {
                 }
                 egui::Event::Key { key, pressed, modifiers, .. } if modifiers.ctrl && key.name().len() == 1 => {
                     use egui::Key as K;
-                    let name = match key {
-                        K::B => "Bold",
-                        K::I => "Italic",
-                        K::U => "Underline",
-                        K::Z => "Undo",
-                        K::Y => "Redo",
-                        K::A => "SelectAll",
+                    let act = match key {
+                        K::B => Act::Bold,
+                        K::I => Act::Italic,
+                        K::U => Act::Underline,
+                        K::Z if modifiers.shift => Act::Redo,
+                        K::Z => Act::Undo,
+                        K::Y => Act::Redo,
+                        K::A => Act::MarkAll,
                         K::F if pressed => {
                             self.open_sheet(Sheet::Work(Tools::Find));
                             return;
@@ -629,8 +639,24 @@ impl App {
                     if !pressed {
                         continue;
                     }
-                    if key == K::A { self.desk.run(name, &[]) } else { self.desk.change(name, &[]) }
+                    if key == K::A { self.desk.run(act) } else { self.desk.change(act) }
                     changes = false;
+                }
+                egui::Event::Key { key: egui::Key::F9, pressed: true, .. } => {
+                    self.where_am_i();
+                    continue;
+                }
+                // Changes what is in a box, as in other spreadsheets.
+                egui::Event::Key { key: egui::Key::F2, pressed: true, .. } if self.desk.work.as_ref().is_some_and(|work| work.sort == Sort::Sheet) => {
+                    ctx.memory_mut(|memory| memory.request_focus(Id::unique("what the box holds")));
+                    return;
+                }
+                egui::Event::Key { key: key @ (egui::Key::PageUp | egui::Key::PageDown), pressed: true, modifiers, .. } if modifiers.ctrl => {
+                    if let Some(work) = self.desk.work.as_ref().filter(|work| work.sort != Sort::Words) {
+                        let to = (work.part + if key == egui::Key::PageUp { -1 } else { 1 }).clamp(0, work.parts.len() as i32 - 1);
+                        self.desk.tell(&Command::Part(to));
+                    }
+                    continue;
                 }
                 egui::Event::Key { key, pressed, modifiers, .. } => {
                     let Some(name) = key_name(key, false) else { continue };
@@ -654,6 +680,14 @@ impl App {
                     (work.typing, work.waiting) = (true, true);
                 }
             }
+        }
+    }
+
+    /// Says where the cursor is, or what is marked.
+    fn where_am_i(&mut self) {
+        if let Some(work) = &mut self.desk.work {
+            work.asked = true;
+            self.desk.tell(&Command::Where);
         }
     }
 
@@ -708,8 +742,16 @@ impl App {
             Sort::Sheet => {
                 let parts = work.parts.clone();
                 let mut go = None;
+                // Those on both sides of the one in use, when there are many.
+                let first = (part.max(0) as usize).saturating_sub(2).min(parts.len().saturating_sub(5));
                 ui.horizontal(|ui| {
-                    for (index, name) in parts.iter().enumerate().take(6) {
+                    if first > 0 && tool(ui, &look, "‹ Before", false) {
+                        go = Some(part - 1);
+                    }
+                    if first + 5 < parts.len() && tool(ui, &look, "Next ›", false) {
+                        go = Some(part + 1);
+                    }
+                    for (index, name) in parts.iter().enumerate().skip(first).take(5) {
                         if tool(ui, &look, name, index as i32 == part) && index as i32 != part {
                             go = Some(index as i32);
                         }
@@ -724,8 +766,12 @@ impl App {
         }
         let offered = self.finishing(&ctx);
         if offered.is_empty() {
-            let words = if work.sort == Sort::Slides { "Press twice on some words to change them." } else { "Press on the page and type. Everything saves by itself." };
-            return widgets::words(ui, &look, words);
+            let words = match work.sort {
+                Sort::Slides => "Press twice on some words to change them, or press Tab and then Enter.".to_owned(),
+                _ if work.page.1 > 1 => format!("Page {} of {}. Everything saves by itself.", work.page.0, work.page.1),
+                _ => "Press on the page and type. Everything saves by itself.".to_owned(),
+            };
+            return widgets::words(ui, &look, &words);
         }
         ui.horizontal(|ui| {
             for (index, word) in offered.iter().enumerate().take(5) {
@@ -767,7 +813,7 @@ impl App {
     }
 
     /// Colours as squares with their names.
-    fn colours(ui: &mut Ui, look: &Look, title: &str, choices: &[(&str, [u8; 3])]) -> Option<String> {
+    fn colours(ui: &mut Ui, look: &Look, title: &str, choices: &[(&str, [u8; 3])]) -> Option<[u8; 3]> {
         let mut picked = None;
         widgets::subheading(ui, look, title);
         ui.horizontal_wrapped(|ui| {
@@ -775,7 +821,7 @@ impl App {
                 let colour = Color32::from_rgb(*red, *green, *blue);
                 let ink = if u32::from(*red) + u32::from(*green) + u32::from(*blue) > 420 { Color32::BLACK } else { Color32::WHITE };
                 if widgets::small(ui, look, name, colour, ink).clicked() {
-                    picked = Some(number([*red, *green, *blue]));
+                    picked = Some([*red, *green, *blue]);
                 }
             }
         });
@@ -789,52 +835,41 @@ impl App {
         let mut done = false;
         match tools {
             Tools::Letters => {
-                if sort == Sort::Words && let Some(pick) = Self::picked(ui, &look, "What is it?", &["Title", "Heading", "Ordinary writing"]) {
-                    let style = ["Title", "Heading 1", "Standard"][pick];
-                    self.desk.change("StyleApply", &[("Style", "string", style), ("FamilyName", "string", "ParagraphStyles")]);
+                if sort != Sort::Sheet && let Some(pick) = Self::picked(ui, &look, "What is it?", &["Title", "Heading", "Ordinary writing"]) {
+                    self.desk.change(Act::Writing([Writing::Title, Writing::Heading, Writing::Ordinary][pick]));
                     done = true;
                 }
-                const SIZES: [&str; 7] = ["12", "14", "18", "22", "28", "36", "48"];
-                if let Some(pick) = Self::picked(ui, &look, "How large?", &SIZES) {
-                    self.desk.change("FontHeight", &[("FontHeight.Height", "float", SIZES[pick])]);
+                const SIZES: [(&str, f64); 7] = [("12", 12.0), ("14", 14.0), ("18", 18.0), ("22", 22.0), ("28", 28.0), ("36", 36.0), ("48", 48.0)];
+                if let Some(pick) = Self::picked(ui, &look, "How large?", &SIZES.map(|(name, _)| name)) {
+                    self.desk.change(Act::Size(SIZES[pick].1));
                     done = true;
                 }
                 if let Some(pick) = Self::picked(ui, &look, "Which letters?", &["Clear", "Like a book", "Like a typewriter"]) {
                     let name = ["Liberation Sans", "Liberation Serif", "Liberation Mono"][pick];
-                    self.desk.change("CharFontName", &[("CharFontName.FamilyName", "string", name)]);
+                    self.desk.change(Act::Font(name.into()));
                     done = true;
                 }
                 if let Some(colour) = Self::colours(ui, &look, "What colour?", &COLOURS) {
-                    self.desk.change("Color", &[("Color.Color", "long", &colour)]);
+                    self.desk.change(Act::Colour(colour));
                     done = true;
                 }
                 widgets::words(ui, &look, if sort == Sort::Sheet { "This changes the boxes you have marked." } else { "This changes the words you have marked, or the ones you type next." });
             }
             Tools::Lines => {
                 if let Some(pick) = Self::picked(ui, &look, "Where on the page?", &["At the left", "In the middle", "At the right"]) {
-                    self.desk.change(["LeftPara", "CenterPara", "RightPara"][pick], &[]);
+                    self.desk.change(Act::Side([Side::Left, Side::Middle, Side::Right][pick]));
                     done = true;
                 }
                 if let Some(pick) = Self::picked(ui, &look, "A list", &["With dots", "With numbers", "No list"]) {
-                    let now = |name: &str| self.desk.work.as_ref().is_some_and(|work| work.is(name));
-                    let name = match pick {
-                        0 => "DefaultBullet",
-                        1 => "DefaultNumbering",
-                        _ if now("DefaultNumbering") => "DefaultNumbering",
-                        _ => "DefaultBullet",
-                    };
-                    // Pressed again, the same button takes the list away.
-                    if now(name) == (pick == 2) {
-                        self.desk.change(name, &[]);
-                    }
+                    self.desk.change(Act::List([List::Dots, List::Numbers, List::None][pick]));
                     done = true;
                 }
                 if let Some(pick) = Self::picked(ui, &look, "Room between the lines", &["Close", "Some room", "Double"]) {
-                    self.desk.change(["SpacePara1", "SpacePara15", "SpacePara2"][pick], &[]);
+                    self.desk.change(Act::Apart([1.0, 1.5, 2.0][pick]));
                     done = true;
                 }
             }
-            Tools::Add => match Self::picked(ui, &look, "Where the cursor is", &["A picture", "A table", "Today’s date", "A new page", "A line across"]) {
+            Tools::Add => match Self::picked(ui, &look, "Where the cursor is", if sort == Sort::Slides { &["A picture", "A table", "Today’s date", "A new box of words"] } else { &["A picture", "A table", "Today’s date", "A new page", "A line across"] }) {
                 Some(0) => self.open_sheet(Sheet::Work(Tools::Picture)),
                 Some(1) => self.open_sheet(Sheet::Work(Tools::Table)),
                 Some(2) => {
@@ -842,64 +877,134 @@ impl App {
                     done = true;
                 }
                 Some(3) => {
-                    self.desk.change("InsertPagebreak", &[]);
+                    self.desk.change(if sort == Sort::Slides { Act::NewBox } else { Act::NewPage });
                     done = true;
                 }
                 Some(4) => {
-                    self.desk.change("StyleApply", &[("Style", "string", "Horizontal Line"), ("FamilyName", "string", "ParagraphStyles")]);
-                    self.send_key("Return", false);
+                    self.desk.change(Act::LineAcross);
                     done = true;
                 }
                 _ => {}
             },
             Tools::Table => {
-                const SIZES: [(&str, &str, &str); 6] = [("2 across, 3 down", "2", "3"), ("2 across, 6 down", "2", "6"), ("3 across, 4 down", "3", "4"), ("3 across, 8 down", "3", "8"), ("4 across, 6 down", "4", "6"), ("7 across, 5 down, like a month", "7", "5")];
+                const SIZES: [(&str, usize, usize); 6] = [("2 across, 3 down", 2, 3), ("2 across, 6 down", 2, 6), ("3 across, 4 down", 3, 4), ("3 across, 8 down", 3, 8), ("4 across, 6 down", 4, 6), ("7 across, 5 down, like a month", 7, 5)];
                 if let Some(pick) = Self::picked(ui, &look, "You can press Tab at the end for one more row", &SIZES.map(|(name, ..)| name)) {
-                    self.desk.change("InsertTable", &[("Columns", "long", SIZES[pick].1), ("Rows", "long", SIZES[pick].2)]);
+                    self.desk.change(Act::Table { across: SIZES[pick].1, down: SIZES[pick].2 });
                     done = true;
                 }
             }
             Tools::Picture => self.choose_picture(ui, &ctx),
+            Tools::Size => {
+                if let Some(pick) = Self::picked(ui, &look, "How large?", &["Larger", "Smaller", "Take it out"]) {
+                    match pick {
+                        2 => {
+                            self.send_key("Delete", false);
+                            if let Some(work) = &mut self.desk.work {
+                                work.touched();
+                            }
+                        }
+                        _ => self.desk.change(Act::PictureSize([1.25, 0.8][pick])),
+                    }
+                    // It stays open, so that this can be pressed again.
+                    done = pick == 2;
+                }
+                if sort == Sort::Slides {
+                    widgets::words(ui, &look, "To move it, use the arrow keys, or drag it.");
+                }
+                done |= widgets::button(ui, &look, None, "Done", Style::Main).clicked();
+            }
             Tools::Rows => {
-                const ALL: [(&str, &str); 7] = [
-                    ("New row above", "InsertRowsBefore"),
-                    ("New row below", "InsertRowsAfter"),
-                    ("New column before", "InsertColumnsBefore"),
-                    ("New column after", "InsertColumnsAfter"),
-                    ("Take this row out", "DeleteRows"),
-                    ("Take this column out", "DeleteColumns"),
-                    ("Make the column fit its words", "SetOptimalColumnWidthDirect"),
+                const ALL: [(&str, Act); 6] = [
+                    ("New row above", Act::RowAbove),
+                    ("New row below", Act::RowBelow),
+                    ("New column before", Act::ColumnBefore),
+                    ("New column after", Act::ColumnAfter),
+                    ("Take this row out", Act::TakeRow),
+                    ("Take this column out", Act::TakeColumn),
                 ];
-                if let Some(pick) = Self::picked(ui, &look, "Where the marked box is", &ALL.map(|(name, _)| name)) {
-                    self.desk.change(ALL[pick].1, &[]);
+                if let Some(pick) = Self::picked(ui, &look, if sort == Sort::Sheet { "Where the marked box is" } else { "Where the cursor is" }, &ALL.map(|(name, _)| name)) {
+                    self.desk.change(ALL[pick].1.clone());
                     done = true;
                 }
-                if Self::picked(ui, &look, "Another page", &["Add a new sheet"]).is_some() {
-                    let name = format!("Sheet {}", self.desk.work.as_ref().map_or(1, |work| work.parts.len()) + 1);
-                    self.desk.change("Insert", &[("Name", "string", &name), ("Index", "long", "32767")]);
+                if sort == Sort::Sheet {
+                    if let Some(pick) = Self::picked(ui, &look, "This column", &["Make it fit its words", "Wider", "Narrower"]) {
+                        self.desk.change([Act::FitColumn, Act::Wider(true), Act::Wider(false)][pick].clone());
+                        done = pick == 0;
+                    }
+                    let mut choices = vec!["Add a new sheet", "Change its name"];
+                    let count = self.desk.work.as_ref().map_or(1, |work| work.parts.len());
+                    if count > 1 {
+                        choices.push("Take this sheet out");
+                    }
+                    match Self::picked(ui, &look, "The whole sheet", &choices) {
+                        Some(0) => {
+                            self.desk.change(Act::NewSheet(format!("Sheet {}", count + 1)));
+                            done = true;
+                        }
+                        Some(1) => {
+                            self.desk.name.clear();
+                            self.desk.asking = true;
+                            self.open_sheet(Sheet::Work(Tools::SheetName));
+                        }
+                        Some(_) => {
+                            self.desk.change(Act::TakeSheet);
+                            done = true;
+                        }
+                        None => {}
+                    }
+                } else if Self::picked(ui, &look, "The whole table", &["Take the table out"]).is_some() {
+                    self.desk.change(Act::TakeTable);
+                    done = true;
+                }
+            }
+            Tools::SheetName => {
+                let width = ui.available_width() - 4.0;
+                let named = widgets::wording(ui, &look, "Its new name, such as “January”", &mut self.desk.name, width, true);
+                if std::mem::take(&mut self.desk.asking) {
+                    named.request_focus();
+                }
+                let enter = named.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let name = self.desk.name.trim().to_owned();
+                if (widgets::button(ui, &look, None, "Use this name", Style::Main).clicked() || enter) && !name.is_empty() {
+                    self.desk.change(Act::NameSheet(name));
+                    done = true;
+                }
+            }
+            Tools::Answers => {
+                const ALL: [(&str, Sum); 5] = [("Add them up", Sum::Total), ("The average", Sum::Average), ("The largest", Sum::Largest), ("The smallest", Sum::Smallest), ("How many there are", Sum::Count)];
+                if let Some(pick) = Self::picked(ui, &look, "From the numbers above, or the ones you have marked", &ALL.map(|(name, _)| name)) {
+                    self.desk.change(Act::Sum(ALL[pick].1));
+                    done = true;
+                }
+                if Self::picked(ui, &look, "The same in every marked box", &["Copy the first one down"]).is_some() {
+                    self.desk.change(Act::CopyDown);
                     done = true;
                 }
             }
             Tools::Numbers => {
-                const ALL: [(&str, &str); 5] = [("Pounds £", "NumberFormatCurrency"), ("Per cent %", "NumberFormatPercent"), ("A date", "NumberFormatDate"), ("Two decimal places", "NumberFormatDecimal"), ("Ordinary", "NumberFormatStandard")];
+                const ALL: [(&str, As); 5] = [("Pounds £", As::Pounds), ("Per cent %", As::Percent), ("A date", As::Date), ("Two decimal places", As::TwoPlaces), ("Ordinary", As::Ordinary)];
                 if let Some(pick) = Self::picked(ui, &look, "Show the numbers as", &ALL.map(|(name, _)| name)) {
-                    self.desk.change(ALL[pick].1, &[]);
+                    self.desk.change(Act::Show(ALL[pick].1));
                     done = true;
                 }
                 if let Some(pick) = Self::picked(ui, &look, "Put them in order", &["A to Z, or smallest first", "Z to A, or largest first"]) {
-                    self.desk.change(["SortAscending", "SortDescending"][pick], &[]);
+                    self.desk.change(Act::Sort { up: pick == 0 });
                     done = true;
                 }
                 if let Some(colour) = Self::colours(ui, &look, "Colour behind the boxes", &FILLS) {
-                    self.desk.change("BackgroundColor", &[("BackgroundColor.Color", "long", &colour)]);
+                    self.desk.change(Act::Behind(colour));
                     done = true;
                 }
             }
             Tools::Slide => {
+                if let Some(colour) = Self::colours(ui, &look, "Colour behind it", &FILLS) {
+                    self.desk.change(Act::Behind(colour));
+                    done = true;
+                }
                 let (part, count) = self.desk.work.as_ref().map_or((0, 1), |work| (work.part, work.parts.len() as i32));
-                match Self::picked(ui, &look, "What is on it?", &["A title and words", "A title and two lists", "Only a title", "Nothing"]) {
+                match Self::picked(ui, &look, "What is on it?", &["A large title", "A title and words", "A title and two lists", "Only a title", "Nothing"]) {
                     Some(pick) => {
-                        self.desk.change("AssignLayout", &[("WhatLayout", "long", ["1", "3", "19", "20"][pick])]);
+                        self.desk.change(Act::Layout([Layout::Opening, Layout::Words, Layout::TwoLists, Layout::Title, Layout::Nothing][pick]));
                         done = true;
                     }
                     None => {
@@ -915,14 +1020,9 @@ impl App {
                         }
                         if let Some(pick) = Self::picked(ui, &look, "The whole slide", &choices) {
                             match choices[pick] {
-                                "Make a copy of it" => self.desk.change("DuplicatePage", &[]),
-                                "Take it out" => self.desk.change("DeletePage", &[]),
-                                earlier => {
-                                    self.desk.tell(&Command::MovePart(if earlier == "Move it earlier" { part - 1 } else { part + 1 }));
-                                    if let Some(work) = &mut self.desk.work {
-                                        work.touched();
-                                    }
-                                }
+                                "Make a copy of it" => self.desk.change(Act::CopySlide),
+                                "Take it out" => self.desk.change(Act::TakeSlide),
+                                earlier => self.desk.change(Act::MoveSlide(if earlier == "Move it earlier" { -1 } else { 1 })),
                             }
                             done = true;
                         }
@@ -945,20 +1045,24 @@ impl App {
             Tools::Spelling => done = self.work_spelling(ui, &ctx),
             Tools::More => {
                 let can_go_back = self.desk.work.as_ref().is_some_and(|work| work.before.is_some());
-                let mut choices = vec!["Find some words", "Mark everything", "Show it in its usual size"];
+                let mut choices = vec!["Find some words", "Mark everything", "Show it in its usual size", "Where am I?"];
                 if can_go_back {
                     choices.push("Put it back as it was when I opened it");
                 }
                 match Self::picked(ui, &look, "What would you like to do?", &choices) {
                     Some(0) => self.open_sheet(Sheet::Work(Tools::Find)),
                     Some(1) => {
-                        self.desk.run("SelectAll", &[]);
+                        self.desk.run(Act::MarkAll);
                         done = true;
                     }
                     Some(2) => {
                         if let Some(work) = &mut self.desk.work {
                             work.zoom = 1.0;
                         }
+                        done = true;
+                    }
+                    Some(3) => {
+                        self.where_am_i();
                         done = true;
                     }
                     Some(_) => {
@@ -1013,16 +1117,11 @@ impl App {
             }
         });
         if let Some(right) = use_ {
-            self.desk.change(
-                "ExecuteSearch",
-                &[
-                    ("SearchItem.SearchString", "string", word),
-                    ("SearchItem.ReplaceString", "string", &right),
-                    ("SearchItem.Backward", "boolean", "false"),
-                    ("SearchItem.WordOnly", "boolean", "true"),
-                    ("SearchItem.Command", "long", "3"),
-                ],
-            );
+            let wrong = word.clone();
+            self.desk.tell(&Command::PutRight(wrong, right));
+            if let Some(work) = &mut self.desk.work {
+                work.touched();
+            }
             self.save_work();
         }
         false

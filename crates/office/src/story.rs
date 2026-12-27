@@ -199,8 +199,6 @@ pub enum Change {
 pub trait Dialect {
     /// The same style with something changed, in its own words and worked out.
     fn changed(&self, para: &Para, style: &Style, change: &Change) -> Style;
-    /// A new style with the looks that ordinary letters have in this paragraph.
-    fn plain(&self, para: &Para, like: &Style) -> Style;
 }
 
 /// A story that is being written in.

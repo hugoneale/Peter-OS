@@ -9,7 +9,7 @@ use crate::{
 };
 use companion_core::{
     browse::{Key, Mouse},
-    office::{Act, Command, Event, Move, Place, Sort},
+    office::{Act, Command, Event, List, Move, Place, Side, Sort, Writing},
 };
 use std::{
     fs::File,
@@ -62,6 +62,8 @@ struct Engine {
     stale: Option<Instant>,
     /// Something was really changed, so there is something to save.
     modified: bool,
+    /// The file it came from is of an older kind, which is never written over.
+    older: bool,
     told: Told,
     size: (f64, f64),
     pressed: Option<(f64, f64)>,
@@ -105,6 +107,7 @@ impl Engine {
             Command::Open(path) => {
                 let opened = std::fs::read(&path).map_err(|_| Trouble::Damaged).and_then(|bytes| open(&bytes, &path));
                 self.start(opened);
+                self.older = !Sort::can_keep(&path);
             }
             Command::New(sort) => self.start(Ok((open::new(sort), sort))),
             Command::Taken => self.waiting = false,
@@ -172,6 +175,12 @@ impl Engine {
             Command::Type(words) => {
                 editor.type_in(&words);
                 modified = true;
+                // Each word is said when it is finished.
+                if sort != Sort::Sheet && words.ends_with(|c: char| c.is_whitespace() || ",.;:!?".contains(c)) {
+                    let told = editor.told();
+                    let before: String = told.line.chars().take(told.at).collect();
+                    say = before.split_whitespace().next_back().unwrap_or_default().to_owned();
+                }
             }
             Command::Paste(words) => {
                 editor.paste(&words);
@@ -218,7 +227,10 @@ impl Engine {
                 }
             }
             Command::Save(path) => {
-                let ok = !self.modified && path.exists() || editor.bytes().is_some_and(|bytes| swap_in(&path, &bytes));
+                // Only looking at an older one makes no new file.
+                let same = !self.modified && (path.exists() || self.older);
+                self.older &= same;
+                let ok = same || editor.bytes().is_some_and(|bytes| swap_in(&path, &bytes));
                 self.modified &= !ok;
                 tell(&Event::Saved { path, ok });
                 if ok {
@@ -442,6 +454,37 @@ fn done(act: &Act, told: &Told) -> String {
         Act::Undo => "Undone".into(),
         Act::Redo => "Done again".into(),
         Act::MarkAll => "Everything is marked".into(),
+        _ if !told.spoken.is_empty() => told.spoken.clone(),
+        Act::Size(size) => format!("Letters of size {size}"),
+        Act::Font(_) => "The letters are different now".into(),
+        Act::Colour(_) | Act::Behind(_) => "The colour is different now".into(),
+        Act::Side(side) => match side {
+            Side::Left => "At the left",
+            Side::Middle => "In the middle",
+            Side::Right => "At the right",
+        }
+        .into(),
+        Act::List(list) => match list {
+            List::None => "No list",
+            List::Dots => "A list with dots",
+            List::Numbers => "A list with numbers",
+        }
+        .into(),
+        Act::Apart(_) => "The lines are moved".into(),
+        Act::Writing(writing) => match writing {
+            Writing::Title => "A title",
+            Writing::Heading => "A heading",
+            Writing::Ordinary => "Ordinary writing",
+        }
+        .into(),
+        Act::NewPage => "A new page".into(),
+        Act::LineAcross => "A line across the page".into(),
+        Act::PictureSize(by) => if *by > 1.0 { "Larger" } else { "Smaller" }.into(),
+        Act::TakeTable => "The table is taken out".into(),
+        Act::TakeRow => format!("The row is taken out. {}", place(told, Sort::Words)),
+        Act::TakeColumn => format!("The column is taken out. {}", place(told, Sort::Words)),
+        Act::RowAbove | Act::RowBelow => format!("A new row. {}", place(told, Sort::Words)),
+        Act::ColumnBefore | Act::ColumnAfter => format!("A new column. {}", place(told, Sort::Words)),
         Act::Table { across, down } => format!("A table with {across} across and {down} down. Press Tab to go to the next box."),
         _ => told.spoken.clone(),
     }

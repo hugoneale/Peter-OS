@@ -766,10 +766,6 @@ impl Editor for Words {
         (wide, self.pages.last().map_or(100.0, |page| page.area[1] + page.area[3]))
     }
 
-    fn pages(&self) -> Vec<Area> {
-        self.pages.iter().map(|page| page.area).collect()
-    }
-
     fn paint(&self, screen: &mut Screen, area: Area) {
         const DESK: Colour = [214, 211, 204];
         for (index, page) in self.pages.iter().enumerate() {
