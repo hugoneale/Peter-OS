@@ -456,7 +456,7 @@ impl App {
                 self.add_event(*event, ctx);
                 self.sheets.retain(|sheet| *sheet != Sheet::Event);
                 self.open_sheet(Sheet::CheckEvent);
-                self.say("Is this right?");
+                self.ask_about_event();
             }
             Intent::NewLetter => self.new_letter(ctx),
             Intent::NewWork(sort) => self.ask_for_name(sort, ctx),

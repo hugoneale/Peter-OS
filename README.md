@@ -266,6 +266,9 @@ Open it from Home. Type what is on in your own words, such as "dentist on Tuesda
 at 2:30" or "bins every Monday", and check what was understood before saving. The
 same works in the box on Home: "Remind me to ring Susan tomorrow at 3".
 
+Companion says what it understood and asks if it is right. While talking, "yes please",
+"no" or "change it" is enough, without any AI.
+
 A reminder is spoken, and stays on the screen until you answer it. Medicine and
 things to do can be ticked off, or put off for ten minutes. If another program is
 open, the floating Home button turns yellow and says Reminder. Reminders need

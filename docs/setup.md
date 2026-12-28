@@ -14,7 +14,8 @@ new versions come by themselves. Records stay in `%LOCALAPPDATA%\CompanionDeskto
 2. Nothing: it looks at the account, Windows, the room on the disk, and whether Companion
    is open. It stops when it was opened with another person's administrator password,
    because Companion would then go to that person.
-3. What would help most. This changes Setup at once, and Companion starts out that way.
+3. What is hard for them, the same list as in Companion, and more than one can be chosen.
+   This changes Setup at once, and Companion starts out that way.
 4. How Companion opens: with the computer, only by hand, or, for a helper to choose,
    instead of Windows.
 5. Install. Nothing on the computer has changed before this.

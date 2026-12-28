@@ -521,6 +521,8 @@ fn the_songs_on_a_music_disc_are_shown_and_played_in_order() {
     // Getting it ready to take out puts the song away first.
     h.state_mut().remove_device(&disc, &ctx);
     assert!(h.state().player.on.is_none());
+    // Its answer comes from elsewhere, and is said when it does.
+    wait_for(&mut h, |app| app.devices.busy.is_none());
     h.state_mut().devices_changed(vec![]);
     settle(&mut h);
     h.state_mut().told_to_play(&companion_core::intent::Playing::Some("disc".into()), &ctx);
@@ -4916,7 +4918,7 @@ fn a_report_says_what_went_wrong_and_nothing_private() {
     let saved: Vec<_> = fs::read_dir(&downloads).unwrap().flatten().map(|file| file.path()).collect();
     assert_eq!(saved.len(), 1);
     let report = fs::read_to_string(&saved[0]).unwrap();
-    for wanted in ["The pages went blank", "Companion 0.", "Screen: 1280 by 760", "page Money", "page Help", "pop-up Report", "said something [crates/shell/src/", "FAILED saving: Custom { kind: StorageFull"] {
+    for wanted in ["The pages went blank", concat!("Companion ", env!("CARGO_PKG_VERSION")), "Screen: 1280 by 760", "page Money", "page Help", "pop-up Report", "said something [crates/shell/src/", "FAILED saving: Custom { kind: StorageFull"] {
         assert!(report.contains(wanted), "{wanted} is not in {report}");
     }
     for private in ["zebedee", "swordfish", "987.65", "98765"] {

@@ -12,7 +12,7 @@ use crate::{
 };
 use companion_core::{
     log,
-    settings::{Profile, Settings, StartMode, Theme},
+    settings::{Need, Settings, StartMode, Theme},
     storage::Store,
     supervise::Graphics,
 };
@@ -380,9 +380,9 @@ impl Setup {
                 }
             }
             Page::Helping => Shown {
-                title: format!("What would help {} most?", if self.helper { "them" } else { "you" }),
-                words: text(&["Press one to see it at once. Not sure? Leave it on Standard. All of it can be changed later, in Settings."]),
-                tiles: Profile::ALL.map(|profile| (picture(profile), profile.name().into(), profile.description().into(), Some(profile == self.settings.profile))).into(),
+                title: format!("What is hard for {}?", if self.helper { "them" } else { "you" }),
+                words: text(&["Press everything that is hard, and press again to take it back. If nothing is, just press Next. All of it can be changed later, in Settings."]),
+                tiles: Need::ALL.map(|need| (picture(need), need.name().into(), need.description().into(), Some(self.settings.hard.is(need)))).into(),
                 main: Some((Icon::Tick, "Next")),
                 back: true,
                 ..Shown::default()
@@ -532,12 +532,19 @@ impl Setup {
                 }
             }
             Page::Helping => {
-                self.settings.apply_profile(Profile::ALL[index]);
+                // The same list as in Companion, and more than one can be hard.
+                let need = Need::ALL[index];
+                let on = !self.settings.hard.is(need);
+                self.settings.set_need(need, on);
                 if self.computer.strong_contrast {
                     self.settings.theme = Theme::Strong;
                 }
                 self.show_looks(ctx);
-                self.say_chosen(Profile::ALL[index].name());
+                if on {
+                    self.say_chosen(need.name());
+                } else if self.aloud {
+                    self.hands.say(&format!("{} is not chosen now.", need.name()));
+                }
             }
             Page::Opening => {
                 self.opens = [Opens::WithComputer, Opens::ByHand, Opens::Instead][index];
@@ -786,9 +793,9 @@ impl Setup {
                 }
             });
         }
-        let tiles: Vec<_> = shown.tiles.iter().map(|(icon, title, about, on)| Tile { icon: Some(*icon), title, about, kind: on.map_or(Kind::Open, Kind::Choice) }).collect();
+        let tiles: Vec<_> = shown.tiles.iter().map(|(icon, title, about, on)| Tile { icon: Some(*icon), title, about, kind: on.map_or(Kind::Open, if self.page == Page::Helping { Kind::Switch } else { Kind::Choice }) }).collect();
         if !tiles.is_empty() {
-            let across = if tiles.len() == 6 { 3 } else { 2 };
+            let across = if self.page == Page::Helping { 3 } else { 2 };
             if let Some(index) = layout::filled(ui, &look, 330.0, across, &tiles, 8.0, 150.0) {
                 self.choose(index, &ui.ctx().clone());
             }
@@ -810,14 +817,17 @@ fn capital(words: &str) -> String {
     letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
-fn picture(profile: Profile) -> Icon {
-    match profile {
-        Profile::Standard => Icon::Home,
-        Profile::LowVision => Icon::Eye,
-        Profile::Hearing => Icon::Speaker,
-        Profile::Guided => Icon::Help,
-        Profile::Steady => Icon::Mouse,
-        Profile::Reading => Icon::Document,
+fn picture(need: Need) -> Icon {
+    match need {
+        Need::Seeing => Icon::Eye,
+        Need::Blind => Icon::Speaker,
+        Need::Hearing => Icon::Microphone,
+        Need::Memory => Icon::Calendar,
+        Need::Hands => Icon::Mouse,
+        Need::OneButton => Icon::Keyboard,
+        Need::Speaking => Icon::People,
+        Need::Reading => Icon::Document,
+        Need::New => Icon::Help,
     }
 }
 
@@ -1003,7 +1013,11 @@ mod tests {
         assert!(t.hands.done().is_empty() && !t.dir.path().join("settings.json").exists(), "nothing changes before Install");
         t.button("Next");
         t.picture("3-helping");
-        t.press(Role::RadioButton, "Shaky hands");
+        t.press(Role::CheckBox, Need::Hands.name());
+        t.press(Role::CheckBox, Need::Hearing.name());
+        t.press(Role::CheckBox, Need::Reading.name());
+        t.press(Role::CheckBox, Need::Reading.name());
+        t.picture("3-helping-chosen");
         t.button("Next");
         t.picture("4-opening");
         assert!(t.harness.query_by_role_and_label(Role::RadioButton, "Instead of Windows").is_none(), "only a helper is offered that");
@@ -1014,7 +1028,7 @@ mod tests {
         t.picture("6-done");
         assert_eq!((t.page(), t.hands.done()), (Page::Done, vec!["install".to_owned(), "start true false".into()]));
         let kept = t.settings();
-        assert!(kept.profile == Profile::Steady && !kept.setup_done && kept.start_mode == StartMode::OverWindows);
+        assert!(Need::ALL.into_iter().all(|need| kept.hard.is(need) == [Need::Hands, Need::Hearing].contains(&need)) && kept.needs.flash && !kept.setup_done && kept.start_mode == StartMode::OverWindows);
         t.button("Open Companion now");
         assert_eq!(t.hands.done()[2], "open");
         let commands = &t.harness.output().viewport_output[&egui::ViewportId::ROOT].commands;

@@ -729,7 +729,7 @@ impl App {
         }
     }
 
-    fn heard(&mut self, heard: Heard, ctx: &Context) {
+    pub fn heard(&mut self, heard: Heard, ctx: &Context) {
         let Some(talk) = &mut self.talk else { return };
         match heard {
             Heard::Ready => {
@@ -743,6 +743,9 @@ impl App {
             Heard::Words(words) => {
                 talk.quiet_tries = 0;
                 // Somebody who paused and then carried on is still asking one thing.
+                if self.answers_event(&words) {
+                    return;
+                }
                 let whole = if self.brain.is_thinking() { format!("{} {words}", self.brain.question) } else { words };
                 if self.page == Page::Home { self.search_everything(&whole, ctx) } else { self.request(&whole, ctx) }
             }

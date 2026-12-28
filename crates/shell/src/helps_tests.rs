@@ -185,6 +185,35 @@ fn what_people_say_is_shown_and_not_kept() {
     assert!(!kept.into_iter().any(|file| String::from_utf8_lossy(&std::fs::read(file.path()).unwrap()).contains("some tea")));
 }
 
+/// Without an AI, because most people have none.
+#[test]
+fn a_reminder_can_be_agreed_to_by_saying_so() {
+    let computer = Computer::new(ready());
+    let mut h = computer.open();
+    let ctx = h.ctx.clone();
+    assert!(!h.state().brain.is_connected());
+    h.state_mut().pretend_to_listen();
+    let say = |h: &mut Harness<'_, App>, words: &str| {
+        h.state_mut().heard(Heard::Words(words.into()), &ctx);
+        settle(h);
+    };
+    say(&mut h, "Remind me to ring Susan tomorrow at 3 pm");
+    assert_eq!(h.state().sheets, [Sheet::CheckEvent]);
+    let asked = h.state().caption().to_owned();
+    assert!(asked.contains("usan") && asked.contains("3:00 PM") && asked.contains("say yes"), "{asked}");
+    // Half an answer adds nothing.
+    say(&mut h, "Yes but at four");
+    assert!(h.state().sheets == [Sheet::CheckEvent] && h.state().days.all.events.is_empty());
+    say(&mut h, "Yes please.");
+    assert!(h.state().sheets.is_empty() && h.state().days.all.events.len() == 1, "{}", h.state().caption());
+    say(&mut h, "Remind me to ring Anna tomorrow at 4 pm");
+    say(&mut h, "No thank you");
+    assert!(h.state().sheets.is_empty() && h.state().days.all.events.len() == 1);
+    say(&mut h, "Remind me to ring Anna tomorrow at 4 pm");
+    say(&mut h, "Change it");
+    assert!(h.state().sheets == [Sheet::Event] && h.state().days.all.events.len() == 1);
+}
+
 fn lit(h: &Harness<'_, App>) -> Option<String> {
     h.ctx.with_plugin(|helper: &mut Helper| helper.turns.words()).flatten()
 }
