@@ -41,7 +41,7 @@ use windows::{
 const WINLOGON: &str = "Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon";
 const SHELL: &str = "Shell";
 /// What a helper has to know before Companion takes the place of the desktop.
-pub const BEFORE_INSTEAD: &str = "For a helper to choose. The normal desktop, Start menu and taskbar will not open, and nor will messages from other apps. Set up the internet, the printer and any other apps first. To get normal Windows back, press Normal Windows, or press Ctrl, Alt and Home together, or hold Shift straight after typing the password. If Companion ever fails, normal Windows comes back by itself.";
+pub const BEFORE_INSTEAD: &str = "For a helper to choose. The normal desktop, Start menu and taskbar will not open, and nor will messages from other apps. Set up the internet, the printer and any other apps first. To get normal Windows back, press Normal Windows, or press Ctrl, Alt and Home together. If Companion ever fails, normal Windows comes back by itself.";
 /// Companion was opened by Windows as its shell.
 pub const AS_SHELL: &str = "--instead-of-windows";
 /// Companion was opened by the copy above, which is waiting for it to close.
