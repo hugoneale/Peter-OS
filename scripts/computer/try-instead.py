@@ -1,9 +1,9 @@
 """Starts a whole pretend computer with Companion instead of the Windows desktop,
 then breaks it in every way that could leave somebody at an empty screen.
 
-    python3 try-instead.py home|pro|ten WORK FILES [shift]
+    python3 try-instead.py home|pro|ten WORK FILES [shift|update]
 
-The last word tries only that part, three times over.
+The last word tries only that part.
 
 FILES holds old.exe and new.exe, built as in try-updates.py, and a folder `site`
 with version 1000.99.0 published and signed in it.
@@ -110,6 +110,34 @@ def shift():
     check("Companion opens again at the next sign-in", COMPANION, 180)
 
 
+def update():
+    # A new version. There is none before this, so that it can't be mistaken for a
+    # screen that was opened again.
+    threading.Thread(target=http.server.ThreadingHTTPServer(("0.0.0.0", 8765), site).serve_forever, daemon=True).start()
+    c.restart()
+    check("a new version comes", "(Get-Content \"$data\\update\\state.json\" -Raw) -match '1000.99.0'", 240)
+    time.sleep(5)
+    c.restart()
+    check("the new version is put in place", "(Get-FileHash $exe).Hash -eq (Get-FileHash C:\\try\\new.exe).Hash", 180)
+    check("Companion is open", COMPANION)
+    c.restart()
+    check("the new version opens by itself", COMPANION, 180)
+    check("and it is still chosen", INSTEAD)
+
+
+def never_opens():
+    # A program that can never stay open.
+    for _ in range(4):
+        if yes("Desktop"):
+            break  # this computer's own fault with OpenGL also counted
+        stop("Screens")
+        time.sleep(6)
+    check("after four faults, the normal desktop comes", "Desktop", 120)
+    check("a new version comes and is tried", "(Get-FileHash $exe).Hash -eq (Get-FileHash C:\\try\\new.exe).Hash", 200)
+    check("but it leaves the normal desktop as it is", "(Desktop) -and -not (Shell)")
+    choose()
+
+
 def finish():
     print("\n".join(["", *(f"FAILED: {what}" for what in failed)]) if failed else "Everything went as it should.")
     sys.exit(bool(failed))
@@ -143,6 +171,11 @@ choose()
 if ONLY == "shift":
     for _ in range(3):
         shift()
+    finish()
+if ONLY == "update":
+    update()
+    choose()
+    never_opens()
     finish()
 
 # Faults while it is open.
@@ -232,18 +265,7 @@ check("a helper gets the normal desktop from a frozen screen", NORMAL, 40)
 
 shift()
 
-# A new version. There is none before this, so that it can't be mistaken for a
-# screen that was opened again.
-threading.Thread(target=http.server.ThreadingHTTPServer(("0.0.0.0", 8765), site).serve_forever, daemon=True).start()
-c.restart()
-check("a new version comes", "(Get-Content \"$data\\update\\state.json\" -Raw) -match '1000.99.0'", 240)
-time.sleep(5)
-c.restart()
-check("the new version is put in place", "(Get-FileHash $exe).Hash -eq (Get-FileHash C:\\try\\new.exe).Hash", 180)
-check("Companion is open", COMPANION)
-c.restart()
-check("the new version opens by itself", COMPANION, 180)
-check("and it is still chosen", INSTEAD)
+update()
 
 # Files that are missing or spoiled.
 stop(ALL)
@@ -265,16 +287,7 @@ check("with half a program, the normal desktop comes", "Desktop", 120)
 ask("Remove-Item $exe -Force")
 choose()
 
-# A program that can never stay open.
-for _ in range(4):
-    if yes("Desktop"):
-        break  # this computer's own fault with OpenGL also counted
-    stop("Screens")
-    time.sleep(6)
-check("after four faults, the normal desktop comes", "Desktop", 120)
-check("a new version comes and is tried", "(Get-FileHash $exe).Hash -eq (Get-FileHash C:\\try\\new.exe).Hash", 200)
-check("but it leaves the normal desktop as it is", "(Desktop) -and -not (Shell)")
-choose()
+never_opens()
 
 # Taking it away.
 ask("AsUser $exe '--uninstall --quiet'")

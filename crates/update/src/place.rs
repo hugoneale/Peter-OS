@@ -4,7 +4,8 @@ use crate::{Notice, fetch::is_whole};
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 fn beside(installed: &Path, kind: &str) -> PathBuf {
@@ -23,15 +24,28 @@ fn clear(path: &Path) -> io::Result<()> {
         return Ok(());
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
-    fs::rename(path, path.with_extension(format!("old{now}")))
+    rename(path, &path.with_extension(format!("old{now}")))
+}
+
+/// A virus checker reads each new program, and for that moment Windows lets nobody
+/// else move it. So this tries for a few seconds.
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    const BUSY: [i32; 3] = [5, 32, 33];
+    let until = Instant::now() + Duration::from_secs(8);
+    loop {
+        match fs::rename(from, to) {
+            Err(error) if cfg!(windows) && error.raw_os_error().is_some_and(|code| BUSY.contains(&code)) && Instant::now() < until => thread::sleep(Duration::from_millis(100)),
+            done => return done,
+        }
+    }
 }
 
 /// Changes one file for another, or leaves everything as it was.
 fn swap(coming: &Path, installed: &Path, aside: &Path) -> io::Result<()> {
     clear(aside)?;
-    fs::rename(installed, aside)?;
-    fs::rename(coming, installed).inspect_err(|_| {
-        let _ = fs::rename(aside, installed);
+    rename(installed, aside)?;
+    rename(coming, installed).inspect_err(|_| {
+        let _ = rename(aside, installed);
     })
 }
 
@@ -76,6 +90,25 @@ pub fn tidy(installed: &Path) {
 mod tests {
     use super::*;
     use crate::{Version, fetch::sum};
+
+    /// As a virus checker does.
+    #[cfg(windows)]
+    #[test]
+    fn a_program_that_is_being_read_is_waited_for() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+        fs::write(&from, "one").unwrap();
+        let reader = fs::File::options().read(true).share_mode(1).open(&from).unwrap();
+        assert!(fs::rename(&from, &to).is_err());
+        let reading = thread::spawn(move || {
+            thread::sleep(Duration::from_secs(1));
+            drop(reader);
+        });
+        rename(&from, &to).unwrap();
+        reading.join().unwrap();
+        assert_eq!(fs::read_to_string(&to).unwrap(), "one");
+    }
 
     #[test]
     fn a_new_version_goes_in_and_comes_out_again() {
