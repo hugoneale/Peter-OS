@@ -72,6 +72,7 @@ def stop(which):
 
 ALL = "Mine | ? { $_.Name -like 'CompanionDesktop*' }"
 COMPANION = "(Screens).Count -eq 1 -and (Watchers).Count -eq 1 -and (Guards).Count -eq 1 -and -not (Desktop)"
+BEFORE = "(Get-FileHash $exe).Hash -eq (Get-FileHash C:\\try\\old.exe).Hash"
 INSTEAD = "(Shell) -match 'CompanionDesktop.exe'"
 NORMAL = "(Desktop) -and (Screens).Count -eq 0"
 
@@ -123,6 +124,17 @@ def update():
     c.restart()
     check("the new version opens by itself", COMPANION, 180)
     check("and it is still chosen", INSTEAD)
+    # It turns out to be bad after all.
+    for _ in range(4):
+        if yes(BEFORE):
+            break
+        stop("Screens")
+        time.sleep(6)
+    check("a new version that keeps stopping makes way for the one before", BEFORE + " -and " + COMPANION, 60)
+    check("which is still chosen", INSTEAD)
+    # Everything after this is as if there had never been a new version.
+    stop(ALL)
+    ask("sleep 2; Remove-Item $folder, \"$data\\update\" -Recurse -Force; Test-Path $exe")
 
 
 def never_opens():
@@ -268,8 +280,6 @@ shift()
 update()
 
 # Files that are missing or spoiled.
-stop(ALL)
-ask("sleep 2; " + "Remove-Item $folder -Recurse -Force; Test-Path $exe")
 for turn in ("first", "second"):
     c.restart()
     check(f"with the program gone, the normal desktop comes the {turn} time", "Desktop", 120)
