@@ -794,6 +794,23 @@ fn photographs_go_into_albums_and_can_go_back() {
     assert_eq!(fs::read_dir(&pictures).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "png")).count(), 7);
 }
 
+#[test]
+fn the_welcome_page_has_the_logo_drawn_for_each_look() {
+    use companion_core::settings::Theme;
+    for theme in [Theme::Paper, Theme::Daylight, Theme::Evening, Theme::Strong] {
+        let computer = Computer::new(Settings { theme, ..Settings::default() });
+        let mut harness = computer.open();
+        harness.run_steps(2);
+        harness.get_by_label("Welcome to Companion Desktop");
+        assert!(harness.state().shows_logo_for(theme), "{theme:?}");
+        // Pictures of it need a graphics driver, so they are only made when asked for.
+        if let Ok(out) = std::env::var("SCREENS") {
+            fs::create_dir_all(&out).unwrap();
+            harness.render().unwrap().save(Path::new(&out).join(format!("Welcome-{theme:?}.png"))).unwrap();
+        }
+    }
+}
+
 /// Saves a picture of every screen. Run with:
 /// `SCREENS=folder cargo test -p companion_shell -- --ignored`
 #[test]
