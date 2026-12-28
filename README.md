@@ -7,14 +7,18 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Get it for Windows 11
 
-1. If an older Companion is open, press **Normal Windows** in it first.
-2. Download **[Companion-Windows.zip](https://github.com/hugoneale/Peter-OS/releases/latest/download/Companion-Windows.zip)**.
-3. Open the zip and drag **CompanionDesktop.exe** out, for example onto the Desktop.
-4. Double-click it. Windows may say it "protected your PC", because the program is
-   not signed by a shop certificate yet: press **More info**, then **Run anyway**.
+1. Download **[Companion-Windows.zip](https://github.com/hugoneale/Peter-OS/releases/latest/download/Companion-Windows.zip)** and open it.
+2. Drag **Companion-Setup** out, for example onto the Desktop, and double-click it.
+   Windows may say it "protected your PC", because the program has no shop
+   certificate yet: press **More info**, then **Run anyway**.
+3. Setup takes it from there, one short step at a time. It reads itself aloud, asks
+   who Companion is for, looks at the computer, and says what it will do before it
+   does anything.
 
-It installs itself for you, with no administrator password, and from then on it
-fetches new versions by itself and goes back to the one before if a new one fails.
+The zip also has **Read me first**, a guide in large print for whoever is helping. No
+administrator password is needed. Companion then fetches new versions by itself, and
+goes back to the one before if a new one fails. Opening Setup again can mend it, change
+it to a newer one, or take it off. How it works is in `docs/setup.md`.
 
 Release 1 (version 1.0.0) is the full version. What was checked, and what was not:
 

@@ -1139,19 +1139,6 @@ impl App {
         self.background_of = Some(wanted);
     }
 
-    /// Fits every screen to the window, and to the size the user likes.
-    fn fit_screen(&self, ctx: &egui::Context) {
-        let Some(native) = ctx.native_pixels_per_point() else { return };
-        let pixels = ctx.content_rect().size() * ctx.pixels_per_point();
-        if pixels.x < 200.0 || pixels.y < 200.0 {
-            return;
-        }
-        let fit = crate::layout::pixels_per_point(pixels, native, self.settings.zoom) / native;
-        if (ctx.zoom_factor() - fit).abs() > 0.015 {
-            ctx.set_zoom_factor(fit);
-        }
-    }
-
     pub fn draw(&mut self, ui: &mut Ui) {
         self.draw_everything(ui);
         if self.look.paper {
@@ -1162,7 +1149,7 @@ impl App {
 
     fn draw_everything(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        self.fit_screen(&ctx);
+        crate::layout::fit(&ctx, self.settings.zoom);
         self.needs_work(&ctx);
         self.next_part(&ctx);
         self.typing_work(&ctx);
