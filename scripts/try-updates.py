@@ -4,7 +4,8 @@
     python scripts/try-updates.py old.exe new.exe companion-sign.exe
 
 Both programs are built with COMPANION_TEST_UPDATE_ADDRESS=http://127.0.0.1:8765 and
-COMPANION_TEST_UPDATE_KEY, and the new one also with COMPANION_TEST_VERSION=0.99.0.
+COMPANION_TEST_UPDATE_KEY, and the new one also with COMPANION_TEST_VERSION=1000.99.0,
+which is higher than any real version, as a lower one would never be taken.
 COMPANION_UPDATE_SECRET holds the matching test key. Only for a computer that is
 thrown away afterwards: it installs Companion and stops every copy that is running.
 On Linux it uses Wine, when WINEPREFIX is set.
@@ -142,24 +143,24 @@ wait("an opened download installs itself", lambda: same(INSTALLED, OLD))
 time.sleep(3)
 
 # A program that closes with a fault at once.
-publish("0.97.0", WHOAMI)
-fetch_and_restart("0.97.0")
-wait("a version that stops is refused", lambda: refused("0.97.0"))
+publish("1000.97.0", WHOAMI)
+fetch_and_restart("1000.97.0")
+wait("a version that stops is refused", lambda: refused("1000.97.0"))
 wait("the old version opens again", lambda: processes(True))
 check("the old version is still installed", same(INSTALLED, OLD) and not BEFORE.exists())
 
 # A file that is not a program at all.
 junk = SITE / "junk"
 junk.write_bytes(b"not a program" * 1000)
-publish("0.98.0", junk)
-fetch_and_restart("0.98.0")
-wait("a version that Windows can't open is refused", lambda: refused("0.98.0"))
+publish("1000.98.0", junk)
+fetch_and_restart("1000.98.0")
+wait("a version that Windows can't open is refused", lambda: refused("1000.98.0"))
 wait("the old version opens again", lambda: processes(True))
 check("the old version is still installed", same(INSTALLED, OLD) and not BEFORE.exists())
 
-publish("0.99.0", NEW)
-fetch_and_restart("0.99.0")
-wait("a version that works is accepted", lambda: (state().get("now") or {}).get("version") == "0.99.0")
+publish("1000.99.0", NEW)
+fetch_and_restart("1000.99.0")
+wait("a version that works is accepted", lambda: (state().get("now") or {}).get("version") == "1000.99.0")
 check("it is installed, with the old one beside it", same(INSTALLED, NEW) and same(BEFORE, OLD))
 check("it is still open", processes(True))
 stop()
@@ -173,12 +174,12 @@ check("it is not tried again", state().get("ready") is None and same(INSTALLED, 
 # A computer that can't draw the first way has had a fault of its own by then.
 for _ in range(4):
     wait("the screen is open", lambda: processes(True))
-    if refused("0.99.0"):
+    if refused("1000.99.0"):
         break
     time.sleep(3)
     stop(only_screens=True)
     time.sleep(4)
-wait("the old version is put back after four faults", lambda: refused("0.99.0") and (state().get("now") or {}).get("version") != "0.99.0")
+wait("the old version is put back after four faults", lambda: refused("1000.99.0") and (state().get("now") or {}).get("version") != "1000.99.0")
 check("the old version is installed", same(INSTALLED, OLD))
 wait("the old version is open", lambda: processes(True))
 check("nothing of the user's has changed", (DATA / "my-words.json").read_text() == PEOPLE and json.loads((DATA / "settings.json").read_text())["name"] == "Grandpa")

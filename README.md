@@ -16,13 +16,16 @@ Fedora comes first. Windows 11 is built from the same code.
 It installs itself for you, with no administrator password, and from then on it
 fetches new versions by itself and goes back to the one before if a new one fails.
 
-Release 0.5 (version 0.18.0) went out quickly, so that updates can reach it. Know that:
+Release 1 (version 1.0.0) is the full version. What was checked, and what was not:
 
-- The Internet, music, films, PDFs and the PC's settings passed their checks on a real
-  Windows 11 PC. The update system passed its checks on GitHub's Windows machines.
-- Music CDs, film discs through VLC, opening cameras and phones, the new file finder
-  and the problem report are new and have not been tried on a real Windows PC with
-  real discs and cameras.
+- Every automatic test passed on a real Windows 11 PC and on Linux, and on GitHub's
+  Windows machines before it was sent. Records saved by Release 0.5 (favourites,
+  people and family tree, money, calendar and settings) opened unchanged.
+- Letters, spreadsheets and slides are Companion's own now, with nothing else to
+  install. They typed, saved, reopened and made PDFs on a real Windows PC. Files with
+  passwords, and Arabic, Hebrew and Indian scripts, are not handled yet.
+- Not yet tried on a real Windows PC with a real disc or camera: music CDs, film
+  discs, home-made DVDs, and opening cameras and phones.
 - Pictures that OneDrive keeps online show their name, not a small picture.
 
 ## Get it for Linux
