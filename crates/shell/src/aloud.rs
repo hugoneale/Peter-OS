@@ -14,6 +14,10 @@ pub struct Aloud {
     /// What was last pointed at, or moved to.
     pointed: Option<NodeId>,
     focus: Option<NodeId>,
+    /// What lit up last, for somebody with one button who hears it.
+    lit: Option<String>,
+    /// The words of what the keyboard is on.
+    pub on: Option<String>,
 }
 
 struct Now {
@@ -59,7 +63,9 @@ impl App {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::F8)) {
             if self.aloud.is_reading() || self.is_speaking() { self.stop_reading() } else { self.read_screen(ctx) }
         }
-        let wanted = self.aloud.is_reading() || needs.point_to_hear;
+        self.helper_keys(ctx);
+        let wanted = self.aloud.is_reading() || needs.point_to_hear || needs.take_turns > 0.0;
+        let only_page = self.dialog.is_some() || !self.sheets.is_empty() || crate::typing::is_open(ctx);
         let shaky = needs.steady != Steady::Off;
         ctx.options_mut(|options| {
             let usual = egui::InputOptions::default();
@@ -74,6 +80,7 @@ impl App {
             .with_plugin(|helper: &mut Helper| {
                 helper.needs = needs;
                 helper.wanted = wanted;
+                helper.only_page = only_page;
                 // Set again by whatever is drawn last.
                 helper.page = None;
                 if wanted { (std::mem::take(&mut helper.lines), helper.focus) } else { helper.lines.clear(); (Vec::new(), None) }
@@ -83,6 +90,16 @@ impl App {
             return;
         }
         self.read_on(&lines, ctx);
+        if needs.take_turns > 0.0 && needs.point_to_hear && !self.aloud.is_reading() {
+            let lit = ctx.with_plugin(|helper: &mut Helper| helper.turns.words()).flatten();
+            if lit != self.aloud.lit {
+                if let Some(words) = &lit {
+                    self.speak(words);
+                }
+                self.aloud.lit = lit;
+            }
+            return;
+        }
         if needs.point_to_hear && !self.aloud.is_reading() {
             self.hear_pointed(&lines, focus, ctx);
         }
@@ -143,7 +160,7 @@ impl App {
     }
 
     /// The tests read whole screens, which would otherwise be heard.
-    fn speak(&self, words: &str) {
+    pub fn speak(&self, words: &str) {
         if !cfg!(test) {
             self.read_aloud(words);
         }
@@ -152,6 +169,7 @@ impl App {
     fn hear_pointed(&mut self, lines: &[Line], focus: Option<NodeId>, ctx: &Context) {
         if focus != self.aloud.focus {
             self.aloud.focus = focus;
+            self.aloud.on = lines.iter().find(|line| Some(line.id) == focus).map(|line| line.words.clone());
             // Moving with the keyboard, not pressing with the mouse.
             if let Some(line) = lines.iter().find(|line| Some(line.id) == focus).filter(|_| ctx.input(|i| i.pointer.time_since_last_click() > 0.5)) {
                 self.aloud.pointed = Some(line.id);
@@ -199,6 +217,7 @@ impl App {
         let mut needs = self.settings.needs;
         needs.band &= self.dialog.is_none();
         needs::draw(ctx, &needs, &self.look);
+        self.draw_reminder_light(ctx);
     }
 
     /// Called by whatever fills the screen. The last one to do so is what is read.

@@ -10,7 +10,7 @@ pub use devices::*;
 pub use printers::*;
 pub use showing::{press_show, showing};
 
-use crate::{Battery, Film, FilmDisc, Folders, Heard, NO_VLC, Power, Result, VLC_FAILED, allow, is_safe_address};
+use crate::{Battery, Computer, Film, FilmDisc, Folders, Heard, NO_VLC, Power, Result, VLC_FAILED, allow, is_safe_address};
 use std::{
     env, fs,
     os::unix::net::{UnixListener, UnixStream},
@@ -44,6 +44,25 @@ pub fn installed_version() -> Option<String> {
 }
 pub fn set_installed_version(_: &str) {}
 pub fn starts_instead_of_desktop() -> bool {
+    false
+}
+
+/// The guided setup is for Windows. Here a package or a script installs it.
+pub const CAN_SET_UP: bool = false;
+pub fn this_computer() -> Computer {
+    Computer { new_enough: true, ..Computer::default() }
+}
+pub fn is_open() -> bool {
+    false
+}
+pub fn ask_to_close() {}
+pub fn close_without_asking() -> bool {
+    true
+}
+pub fn open_installed() -> Result<()> {
+    Err("Companion is not on this computer.".into())
+}
+pub fn is_in_place() -> bool {
     false
 }
 

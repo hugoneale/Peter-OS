@@ -12,6 +12,7 @@ use chrono::{NaiveDate, Utc};
 use companion_core::{
     files::Kind,
     intent::{Page, Playing, today},
+    settings::Simple,
     storage::Store,
     watch::{Episode, Found, Gone, Service, Shelf, Show, Source, Sure, Wanted, Watched, Watching, season_name, ways},
 };
@@ -435,10 +436,18 @@ impl App {
     pub fn turn_on_watch(&mut self, on: bool, ctx: &Context) {
         self.watch.shelf.on = on;
         if self.keep_watch() {
+            // The simpler Home has only what was chosen for it, so it is chosen if there is room.
+            let simple = &mut self.settings.simple;
+            if on && simple.on && simple.places.len() < Simple::MOST && !simple.places.iter().any(|name| name == "Watch") {
+                simple.places.push("Watch".into());
+                self.settings_changed(ctx);
+            }
             if let Some(what) = self.watch.waiting.take().filter(|_| on) {
                 return self.told_to_watch(what, ctx);
             }
-            self.say(if on { "Watch is in the list on the left now. Type what you would like to see, and I will find it." } else { "Watch is gone from the list. What you were watching is kept, in case you want it back." });
+            self.say(if on && !self.places().iter().any(|(_, page)| *page == Page::Watch) {
+                "Watch is on, but the simpler Home is full. Take a button off it in Settings, under What is hard for me, to make room."
+            } else if on { "Watch is in the list on the left now. Type what you would like to see, and I will find it." } else { "Watch is gone from the list. What you were watching is kept, in case you want it back." });
         }
     }
 

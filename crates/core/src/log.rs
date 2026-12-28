@@ -191,12 +191,17 @@ pub fn read(folder: &Path) -> String {
 mod tests {
     use super::*;
 
+    /// For the tests that stop on purpose, so that one is not in the notes of another.
+    static ALONE: Mutex<()> = Mutex::new(());
+
     #[test]
     fn nothing_of_the_users_is_kept_from_a_reason() {
         let secret = "Margaret";
         let bytes = String::from_utf8(vec![77, 97, 114, 255]).unwrap_err();
         let parsed = serde_json::from_str::<u32>("\"Margaret\"").unwrap_err();
         let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "/home/margaret/Letter to Margaret.txt");
+        // Once the notes have begun, every fault in this process is written in them.
+        let _alone = ALONE.lock().unwrap_or_else(|held| held.into_inner());
         let cut = std::panic::catch_unwind(|| {
             let words = "é Margaret";
             words[1..].to_owned()
@@ -231,7 +236,14 @@ mod tests {
     #[test]
     fn faults_are_written_down_and_repeats_are_counted() {
         let folder = tempfile::tempdir().unwrap();
+        let _alone = ALONE.lock().unwrap_or_else(|held| held.into_inner());
         start(folder.path(), "test");
+        // The notes take the place of what Rust prints, and a failed test has to say why.
+        let ours = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            ours(info);
+            eprintln!("{info}");
+        }));
         for _ in 0..500 {
             note("the same thing");
         }

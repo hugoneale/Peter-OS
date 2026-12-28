@@ -10,6 +10,7 @@ pub mod files;
 mod games;
 pub mod guides;
 pub mod help;
+pub mod helps;
 pub mod home;
 pub mod internet;
 pub mod letter;

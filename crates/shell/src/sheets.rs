@@ -137,6 +137,26 @@ pub enum Sheet {
     WatchOpen,
     WatchServices,
     WatchKey(crate::watch::Key),
+    /// What somebody who comes to help has to know, and who to ring.
+    HelpNow,
+    /// The same, being filled in.
+    HelpCard,
+    /// Writing down what people say, and saying what is typed.
+    Beside,
+    /// Words that fill the screen, to be shown to somebody.
+    Large,
+    /// The words that are said with one press.
+    Phrases,
+    /// Where things were put.
+    Things,
+    /// Everyday jobs, one step at a time.
+    Everyday,
+    EverydayStep,
+    EverydayForm,
+    /// Every key that does something.
+    Keys,
+    /// The buttons on the simpler Home.
+    SimplePlaces,
     /// More that can be done to the document that is open.
     Work(crate::pages::office::Tools),
 }
@@ -154,6 +174,10 @@ impl App {
         self.sheets.retain(|open| *open != sheet);
         log::choice("pop-up", &sheet);
         self.sheets.push(sheet);
+        if self.settings.needs.point_to_hear {
+            let title = self.sheet_title(sheet).0;
+            self.tell_blind(format!("{title} Press F8 to hear all of it, or Escape to close it."), false);
+        }
     }
 
     pub fn close_sheets(&mut self, ctx: &egui::Context) {
@@ -167,7 +191,7 @@ impl App {
         self.keep_connected_ai(ctx);
     }
 
-    fn sheet_title(&self, sheet: Sheet) -> (String, f32) {
+    pub fn sheet_title(&self, sheet: Sheet) -> (String, f32) {
         match sheet {
             Sheet::Places => ("Where would you like to go?".into(), 900.0),
             Sheet::Choose(group) => (self.group(group).title.to_owned(), 860.0),
@@ -240,6 +264,17 @@ impl App {
             Sheet::WatchKey(crate::watch::Key::Videos) => ("Searching YouTube".into(), 860.0),
             Sheet::NewWork(_) => ("What will you call it?".into(), 700.0),
             Sheet::Work(tools) => (tools.title().into(), 860.0),
+            Sheet::HelpNow => ("Help now".into(), 1100.0),
+            Sheet::HelpCard => ("What a helper should know".into(), 1000.0),
+            Sheet::Beside => ("Talking with somebody beside you".into(), 1200.0),
+            Sheet::Large => ("Please read this".into(), 1240.0),
+            Sheet::Phrases => ("Words for one press".into(), 860.0),
+            Sheet::Things => ("Where I put things".into(), 960.0),
+            Sheet::Everyday => ("Everyday jobs".into(), 960.0),
+            Sheet::EverydayStep => (self.job_title(), 960.0),
+            Sheet::EverydayForm => ("An everyday job".into(), 960.0),
+            Sheet::Keys => ("The keys".into(), 900.0),
+            Sheet::SimplePlaces => ("Which buttons?".into(), 1000.0),
             Sheet::EmailFolders => ("All your folders".into(), 900.0),
             Sheet::EmailAddresses => ("Your email addresses".into(), 860.0),
             Sheet::EmailMore => ("What would you like to do with it?".into(), 960.0),
@@ -304,6 +339,17 @@ impl App {
         let look = self.look;
         match sheet {
             Sheet::Places => self.places_sheet(ui),
+            Sheet::HelpNow => self.help_now_sheet(ui),
+            Sheet::HelpCard => self.help_card_sheet(ui),
+            Sheet::Beside => self.beside_sheet(ui),
+            Sheet::Large => self.large_sheet(ui),
+            Sheet::Phrases => self.phrases_sheet(ui),
+            Sheet::Things => self.things_sheet(ui),
+            Sheet::Everyday => self.everyday_sheet(ui),
+            Sheet::EverydayStep => self.everyday_step_sheet(ui),
+            Sheet::EverydayForm => self.everyday_form_sheet(ui),
+            Sheet::Keys => self.keys_sheet(ui),
+            Sheet::SimplePlaces => self.simple_places_sheet(ui),
             Sheet::Choose(group) => self.group_choices(ui, group),
             Sheet::Name => {
                 widgets::field(ui, &look, "What should I call you?", &mut self.settings.name, ui.available_width() - 4.0, true);
@@ -388,10 +434,13 @@ impl App {
     fn places_sheet(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        let places: Vec<_> = crate::app::PLACES.into_iter().chain(self.watch.shelf.on.then_some(crate::app::WATCH)).chain(crate::app::MORE).collect();
+        let mut places = self.places();
+        if !self.settings.simple.on {
+            places.extend(crate::app::MORE);
+        }
         let tiles: Vec<_> = places.iter().map(|(icon, page)| Tile { icon: Some(*icon), title: crate::app::page_name(*page), about: "", kind: Kind::Open }).collect();
         if let Some(index) = layout::tiles(ui, &look, 200.0, 3, &tiles) {
-            let page = places[index].1;
+            let page = places.get(index).map_or(companion_core::intent::Page::Home, |place| place.1);
             self.go(page, &ctx);
             self.say(format!("This is {}.", crate::app::page_name(page)));
         }

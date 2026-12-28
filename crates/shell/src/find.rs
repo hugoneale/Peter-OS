@@ -111,6 +111,7 @@ fn page_words(page: Page) -> &'static str {
 
 fn part_words(part: Part) -> &'static str {
     match part {
+        Part::Hard => "deaf blind memory dementia disabled disability stroke accessibility profile simple",
         Part::Reading => "font text large",
         Part::Looks => "wallpaper dark light contrast",
         Part::Needs => "mouse arthritis tremor magnify",

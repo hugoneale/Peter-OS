@@ -18,6 +18,7 @@ pub mod intent;
 pub mod letters;
 pub mod log;
 pub mod map;
+pub mod memory;
 pub mod money;
 pub mod office;
 pub mod people;

@@ -28,6 +28,19 @@ pub fn pixels_per_point(window: Vec2, native: f32, wanted: f32) -> f32 {
     ((size.min(most) * 50.0).round() / 50.0).max(0.3)
 }
 
+/// Fits everything to the window, and to the size the user likes.
+pub fn fit(ctx: &egui::Context, wanted: f32) {
+    let Some(native) = ctx.native_pixels_per_point() else { return };
+    let pixels = ctx.content_rect().size() * ctx.pixels_per_point();
+    if pixels.x < 200.0 || pixels.y < 200.0 {
+        return;
+    }
+    let fit = pixels_per_point(pixels, native, wanted) / native;
+    if (ctx.zoom_factor() - fit).abs() > 0.015 {
+        ctx.set_zoom_factor(fit);
+    }
+}
+
 /// How many blocks go side by side.
 pub fn columns(width: f32, least: f32, gap: f32, count: usize, most: usize) -> usize {
     let fit = ((width + gap) / (least + gap)).floor().max(1.0) as usize;

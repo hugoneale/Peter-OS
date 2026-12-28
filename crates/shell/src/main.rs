@@ -19,7 +19,9 @@ mod finish;
 mod find;
 mod games;
 mod guides;
+mod installer;
 mod layout;
+mod helps;
 mod keeper;
 mod links;
 mod lookout;
@@ -39,6 +41,7 @@ mod sheets;
 mod suggest;
 mod theme;
 mod tree;
+mod turns;
 mod typing;
 mod update;
 mod watch;
@@ -48,6 +51,8 @@ mod widgets;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod helps_tests;
 
 use app::App;
 use companion_core::{log, supervise::Graphics};
@@ -61,8 +66,15 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let has = |name: &str| args.iter().any(|arg| arg == name);
+    if has(installer::SCREEN) {
+        return installer::screen(graphics(has("--alternative-graphics")), has(installer::REMOVE));
+    }
     if has("--uninstall") {
-        return uninstall();
+        return match (platform::CAN_SET_UP, has("--quiet")) {
+            (true, true) => installer::remove_quietly(),
+            (true, false) => installer::run(true),
+            (false, _) => uninstall(),
+        };
     }
     // For a helper who needs to stop Companion opening by itself.
     if has("--stop-starting") {
@@ -108,10 +120,24 @@ fn main() -> ExitCode {
         };
     }
     if has("--screen") {
-        let graphics = if has("--alternative-graphics") { Graphics::Alternative } else { Graphics::OpenGl };
-        return screen(graphics, has("--window"), has("--trial"));
+        return screen(graphics(has("--alternative-graphics")), has("--window"), has("--trial"));
+    }
+    if platform::CAN_SET_UP && (has("--setup") || std::env::current_exe().is_ok_and(|program| installer::is_named_so(&program))) {
+        return if has("--quiet") { installer::install_quietly(has("--with-computer")) } else { installer::run(false) };
     }
     keeper::watch(has("--window"))
+}
+
+fn graphics(alternative: bool) -> Graphics {
+    if alternative { Graphics::Alternative } else { Graphics::OpenGl }
+}
+
+/// The sign on the taskbar and in the corner of the window.
+fn window_icon() -> IconData {
+    let Ok(icon) = image::load_from_memory(include_bytes!("../../../assets/icon.png")) else { return IconData::default() };
+    let icon = icon.into_rgba8();
+    let (width, height) = icon.dimensions();
+    IconData { rgba: icon.into_raw(), width, height }
 }
 
 fn show_windows() -> ExitCode {
@@ -143,12 +169,8 @@ fn screen(graphics: Graphics, in_window: bool, trial: bool) -> ExitCode {
     let mut viewport = ViewportBuilder::default()
         .with_title("Companion Desktop")
         .with_app_id("CompanionDesktop")
+        .with_icon(window_icon())
         .with_active(true);
-    if let Ok(icon) = image::load_from_memory(include_bytes!("../../../assets/icon.png")) {
-        let icon = icon.into_rgba8();
-        let (width, height) = icon.dimensions();
-        viewport = viewport.with_icon(IconData { rgba: icon.into_raw(), width, height });
-    }
     // Windows would shrink the full screen to this size if both were asked for.
     viewport = if in_window {
         viewport.with_inner_size([1280.0, 760.0])

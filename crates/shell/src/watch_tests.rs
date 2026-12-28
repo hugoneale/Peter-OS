@@ -198,17 +198,33 @@ fn watch_is_not_there_until_somebody_turns_it_on() {
 
 #[test]
 fn the_list_on_the_left_has_room_for_watch() {
-    for profile in Profile::ALL {
+    for need in Need::ALL.into_iter().filter(|need| *need != Need::Memory) {
         let mut settings = ready();
-        settings.apply_profile(profile);
+        settings.set_need(need, true);
         let computer = Computer::new(settings);
         let mut h = open_watch(&computer);
         let places = |h: &Harness<'_, App>| PLACES.iter().chain(&["Watch"]).map(|name| h.get_by_role_and_label(egui::accesskit::Role::Button, name).rect()).collect::<Vec<_>>();
         let at_first = places(&h);
-        assert!(at_first.iter().all(|rect| rect.bottom() <= 760.0 && rect.height() >= 34.0), "{profile:?}: {at_first:?}");
+        assert!(at_first.iter().all(|rect| rect.bottom() <= 760.0 && rect.height() >= 34.0), "{need:?}: {at_first:?}");
         press(&mut h, "Settings");
-        assert_eq!(places(&h), at_first, "{profile:?}");
+        assert_eq!(places(&h), at_first, "{need:?}");
     }
+}
+
+#[test]
+fn the_simpler_home_gets_a_button_for_watch_when_it_is_turned_on() {
+    let mut settings = ready();
+    settings.set_need(Need::Memory, true);
+    let computer = Computer::new(settings);
+    let mut h = computer.open();
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Watch").is_none());
+    let ctx = h.ctx.clone();
+    h.state_mut().turn_on_watch(true, &ctx);
+    settle(&mut h);
+    assert!(h.state().places().iter().any(|(_, page)| *page == Page::Watch));
+    h.state_mut().turn_on_watch(false, &ctx);
+    settle(&mut h);
+    assert!(!h.state().places().iter().any(|(_, page)| *page == Page::Watch));
 }
 
 #[test]

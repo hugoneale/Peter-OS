@@ -101,7 +101,7 @@ fn record_files(records: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(records).into_iter().flatten().flatten().map(|entry| entry.path());
     let wanted = |path: &PathBuf| {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        ["vault.json", "favourites.json", "dictionary.json", "weather-journal.json", "calendar.json", "people.json", "guides.json", "map.json", "watch.json"].contains(&name.as_ref()) || name.ends_with("-locked.json")
+        ["vault.json", "favourites.json", "dictionary.json", "weather-journal.json", "calendar.json", "people.json", "guides.json", "map.json", "watch.json", "help-card.json", "things.json", "everyday.json", "phrases.json"].contains(&name.as_ref()) || name.ends_with("-locked.json")
     };
     entries.filter(wanted).collect()
 }
@@ -286,17 +286,20 @@ mod tests {
         write("data/money-locked.json", "sealed");
         write("data/keys/groq", "secret");
         write("data/settings.json", "{}");
+        write("data/help-card.json", "{}");
+        write("data/things.json", "[]");
         fs::create_dir_all(at("drive")).unwrap();
         let sources = [Source { name: "Documents".into(), folder: at("Documents") }];
         let run = |now: &str| super::run(&sources, &at("data"), &at("drive"), now, &Progress::default()).unwrap();
         let first = run("1");
-        assert_eq!((first.copied, first.failed.len()), (4, 0));
-        assert_eq!(run("2"), Report { unchanged: 4, ..Report::default() });
+        assert_eq!((first.copied, first.failed.len()), (6, 0));
+        assert_eq!(run("2"), Report { unchanged: 6, ..Report::default() });
         write(letter, "two!");
         assert_eq!(run("3").copied, 1);
         let base = at("drive").join(FOLDER);
         assert_eq!(fs::read_to_string(base.join("Latest").join(odd)).unwrap(), "two!");
         assert_eq!(fs::read_to_string(base.join("Older copies/3").join(odd)).unwrap(), "one");
+        assert!(base.join("Latest/Private records/help-card.json").is_file() && base.join("Latest/Private records/things.json").is_file());
         assert!(!base.join("Latest/Private records/groq").exists() && !base.join("Latest/Private records/settings.json").exists());
 
         fs::remove_dir_all(at("Documents")).unwrap();
