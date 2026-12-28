@@ -10,7 +10,7 @@ pub use devices::*;
 pub use printers::*;
 pub use showing::{press_show, showing};
 
-use crate::{Battery, Computer, Film, FilmDisc, Folders, Heard, NO_VLC, Power, Result, VLC_FAILED, allow, is_safe_address};
+use crate::{Battery, Computer, Film, FilmDisc, Folders, Heard, NO_VLC, Power, Pressed, Result, VLC_FAILED, allow, is_safe_address};
 use std::{
     env, fs,
     os::unix::net::{UnixListener, UnixStream},
@@ -46,6 +46,29 @@ pub fn set_installed_version(_: &str) {}
 pub fn starts_instead_of_desktop() -> bool {
     false
 }
+// Companion never takes the place of the desktop here, so the desktop answers
+// all of these itself.
+pub const AS_SHELL: &str = "--instead-of-windows";
+pub const GUARDED: &str = "--guarded";
+pub fn open_other_programs() {}
+pub fn mend_start() {}
+pub fn is_safe_mode() -> bool {
+    false
+}
+pub fn is_desktop_showing() -> bool {
+    true
+}
+pub fn screen_is_frozen() -> bool {
+    false
+}
+pub fn end_at_once() -> ! {
+    std::process::exit(1)
+}
+pub fn wait_for_own_screen() {}
+pub fn when_asked_to_leave(_: impl Fn() + Send + 'static) {}
+pub fn close_screen() {}
+pub fn listen_for_helper(_: impl Fn() + Send + 'static) {}
+pub fn listen_for_keys(_: impl Fn(Pressed) + Send + 'static) {}
 
 /// The guided setup is for Windows. Here a package or a script installs it.
 pub const CAN_SET_UP: bool = false;

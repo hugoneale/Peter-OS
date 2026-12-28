@@ -402,7 +402,10 @@ impl Setup {
                 }
                 Shown {
                     title: "How should Companion open?".into(),
-                    words: text(&["This can be changed later, in Settings, under Starting up."]),
+                    words: match self.opens {
+                        Opens::Instead => text(&[platform::BEFORE_INSTEAD, "This can be changed later, in Settings, under Starting up."]),
+                        _ => text(&["This can be changed later, in Settings, under Starting up."]),
+                    },
                     tiles,
                     main: Some((Icon::Tick, "Next")),
                     back: true,
@@ -558,7 +561,8 @@ impl Setup {
 
     fn say_chosen(&self, what: &str) {
         if self.aloud {
-            self.hands.say(&format!("{what} is chosen. Press Next to go on."));
+            let first = if self.page == Page::Opening && self.opens == Opens::Instead { platform::BEFORE_INSTEAD } else { "" };
+            self.hands.say(&format!("{what} is chosen. {first} Press Next to go on."));
         }
     }
 
@@ -1045,8 +1049,10 @@ mod tests {
         t.button("I am helping somebody");
         t.button("Next");
         t.button("Next");
+        assert!(t.harness.query_by_label_contains(platform::BEFORE_INSTEAD).is_none());
         t.press(Role::RadioButton, "Instead of Windows");
         t.picture("helper-opening");
+        assert!(t.harness.query_by_label_contains(platform::BEFORE_INSTEAD).is_some());
         t.button("Next");
         t.button("Install");
         t.picture("trouble");

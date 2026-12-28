@@ -146,6 +146,34 @@ fn normal_windows_is_two_presses_from_every_screen() {
 }
 
 #[test]
+fn a_helper_can_close_the_screen_without_answering_anything() {
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    // Even in the middle of a question, which would hold back the close button.
+    press(&mut harness, companion_platform::LEAVE_BUTTON);
+    harness.state_mut().pretend_asked_to_leave();
+    harness.step();
+    let commands = &harness.output().viewport_output[&egui::ViewportId::ROOT].commands;
+    assert!(commands.contains(&egui::ViewportCommand::Close), "{commands:?}");
+}
+
+#[test]
+fn a_low_battery_is_said_once_each_time() {
+    let computer = Computer::new(ready());
+    let mut harness = computer.open();
+    let app = harness.state_mut();
+    let warning = "The battery is at 12%. Please plug in the computer now.";
+    app.pretend_battery(12, false);
+    assert_eq!(app.caption(), warning);
+    app.say("Something else.");
+    app.pretend_battery(12, false);
+    assert_eq!(app.caption(), "Something else.");
+    app.pretend_battery(12, true);
+    app.pretend_battery(12, false);
+    assert_eq!(app.caption(), warning);
+}
+
+#[test]
 fn money_is_saved_and_can_be_undone() {
     let computer = Computer::new(ready());
     let mut harness = computer.open();
