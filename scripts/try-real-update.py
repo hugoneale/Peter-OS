@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""Has a published Companion take the real, signed files of an update before anybody
+else can, on a Windows computer that is thrown away afterwards.
+
+    python scripts/try-real-update.py <way> <folder>
+
+The folder holds `from/` and `to/`, each with CompanionDesktop.exe, and `to/` also with
+companion-update.json; `early.exe`, if there was a copy before the first release; and
+`records/`, as the `from` version saved them. The three ways, each for a fresh computer:
+
+    works   The update is taken. Later it keeps closing, so the version before returns.
+    stops   Damaged and forged updates are left alone, and one that stops is undone.
+    power   The electricity fails while the update is being tried.
+
+The programs are not changed at all, so they look on github.com. This computer is told
+that github.com is itself, and to believe a certificate made here. Never run it on a
+computer that somebody uses: it changes whom the computer trusts, and installs Companion.
+What was saved is copied to `<folder>/kept` at each stage, for the test in
+crates/core/tests/saved.rs to compare.
+"""
+import hashlib
+import http.server
+import json
+import os
+import pathlib
+import shutil
+import ssl
+import subprocess
+import sys
+import threading
+import time
+
+WAY, HERE = sys.argv[1], pathlib.Path(sys.argv[2]).resolve()
+if os.environ.get("GITHUB_ACTIONS") != "true" or os.name != "nt":
+    sys.exit("This is only for a Windows computer of GitHub's that is thrown away afterwards.")
+LOCAL = pathlib.Path(os.environ["LOCALAPPDATA"])
+DATA = LOCAL / "CompanionDesktop"
+INSTALLED = LOCAL / "Programs/Companion Desktop/CompanionDesktop.exe"
+BEFORE = INSTALLED.with_name("CompanionDesktop.previous.exe")
+DOWNLOADS = pathlib.Path(os.environ["USERPROFILE"]) / "Downloads"
+HOSTS = pathlib.Path(os.environ["SystemRoot"]) / "System32/drivers/etc/hosts"
+OLD, NEW = HERE / "from/CompanionDesktop.exe", HERE / "to/CompanionDesktop.exe"
+NOTICE = (HERE / "to/companion-update.json").read_bytes()
+VERSION = json.loads(json.loads(NOTICE)["notice"])["version"]
+RELEASES = "/hugoneale/Peter-OS/releases"
+# Companion writes in this one by itself: which reminders it has given.
+CHANGES = {"calendar.json", "calendar.backup.json"}
+
+asked = []
+served = {"notice": NOTICE, "program": NEW.read_bytes()}
+
+
+class GitHub(http.server.BaseHTTPRequestHandler):
+    """Answers as github.com does, with the update as if it had been published."""
+
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        asked.append(self.path)
+        latest, exact = f"{RELEASES}/latest/download/", f"{RELEASES}/download/v{VERSION}/"
+        if self.path.startswith(latest):
+            self.send_response(302)
+            self.send_header("Location", exact + self.path[len(latest):])
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        body = {exact + "companion-update.json": served["notice"], exact + "CompanionDesktop.exe": served["program"]}.get(self.path)
+        if body is None:
+            self.send_error(404)
+            return
+        start = self.headers.get("Range", "")
+        start = int(start.removeprefix("bytes=").split("-")[0]) if start else None
+        self.send_response(200 if start is None else 206)
+        if start is not None:
+            self.send_header("Content-Range", f"bytes {start}-{len(body) - 1}/{len(body)}")
+        self.send_header("Content-Length", str(len(body) - (start or 0)))
+        self.end_headers()
+        self.wfile.write(body[start or 0:])
+
+
+def pretend():
+    """From here on, github.com is this computer."""
+    run = lambda *command: subprocess.run(command, check=True, capture_output=True)
+    key, certificate = HERE / "test.key", HERE / "test.pem"
+    run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=github.com", "-addext", "subjectAltName=DNS:github.com",
+        "-addext", "extendedKeyUsage=serverAuth", "-keyout", str(key), "-out", str(certificate))
+    run("certutil", "-addstore", "-f", "Root", str(certificate))
+    with HOSTS.open("a") as hosts:
+        hosts.write("\n127.0.0.1 github.com\n")
+    run("ipconfig", "/flushdns")
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 443), GitHub)
+    secure = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    secure.load_cert_chain(certificate, key)
+    server.socket = secure.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+def state():
+    try:
+        return json.loads((DATA / "update/state.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def now():
+    return (state().get("now") or {}).get("version")
+
+
+def ready():
+    return (state().get("ready") or {}).get("version")
+
+
+def refused():
+    return any(one["version"] == VERSION for one in state().get("refused", []))
+
+
+def same(a, b):
+    return a.exists() and hashlib.sha256(a.read_bytes()).digest() == hashlib.sha256(b.read_bytes()).digest()
+
+
+def processes(kind=""):
+    """The numbers of the copies of Companion that were started with `kind`."""
+    query = "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'Companion*' } | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", query], capture_output=True, text=True).stdout
+    return [int(line.split()[0]) for line in out.splitlines() if line.strip() and kind in line]
+
+
+def stop(kind=""):
+    """Like pulling out the plug, or like a fault in the screen."""
+    for number in processes(kind):
+        subprocess.run(["taskkill", "/F", "/PID", str(number)], capture_output=True)
+
+
+def start(program=INSTALLED):
+    subprocess.Popen([str(program)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def restart():
+    stop()
+    time.sleep(1)
+    start()
+
+
+def logs():
+    return "\n".join(log.read_text(errors="replace") for log in sorted((DATA / "logs").glob("*")))
+
+
+def fail(what):
+    print(logs(), json.dumps(state(), indent=1), "\n".join(asked), sep="\n")
+    picture("failed")
+    sys.exit(f"FAILED: {what}")
+
+
+def wait(what, done, seconds=300):
+    started = time.time()
+    while not done():
+        if time.time() - started > seconds:
+            fail(f"{what}, after {seconds} seconds")
+        time.sleep(0.3)
+    print(f"ok  {what} ({time.time() - started:.0f} s)", flush=True)
+
+
+def check(what, right):
+    if not right:
+        fail(what)
+    print(f"ok  {what}", flush=True)
+
+
+def records():
+    return {file.name: file.read_bytes() for file in DATA.iterdir() if file.is_file()}
+
+
+def keep(stage):
+    """What is saved now, to be compared afterwards."""
+    folder = HERE / "kept" / WAY / stage
+    folder.mkdir(parents=True)
+    for name, data in records().items():
+        (folder / name).write_bytes(data)
+    check(f"nothing was set aside as unreadable ({stage})", not list(DATA.glob("*.damaged.json")))
+
+
+def picture(name):
+    folder = HERE / "pictures"
+    folder.mkdir(exist_ok=True)
+    script = ("Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $s = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds;"
+              "$b = New-Object System.Drawing.Bitmap $s.Width, $s.Height; [System.Drawing.Graphics]::FromImage($b).CopyFromScreen($s.Location, [System.Drawing.Point]::Empty, $s.Size);"
+              f"$b.Save('{folder / f'{WAY} {name}.png'}')")
+    subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True)
+
+
+def trial():
+    """Waits until the new version is open and being tried."""
+    wait("the new version is being tried", lambda: processes("--trial") and state().get("trying"))
+    time.sleep(4)
+
+
+def damage():
+    """As if the new version had spoilt something before it failed."""
+    for name in ("people.json", "favourites.json", "money-locked.json"):
+        (DATA / name).write_text("spoilt")
+
+
+def unspoilt(before):
+    after = records()
+    return all(after.get(name) == data for name, data in before.items() if name not in CHANGES)
+
+
+# As Grandpa's computer was: the early copy, with records, and then the release over it.
+stop()
+shutil.rmtree(DATA, ignore_errors=True)
+shutil.copytree(HERE / "records", DATA)
+DOWNLOADS.mkdir(exist_ok=True)
+early = HERE / "early.exe"
+if early.exists():
+    if WAY == "stops":
+        INSTALLED.parent.mkdir(parents=True)
+        shutil.copy(early, INSTALLED)
+        start()
+    else:
+        start(shutil.copy(early, DOWNLOADS / "Companion early.exe"))
+    wait("the early copy opens", lambda: processes("--screen"))
+    time.sleep(8)
+    stop()
+    time.sleep(1)
+start(shutil.copy(OLD, DOWNLOADS / "CompanionDesktop.exe"))
+wait("the published version, opened from Downloads, installs itself", lambda: same(INSTALLED, OLD))
+time.sleep(3)
+restart()
+wait("it opens", lambda: processes("--screen"))
+if WAY == "works":
+    # The real github.com, with what is really published there.
+    wait("it looks on the real GitHub, and believes what is there", lambda: state().get("checked"))
+    time.sleep(3)
+    check("it takes nothing, as nothing newer is published", ready() is None and same(INSTALLED, OLD))
+time.sleep(5)
+picture("before")
+stop()
+keep("before")
+before = records()
+pretend()
+
+if WAY == "stops":
+    genuine = served["program"]
+    served["program"] = genuine[:-1] + bytes([genuine[-1] ^ 1])
+    start()
+    wait("a damaged copy arrives", lambda: any(path.endswith("CompanionDesktop.exe") for path in asked))
+    wait("it is thrown away", lambda: "FAILED looking for a new version" in logs())
+    check("it is not used", ready() is None and same(INSTALLED, OLD))
+    stop()
+    served["program"] = genuine
+    forged = json.loads(NOTICE)
+    forged["notice"] = forged["notice"].replace(VERSION, "999.0.0")
+    served["notice"] = json.dumps(forged).encode()
+    asked.clear()
+    times = logs().count("FAILED looking for a new version")
+    start()
+    wait("a forged update is left alone", lambda: asked and logs().count("FAILED looking for a new version") > times)
+    check("it is not even fetched", ready() is None and not any(path.endswith(".exe") for path in asked))
+    stop()
+    served["notice"] = NOTICE
+
+time.sleep(1)
+start()
+wait(f"the real {VERSION} is fetched and believed", lambda: ready() == VERSION, 400)
+before = records()
+restart()
+trial()
+if WAY == "stops":
+    damage()
+    started = time.time()
+    while not refused():
+        stop("--trial")
+        if time.time() - started > 120:
+            fail("a version that stops is refused")
+    print("ok  a version that stops is refused")
+    wait("the version before opens again", lambda: [one for one in processes("--screen") if one not in processes("--trial")])
+    check("every record is as it was", unspoilt(before))
+    check("the version before is still installed", same(INSTALLED, OLD) and not BEFORE.exists())
+    time.sleep(5)
+    picture("after going back")
+    stop()
+    keep("back")
+    sys.exit(print("Everything went as it should."))
+if WAY == "power":
+    damage()
+    stop()
+    check("it was not kept yet", now() != VERSION and same(INSTALLED, OLD))
+    start()
+    wait("the records go back once there is power again", lambda: unspoilt(before), 30)
+
+wait("the new version works, and is kept", lambda: now() == VERSION)
+check("it is installed, with the one before beside it", same(INSTALLED, NEW) and same(BEFORE, OLD))
+picture("after")
+restart()
+wait("it opens after a restart", lambda: processes("--screen"))
+time.sleep(10)
+picture("after a restart")
+check("it is the new version", f"started, version {VERSION}" in logs() and same(INSTALLED, NEW))
+stop()
+keep("after")
+if WAY == "works":
+    start()
+    # A computer that can't draw the first way has had a fault of its own by then.
+    for _ in range(4):
+        wait("the screen is open", lambda: processes("--screen"))
+        if refused():
+            break
+        time.sleep(3)
+        stop("--screen")
+        time.sleep(4)
+    wait("the version before is put back after four faults", lambda: refused() and same(INSTALLED, OLD))
+    wait("it opens", lambda: processes("--screen"))
+    time.sleep(8)
+    picture("after going back")
+    stop()
+    keep("back")
+print("Everything went as it should.")

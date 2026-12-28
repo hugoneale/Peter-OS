@@ -1,0 +1,128 @@
+name: Rehearse the real update
+
+# Actions > Rehearse the real update > Run workflow. See docs/updates.md.
+# The version people have now takes the real files of the draft, on Windows computers
+# that are thrown away. Nothing is published, and no release is changed.
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: The version people have now, such as 0.18.0. Empty means the latest published one
+        required: false
+      to:
+        description: The version waiting as a draft, such as 1.0.0. Empty means the newest draft
+        required: false
+  workflow_call:
+    inputs:
+      to:
+        type: string
+        required: true
+  pull_request:
+    paths:
+      - .github/workflows/rehearse.yml
+      - scripts/try-real-update.py
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    name: Fetch the files
+    runs-on: ubuntu-24.04
+    permissions:
+      # GitHub shows drafts to nobody with less. This job only reads.
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          FROM: ${{ inputs.from }}
+          TO: ${{ inputs.to }}
+        run: |
+          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100")
+          [ -n "$FROM" ] || FROM=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name | ltrimstr("v")')
+          [ -n "$TO" ] || TO=$(jq -r 'map(select(.draft)) | sort_by(.created_at) | last | .tag_name // "" | ltrimstr("v")' <<< "$releases")
+          [ -n "$TO" ] || { echo "::error::No version is waiting as a draft"; exit 1; }
+          echo "From $FROM to $TO" | tee -a "$GITHUB_STEP_SUMMARY"
+          mkdir -p try/from try/to
+          get() {
+            id=$(jq -r --arg tag "v$1" --arg name "$2" 'map(select(.tag_name == $tag)) | sort_by(.created_at) | last | .assets[] | select(.name == $name) | .id' <<< "$releases")
+            gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$3"
+          }
+          get "$FROM" CompanionDesktop.exe try/from/CompanionDesktop.exe
+          get "$TO" CompanionDesktop.exe try/to/CompanionDesktop.exe
+          get "$TO" companion-update.json try/to/companion-update.json
+          # The copy from before there were releases, for as long as it is kept.
+          if gh api -H "Accept: application/vnd.github.raw" "repos/$GITHUB_REPOSITORY/contents/Companion-Windows.zip?ref=downloads" > early.zip; then
+            unzip -p early.zip CompanionDesktop.exe > try/early.exe
+          fi
+          [ -d "crates/core/tests/saved/$FROM" ] || { echo "::error::There are no records from $FROM in crates/core/tests/saved"; exit 1; }
+          cp -r "crates/core/tests/saved/$FROM/no pin" try/records
+          rm try/records/inside.json
+          ls -lR try
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: try
+          path: try/
+          retention-days: 1
+
+  rehearse:
+    name: On Windows, ${{ matrix.way }}
+    needs: fetch
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [works, stops, power]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: try
+          path: try
+      - shell: bash
+        env:
+          WAY: ${{ matrix.way }}
+          PYTHONUTF8: 1
+          # Bash would take /CN=github.com for a folder.
+          MSYS_NO_PATHCONV: 1
+        run: python -u scripts/try-real-update.py "$WAY" try
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: seen-${{ matrix.way }}
+          path: |
+            try/kept
+            try/pictures
+
+  compare:
+    name: Compare what was saved
+    needs: rehearse
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: seen-*
+          path: seen
+          merge-multiple: true
+      - run: |
+          compared=0
+          for before in "$PWD"/seen/kept/*/before; do
+            for stage in after back; do
+              after=$(dirname "$before")/$stage
+              [ -d "$after" ] || continue
+              echo "== $after"
+              COMPANION_BEFORE=$before COMPANION_AFTER=$after cargo test --locked -p companion_core --test saved -- --ignored --exact two_folders_hold_the_same
+              compared=$((compared + 1))
+            done
+          done
+          [ "$compared" = 4 ]
