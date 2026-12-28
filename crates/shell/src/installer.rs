@@ -4,6 +4,7 @@
 //! one thing to download, to sign and to keep up to date.
 
 use crate::{
+    app::{LogoOn, logo_picture},
     finish::Finish,
     layout::{self, Kind, Tile},
     report,
@@ -242,6 +243,7 @@ impl Setup {
         let look = Look::new(&settings);
         look.apply(ctx);
         install_fonts(ctx, settings.lettering, settings.theme);
+        let sign = sign(ctx, settings.theme);
         let setup = Self {
             open: hands.is_open(),
             looked: Instant::now(),
@@ -252,7 +254,7 @@ impl Setup {
             computer,
             look,
             finish: None,
-            sign: ctx.load_texture("sign", sign(), egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear))),
+            sign,
             page,
             helper: false,
             opens: Opens::WithComputer,
@@ -557,6 +559,7 @@ impl Setup {
         self.look = Look::new(&self.settings);
         self.look.apply(ctx);
         install_fonts(ctx, self.settings.lettering, self.settings.theme);
+        self.sign = sign(ctx, self.settings.theme);
     }
 
     /// The main button, whatever it says on this page.
@@ -796,9 +799,10 @@ impl Setup {
     }
 }
 
-fn sign() -> egui::ColorImage {
-    let icon = crate::window_icon();
-    if icon.rgba.is_empty() { egui::ColorImage::default() } else { egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba) }
+/// The logo as it shows up best on the band across the top, which is always dark.
+fn sign(ctx: &Context, theme: Theme) -> egui::TextureHandle {
+    let picture = logo_picture(if theme == Theme::Strong { LogoOn::Strong } else { LogoOn::Dark });
+    ctx.load_texture("sign", picture, egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear)))
 }
 
 fn close(ctx: &Context) {
