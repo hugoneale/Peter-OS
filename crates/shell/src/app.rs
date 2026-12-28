@@ -121,6 +121,8 @@ pub struct App {
     pub folders: Folders,
     pub lookout: crate::lookout::Lookout,
     background: Option<egui::TextureHandle>,
+    /// Companion's logo, and the look that it was drawn for.
+    logo: Option<(Theme, egui::TextureHandle)>,
     background_of: Option<(Background, Option<PathBuf>, bool)>,
     /// Made the first time the Paper theme is used.
     finish: Option<Finish>,
@@ -263,6 +265,7 @@ impl App {
             lookout: crate::lookout::Lookout::new(data, &folders, ctx),
             folders,
             background: None,
+            logo: None,
             background_of: None,
             finish: None,
             dialog: None,
@@ -1133,6 +1136,31 @@ impl App {
         };
         self.background = picture.map(|picture| ctx.load_texture("background", picture, egui::TextureOptions::LINEAR));
         self.background_of = Some(wanted);
+    }
+
+    /// Companion's logo, in the drawing of it that shows up best on this look.
+    pub fn logo(&mut self, ui: &mut Ui, size: f32) {
+        let theme = self.settings.theme;
+        if self.logo.as_ref().is_none_or(|(drawn_for, _)| *drawn_for != theme) {
+            let bytes: &[u8] = match theme {
+                Theme::Strong => include_bytes!("../../../assets/logo/book-strong-contrast.png"),
+                Theme::Evening => include_bytes!("../../../assets/logo/book-on-dark.png"),
+                _ => include_bytes!("../../../assets/logo/book.png"),
+            };
+            let picture = image::load_from_memory(bytes).expect("the logo is part of the program").into_rgba8();
+            let picture = egui::ColorImage::from_rgba_unmultiplied([picture.width() as usize, picture.height() as usize], &picture);
+            self.logo = Some((theme, ui.ctx().load_texture("logo", picture, egui::TextureOptions::LINEAR)));
+        }
+        if let Some((_, picture)) = &self.logo {
+            // The heading beside it says the name, so it is not read aloud as well.
+            let (area, _) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
+            egui::Image::new(picture).paint_at(ui, area);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn shows_logo_for(&self, theme: Theme) -> bool {
+        self.logo.as_ref().is_some_and(|(drawn_for, _)| *drawn_for == theme)
     }
 
     /// Fits every screen to the window, and to the size the user likes.

@@ -20,6 +20,8 @@ impl App {
             let width = ui.available_width().min(860.0);
             ui.vertical(|ui| {
                 ui.set_max_width(width);
+                self.logo(ui, 112.0);
+                ui.add_space(6.0);
                 widgets::heading(ui, &look, "Welcome to Companion Desktop");
                 widgets::words(ui, &look, "Let us set this up together. There are a few short questions, and you can change every answer later in Settings.");
                 widgets::words(ui, &look, "If you are not sure about one, just press Next.");
