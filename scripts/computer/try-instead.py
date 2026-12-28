@@ -61,7 +61,7 @@ def stop(which):
     end = time.time() + 20
     while not yes(f"@(@({which}) | % {{ $_ }}).Count") and time.time() < end:
         time.sleep(1)  # one may be on its way
-    gone = ask(f"$those = @({which}) | % {{ $_ }} | sort {{ $_.CommandLine -notmatch '--instead' }}; $those | % {{ Stop-Process -Id $_.ProcessId -Force }}; sleep 1; \"$(@($those).Count) $(@($those | ? {{ Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }}).Count)\"")
+    gone = ask(f"$those = @({which}) | % {{ $_ }} | sort {{ $_.CommandLine -notmatch '--instead' }}; $those | % {{ Stop-Process -Id $_.ProcessId -Force }}; for ($i = 0; $i -lt 20 -and ($those | ? {{ Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }}); $i++) {{ sleep -Milliseconds 500 }}; \"$(@($those).Count) $(@($those | ? {{ Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }}).Count)\"")
     if gone.startswith("0 ") or not gone.endswith(" 0"):
         failed.append(f"stopping {which}: {gone}")
         print("FAILED  to stop", which, gone, flush=True)
@@ -181,12 +181,11 @@ c.key("ret")
 time.sleep(6)
 c.type("Garden-1940")
 c.picture("signing in")
-c.hold("shift", True)
 c.key("ret")
 end = time.time() + 40
 while time.time() < end:
-    c.hold("shift", True)
-    time.sleep(0.5)
+    c.hold("shift", True)  # a real keyboard says it again and again too
+    time.sleep(0.05)
 c.hold("shift", False)
 check("holding Shift while signing in brings the normal desktop", NORMAL, 60)
 check("but it is still chosen for next time", INSTEAD)

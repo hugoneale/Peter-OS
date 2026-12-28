@@ -25,8 +25,8 @@ sign-in, so nothing changes until then.
 
 - **Normal Windows**, always at the left in Companion.
 - **Ctrl, Alt and Home together.** Works even when the screen has frozen. It asks first.
-- **Hold Shift while signing in.** Type the password, hold Shift, press Enter, and keep
-  holding until the desktop comes. If the computer signs in by itself, hold Shift from
+- **Hold Shift while signing in.** Type the password and press Enter, then hold Shift
+  straight away, and keep holding until the desktop comes. If the computer signs in by itself, hold Shift from
   when it is switched on until the sign-in screen shows, and do the same there.
 - **Another account**, or safe mode. Both always open the normal desktop.
 

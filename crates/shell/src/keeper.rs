@@ -26,6 +26,11 @@ const BETWEEN_LOOKS: Duration = Duration::from_secs(30 * 60);
 /// While Companion cannot open at all, and is waiting to be mended.
 const WHILE_BROKEN: Duration = Duration::from_secs(10 * 60);
 
+/// How long Shift still brings the normal desktop once Companion is opening, and
+/// how long it has to be held, so that a capital letter doesn't do it.
+const SHIFT_COUNTS: Duration = Duration::from_secs(20);
+const SHIFT_HELD: Duration = Duration::from_secs(2);
+
 /// A helper has asked for the normal desktop with the keyboard.
 static HELPER: AtomicBool = AtomicBool::new(false);
 
@@ -65,11 +70,11 @@ pub fn watch(in_window: bool, guarded: bool) -> ExitCode {
         log::note("opened in place of the normal desktop");
         // The watcher before this one stopped, and its screen is still there.
         platform::close_screen();
+        std::thread::spawn(look_for_shift);
     }
     platform::listen_for_helper(|| {
         log::note("a helper asked for the normal desktop");
-        HELPER.store(true, Ordering::Relaxed);
-        platform::close_screen();
+        leave_for_helper();
     });
     let program = std::env::current_exe().unwrap_or_else(|_| "CompanionDesktop.exe".into());
     let mut keeper = Keeper { in_window, supervisor: Supervisor::default(), program, folder: Folder::new(&platform::data_dir()) };
@@ -77,6 +82,33 @@ pub fn watch(in_window: bool, guarded: bool) -> ExitCode {
         keeper.settle();
     }
     keeper.keep()
+}
+
+/// Windows may forget that a key is held when the sign-in screen goes, and only
+/// hear of it again a little later, when Companion is already opening.
+fn look_for_shift() {
+    let (start, mut since) = (Instant::now(), None);
+    while start.elapsed() < SHIFT_COUNTS {
+        if !platform::rescue_key_held() {
+            since = None;
+        } else if since.get_or_insert_with(Instant::now).elapsed() >= SHIFT_HELD {
+            log::note("Shift was held, so the normal desktop is shown");
+            return leave_for_helper();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn leave_for_helper() {
+    HELPER.store(true, Ordering::Relaxed);
+    // The screen may still be opening, with no window yet to close.
+    for _ in 0..30 {
+        platform::close_screen();
+        std::thread::sleep(Duration::from_secs(1));
+        if !HELPER.load(Ordering::Relaxed) {
+            return;
+        }
+    }
 }
 
 /// Whether there is a place to put new versions. The first time Companion is
