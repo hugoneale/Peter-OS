@@ -1,7 +1,7 @@
 //! Installing for the current user, starting at sign-in, and handing the screen
 //! back to Windows.
 
-use super::{instead::{show_windows_desktop, start_instead, starts_instead_of_desktop, stop_instead}, known_folder, registry, windows_dir};
+use super::{instead::{close_screen, show_windows_desktop, start_instead, starts_instead_of_desktop, stop_instead}, known_folder, registry, windows_dir};
 use crate::Result;
 use std::{
     fs,
@@ -208,6 +208,8 @@ pub fn uninstall() -> Result<()> {
     registry::remove_key(UNINSTALL);
     registry::remove_key(OURS);
     show_windows_desktop()?;
+    // It would be in front of the desktop, and its program can't be taken away.
+    close_screen();
     if let Some(folder) = installed_exe().and_then(|exe| exe.parent().map(Path::to_owned)) {
         // A program cannot delete itself, so a short command does it once we close.
         let _ = Command::new(super::system_exe("cmd.exe"))

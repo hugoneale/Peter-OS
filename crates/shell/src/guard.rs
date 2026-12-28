@@ -32,6 +32,7 @@ fn open() -> Option<std::process::Child> {
 }
 
 pub fn guard() -> ExitCode {
+    platform::wait_for_own_screen();
     // Looked at here as well, while the key is most likely to be still held.
     if platform::rescue_key_held() || platform::is_safe_mode() {
         return show_windows();

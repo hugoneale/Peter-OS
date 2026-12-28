@@ -96,7 +96,7 @@ pub fn watch_the_screen() {
                 // then the window still answers.
                 if rounds >= FROZEN && platform::screen_is_frozen() {
                     log::number("the screen is closed because it was stuck, after seconds", rounds);
-                    std::process::exit(1);
+                    platform::end_at_once();
                 }
             }
         }

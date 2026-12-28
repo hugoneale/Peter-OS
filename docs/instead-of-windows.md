@@ -46,7 +46,7 @@ then sign out and in again.
 | What goes wrong | What happens |
 |---|---|
 | Companion stops | It opens again within a few seconds |
-| It stops four times in two minutes | The version before opens. Without one, the normal desktop comes and stays |
+| It stops four times in two minutes | The version before opens. Without one, the normal desktop comes and stays. If a new version mends it, Companion opens on top of the desktop from then on |
 | The screen freezes for a minute and a half | It is closed and opened again |
 | The part that watches over Companion stops | It is opened again. The third time in ten minutes, the normal desktop comes and stays |
 | A new version is bad | The version before opens, as [updates](updates.md) says |

@@ -190,7 +190,7 @@ impl Keeper {
     fn give_up(&self) -> bool {
         log::note("the normal desktop is shown instead");
         let report = report::save_without_screen().map(|path| format!("\n\nA report for whoever is helping is saved here:\n{}", path.display())).unwrap_or_default();
-        let (starts, instead) = (platform::starts_with_computer(), platform::starts_instead_of_desktop());
+        let starts = platform::starts_with_computer();
         // Also stops Companion starting next time, so a fault cannot repeat.
         let _ = platform::set_starts_with_computer(false, false);
         let _ = platform::show_windows_desktop();
@@ -208,7 +208,9 @@ impl Keeper {
         loop {
             if look(&self.folder) {
                 if starts {
-                    let _ = platform::set_starts_with_computer(true, instead);
+                    // On top of the desktop, even if it was in place of it before.
+                    // That is for somebody to choose, and not for a new version.
+                    let _ = platform::set_starts_with_computer(true, false);
                 }
                 return true;
             }

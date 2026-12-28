@@ -60,6 +60,10 @@ pub fn is_desktop_showing() -> bool {
 pub fn screen_is_frozen() -> bool {
     false
 }
+pub fn end_at_once() -> ! {
+    std::process::exit(1)
+}
+pub fn wait_for_own_screen() {}
 pub fn when_asked_to_leave(_: impl Fn() + Send + 'static) {}
 pub fn close_screen() {}
 pub fn listen_for_helper(_: impl Fn() + Send + 'static) {}

@@ -17,9 +17,12 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HWND, WAIT_OBJECT_0},
+        Foundation::{CloseHandle, HANDLE, HWND, WAIT_OBJECT_0},
+        System::StationsAndDesktops::{
+            CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, GetUserObjectInformationW, OpenInputDesktop, UOI_NAME,
+        },
         System::Threading::{
-            CreateEventW, GetCurrentProcessId, OpenEventW, OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+            CreateEventW, GetCurrentProcess, GetCurrentProcessId, OpenEventW, OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
             EVENT_MODIFY_STATE, SetEvent, TerminateProcess, WaitForSingleObject,
         },
         UI::{
@@ -27,7 +30,7 @@ use windows::{
                 HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, VK_HOME, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
             },
             WindowsAndMessaging::{
-                FindWindowW, GetMessageW, GetSystemMetrics, GetWindowThreadProcessId, IDYES, IsHungAppWindow, MB_ICONQUESTION,
+                FindWindowExW, FindWindowW, GetClassNameW, GetMessageW, GetSystemMetrics, GetWindowThreadProcessId, IDYES, IsHungAppWindow, MB_ICONQUESTION,
                 MB_SETFOREGROUND, MB_SYSTEMMODAL, MB_YESNO, MSG, MessageBoxW, SM_CLEANBOOT, WM_HOTKEY,
             },
         },
@@ -127,21 +130,69 @@ pub fn show_windows_desktop() -> Result<()> {
 
 // ---- The screen that is open -------------------------------------------------
 
-fn screen_window() -> Option<HWND> {
-    // SAFETY: looks a window up by its constant title.
-    unsafe { FindWindowW(PCWSTR::null(), w!("Companion Desktop")).ok() }
+/// Companion's own window in this process or in another, and which process that
+/// is. Questions have the same title. So does the picture that Windows puts over
+/// a window that has frozen, and that one belongs to Windows itself.
+fn screen_window(in_this_process: bool) -> Option<(HWND, u32)> {
+    let mut last = None;
+    loop {
+        // SAFETY: looks windows up by a constant title, each one after the last.
+        // If that one has gone, the search ends with an error.
+        let window = unsafe { FindWindowExW(None, last, PCWSTR::null(), w!("Companion Desktop")) }.ok()?;
+        let (mut owner, mut class) = (0, [0u16; 32]);
+        // SAFETY: the handle may have gone, and then both only say so.
+        let size = unsafe {
+            GetWindowThreadProcessId(window, Some(&mut owner));
+            GetClassNameW(window, &mut class)
+        };
+        let class = String::from_utf16_lossy(&class[..size.max(0) as usize]);
+        // SAFETY: reads one number.
+        let ours = owner == unsafe { GetCurrentProcessId() };
+        if owner != 0 && ours == in_this_process && class != "Ghost" && class != "#32770" {
+            return Some((window, owner));
+        }
+        last = Some(window);
+    }
 }
 
 /// Whether this process has a window that Windows says no longer answers.
 pub fn screen_is_frozen() -> bool {
-    screen_window().is_some_and(|window| {
-        let mut owner = 0;
-        // SAFETY: the handle may have gone, and then both only say so.
-        unsafe {
-            GetWindowThreadProcessId(window, Some(&mut owner));
-            owner == GetCurrentProcessId() && IsHungAppWindow(window).as_bool()
+    // SAFETY: the handle may have gone, and then this only says so.
+    screen_window(true).is_some_and(|(window, _)| unsafe { IsHungAppWindow(window) }.as_bool())
+}
+
+/// Ends this process as it is. An ordinary exit tidies up first, and would wait
+/// for ever for whatever has frozen.
+pub fn end_at_once() -> ! {
+    // SAFETY: ends only this process.
+    unsafe {
+        let _ = TerminateProcess(GetCurrentProcess(), 1);
+    }
+    std::process::abort()
+}
+
+/// The keyboard can't be read while the sign-in screen is still being shown, and
+/// Windows 11 starts us before it has gone. Waits for it, but never for long.
+pub fn wait_for_own_screen() {
+    let until = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < until {
+        // SAFETY: the name is written into our own space, whose size is given in
+        // bytes, and the handle is closed again.
+        let ours = unsafe {
+            OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS).is_ok_and(|desktop| {
+                let mut name = [0u16; 32];
+                let known = GetUserObjectInformationW(HANDLE(desktop.0), UOI_NAME, Some(name.as_mut_ptr().cast()), size_of_val(&name) as u32, None).is_ok();
+                let _ = CloseDesktop(desktop);
+                known && String::from_utf16_lossy(&name).trim_end_matches('\0').eq_ignore_ascii_case("Default")
+            })
+        };
+        if ours {
+            // A key that is held is told again a few times each second.
+            std::thread::sleep(Duration::from_millis(300));
+            return;
         }
-    })
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// Calls back when whoever is helping, or the process that watches, wants the
@@ -161,15 +212,10 @@ pub fn when_asked_to_leave(call: impl Fn() + Send + 'static) {
 /// Closes the open screen, giving it time to save. Used when it was left behind
 /// by a watcher that stopped, and when a helper asks for normal Windows.
 pub fn close_screen() {
-    let Some(window) = screen_window() else { return };
+    let Some((_, owner)) = screen_window(false) else { return };
     // SAFETY: handles are checked, used and closed here. A process that has already
     // gone makes these calls fail, which is what was wanted.
     unsafe {
-        let mut owner = 0;
-        GetWindowThreadProcessId(window, Some(&mut owner));
-        if owner == 0 || owner == GetCurrentProcessId() {
-            return;
-        }
         let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, owner) else { return };
         if let Ok(event) = OpenEventW(EVENT_MODIFY_STATE, false, LEAVE) {
             let _ = SetEvent(event);
