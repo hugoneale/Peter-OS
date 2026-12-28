@@ -121,6 +121,8 @@ pub struct App {
     pub folders: Folders,
     pub lookout: crate::lookout::Lookout,
     background: Option<egui::TextureHandle>,
+    /// Companion's logo, and the look that it was drawn for.
+    logo: Option<(Theme, egui::TextureHandle)>,
     background_of: Option<(Background, Option<PathBuf>, bool)>,
     /// Made the first time the Paper theme is used.
     finish: Option<Finish>,
@@ -236,6 +238,23 @@ fn fresh_scratch(data: &Path) -> PathBuf {
     folder
 }
 
+/// What the logo stands on, as each has a drawing of its own.
+pub enum LogoOn {
+    Light,
+    Dark,
+    Strong,
+}
+
+pub fn logo_picture(on: LogoOn) -> egui::ColorImage {
+    let bytes: &[u8] = match on {
+        LogoOn::Light => include_bytes!("../../../assets/logo/book.png"),
+        LogoOn::Dark => include_bytes!("../../../assets/logo/book-on-dark.png"),
+        LogoOn::Strong => include_bytes!("../../../assets/logo/book-strong-contrast.png"),
+    };
+    let picture = image::load_from_memory(bytes).expect("the logo is part of the program").into_rgba8();
+    egui::ColorImage::from_rgba_unmultiplied([picture.width() as usize, picture.height() as usize], &picture)
+}
+
 impl App {
     pub fn new(ctx: &egui::Context, data: &Path, folders: Folders, web: bool) -> Self {
         let store = Store::new(data);
@@ -263,6 +282,7 @@ impl App {
             lookout: crate::lookout::Lookout::new(data, &folders, ctx),
             folders,
             background: None,
+            logo: None,
             background_of: None,
             finish: None,
             dialog: None,
@@ -1135,17 +1155,27 @@ impl App {
         self.background_of = Some(wanted);
     }
 
-    /// Fits every screen to the window, and to the size the user likes.
-    fn fit_screen(&self, ctx: &egui::Context) {
-        let Some(native) = ctx.native_pixels_per_point() else { return };
-        let pixels = ctx.content_rect().size() * ctx.pixels_per_point();
-        if pixels.x < 200.0 || pixels.y < 200.0 {
-            return;
+    /// Companion's logo, in the drawing of it that shows up best on this look.
+    pub fn logo(&mut self, ui: &mut Ui, size: f32) {
+        let theme = self.settings.theme;
+        if self.logo.as_ref().is_none_or(|(drawn_for, _)| *drawn_for != theme) {
+            let picture = logo_picture(match theme {
+                Theme::Strong => LogoOn::Strong,
+                Theme::Evening => LogoOn::Dark,
+                _ => LogoOn::Light,
+            });
+            self.logo = Some((theme, ui.ctx().load_texture("logo", picture, egui::TextureOptions::LINEAR)));
         }
-        let fit = crate::layout::pixels_per_point(pixels, native, self.settings.zoom) / native;
-        if (ctx.zoom_factor() - fit).abs() > 0.015 {
-            ctx.set_zoom_factor(fit);
+        if let Some((_, picture)) = &self.logo {
+            // The heading beside it says the name, so it is not read aloud as well.
+            let (area, _) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
+            egui::Image::new(picture).paint_at(ui, area);
         }
+    }
+
+    #[cfg(test)]
+    pub fn shows_logo_for(&self, theme: Theme) -> bool {
+        self.logo.as_ref().is_some_and(|(drawn_for, _)| *drawn_for == theme)
     }
 
     pub fn draw(&mut self, ui: &mut Ui) {
@@ -1158,7 +1188,7 @@ impl App {
 
     fn draw_everything(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        self.fit_screen(&ctx);
+        crate::layout::fit(&ctx, self.settings.zoom);
         self.needs_work(&ctx);
         self.next_part(&ctx);
         self.typing_work(&ctx);

@@ -517,6 +517,8 @@ fn the_songs_on_a_music_disc_are_shown_and_played_in_order() {
     // Getting it ready to take out puts the song away first.
     h.state_mut().remove_device(&disc, &ctx);
     assert!(h.state().player.on.is_none());
+    // Its answer comes from elsewhere, and is said when it does.
+    wait_for(&mut h, |app| app.devices.busy.is_none());
     h.state_mut().devices_changed(vec![]);
     settle(&mut h);
     h.state_mut().told_to_play(&companion_core::intent::Playing::Some("disc".into()), &ctx);
@@ -786,6 +788,23 @@ fn photographs_go_into_albums_and_can_go_back() {
     press(&mut harness, "Yes, remove the folder");
     assert!(!pictures.join("Christmas 2025 party").exists());
     assert_eq!(fs::read_dir(&pictures).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "png")).count(), 7);
+}
+
+#[test]
+fn the_welcome_page_has_the_logo_drawn_for_each_look() {
+    use companion_core::settings::Theme;
+    for theme in [Theme::Paper, Theme::Daylight, Theme::Evening, Theme::Strong] {
+        let computer = Computer::new(Settings { theme, ..Settings::default() });
+        let mut harness = computer.open();
+        harness.run_steps(2);
+        harness.get_by_label("Welcome to Companion Desktop");
+        assert!(harness.state().shows_logo_for(theme), "{theme:?}");
+        // Pictures of it need a graphics driver, so they are only made when asked for.
+        if let Ok(out) = std::env::var("SCREENS") {
+            fs::create_dir_all(&out).unwrap();
+            harness.render().unwrap().save(Path::new(&out).join(format!("Welcome-{theme:?}.png"))).unwrap();
+        }
+    }
 }
 
 /// Saves a picture of every screen. Run with:
@@ -4912,7 +4931,7 @@ fn a_report_says_what_went_wrong_and_nothing_private() {
     let saved: Vec<_> = fs::read_dir(&downloads).unwrap().flatten().map(|file| file.path()).collect();
     assert_eq!(saved.len(), 1);
     let report = fs::read_to_string(&saved[0]).unwrap();
-    for wanted in ["The pages went blank", "Companion 0.", "Screen: 1280 by 760", "page Money", "page Help", "pop-up Report", "said something [crates/shell/src/", "FAILED saving: Custom { kind: StorageFull"] {
+    for wanted in ["The pages went blank", concat!("Companion ", env!("CARGO_PKG_VERSION")), "Screen: 1280 by 760", "page Money", "page Help", "pop-up Report", "said something [crates/shell/src/", "FAILED saving: Custom { kind: StorageFull"] {
         assert!(report.contains(wanted), "{wanted} is not in {report}");
     }
     for private in ["zebedee", "swordfish", "987.65", "98765"] {

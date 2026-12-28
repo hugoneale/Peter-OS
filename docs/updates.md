@@ -81,10 +81,11 @@ must never be in the code, a chat or an email.
 
 ## Before the first computer
 
-- Companion installs itself the first time it is opened after its first questions are
-  answered. Until then it can't take new versions.
-- **Over an early copy, without this in it:** press **Normal Windows** in the old one, then
-  open the new download. It uses the same settings and records, and replaces the old copy.
+- **Companion-Setup** in the download puts it on the computer. See [setup.md](setup.md).
+  CompanionDesktop opened by its own name still installs itself the first time it is
+  opened after its first questions are answered. Until then it can't take new versions.
+- **Over an early copy, without this in it:** open Companion-Setup and it asks for the old
+  one to be closed. It uses the same settings and records, and replaces the old copy.
   If it was opened from the Desktop, delete that old file so that it isn't opened by mistake.
 - Look in Windows Security, App and browser control, **Smart App Control**. When it is on,
   Windows blocks programs that it does not know and that have no certificate, and each new
@@ -96,4 +97,5 @@ must never be in the code, a chat or an email.
 
 `scripts/try-updates.py` installs an old version on a computer that is thrown away, and
 sends it a version that stops, a file that is not a program, one that works, and then
-faults. GitHub runs it for every pull request.
+faults. `scripts/try-setup.py` goes through Setup by the names of its buttons. GitHub
+runs both for every pull request.

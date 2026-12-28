@@ -105,8 +105,12 @@ jobs:
           VERSION: ${{ inputs.version }}
       - shell: bash
         run: |
-          mkdir out && cp target/release/CompanionDesktop.exe out/
-          cd out && 7z a -tzip Companion-Windows.zip CompanionDesktop.exe
+          # One program. By this name it opens as Setup, and by the other it is what
+          # computers that have Companion already fetch as a new version.
+          mkdir out && cp target/release/CompanionDesktop.exe out/ && cp target/release/CompanionDesktop.exe out/Companion-Setup.exe
+          cp "packaging/Read me first.html" out/ && cd out
+          7z a -tzip Companion-Windows.zip Companion-Setup.exe "Read me first.html"
+          rm "Read me first.html"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows
