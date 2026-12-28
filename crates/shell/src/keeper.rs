@@ -28,7 +28,7 @@ const WHILE_BROKEN: Duration = Duration::from_secs(10 * 60);
 
 /// How long Shift still brings the normal desktop once Companion is opening, and
 /// how long it has to be held, so that a capital letter doesn't do it.
-const SHIFT_COUNTS: Duration = Duration::from_secs(20);
+const SHIFT_COUNTS: Duration = Duration::from_secs(40);
 const SHIFT_HELD: Duration = Duration::from_secs(2);
 
 /// A helper has asked for the normal desktop with the keyboard.

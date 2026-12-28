@@ -1,7 +1,9 @@
 """Starts a whole pretend computer with Companion instead of the Windows desktop,
 then breaks it in every way that could leave somebody at an empty screen.
 
-    python3 try-instead.py home|pro|ten WORK FILES
+    python3 try-instead.py home|pro|ten WORK FILES [shift]
+
+The last word tries only that part, three times over.
 
 FILES holds old.exe and new.exe, built as in try-updates.py, and a folder `site`
 with version 1000.99.0 published and signed in it.
@@ -10,6 +12,7 @@ import functools, http.server, pathlib, sys, threading, time
 from computer import Computer
 
 EDITION, WORK, FILES = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]).resolve()
+ONLY = (sys.argv[4:] or [""])[0]
 HERE = r"""
 $sid = (Get-LocalUser grandpa -ErrorAction SilentlyContinue).SID.Value
 $wl = "Registry::HKEY_USERS\$sid\Software\Microsoft\Windows NT\CurrentVersion\Winlogon"
@@ -82,6 +85,36 @@ def choose():
     time.sleep(8)
 
 
+def shift():
+    """Shift while signing in, as docs/instead-of-windows.md tells a helper to."""
+    ask("Set-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon' AutoAdminLogon 0")
+    c.restart()
+    time.sleep(25)
+    c.key("ret")
+    time.sleep(6)
+    c.type("Garden-1940")
+    c.picture("signing in")
+    c.key("ret")
+    for turn in range(1, 4):
+        time.sleep(0.5)
+        c.hold("shift", True)
+        time.sleep(10)
+        c.hold("shift", False)
+        if yes(NORMAL):
+            break
+    print(f"Shift was held {turn} times", flush=True)
+    check("holding Shift while signing in brings the normal desktop", NORMAL, 60)
+    check("but it is still chosen for next time", INSTEAD)
+    ask("Set-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon' AutoAdminLogon 1")
+    c.restart()
+    check("Companion opens again at the next sign-in", COMPANION, 180)
+
+
+def finish():
+    print("\n".join(["", *(f"FAILED: {what}" for what in failed)]) if failed else "Everything went as it should.")
+    sys.exit(bool(failed))
+
+
 c.wait_until_on(3600)
 print(ask("(Get-CimInstance Win32_OperatingSystem).Caption + ' ' + [Environment]::OSVersion.Version"), flush=True)
 site = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(FILES / "site"))
@@ -106,6 +139,11 @@ check("an opened download installs itself, and changes nothing else", "(Test-Pat
 time.sleep(5)
 ask("Mine | ? { $_.Name -like 'old*' } | % { Stop-Process -Id $_.ProcessId -Force }")
 choose()
+
+if ONLY == "shift":
+    for _ in range(3):
+        shift()
+    finish()
 
 # Faults while it is open.
 stop("Screens")
@@ -173,25 +211,7 @@ $script = (Get-Process -Id (Screens)[0].ProcessId); $first = $script.Threads | s
 [W.T]::SuspendThread([W.T]::OpenThread(2, $false, $first.Id)); Set-Content C:\try\frozen $script.Id""")
 check("a frozen screen is opened again", COMPANION + " -and (Screens)[0].ProcessId -ne (Get-Content C:\\try\\frozen)", 200)
 
-# Shift while signing in, with the password typed as somebody would.
-ask("Set-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon' AutoAdminLogon 0")
-c.restart()
-time.sleep(25)
-c.key("ret")
-time.sleep(6)
-c.type("Garden-1940")
-c.picture("signing in")
-c.key("ret")
-end = time.time() + 40
-while time.time() < end:
-    c.hold("shift", True)  # a real keyboard says it again and again too
-    time.sleep(0.05)
-c.hold("shift", False)
-check("holding Shift while signing in brings the normal desktop", NORMAL, 60)
-check("but it is still chosen for next time", INSTEAD)
-ask("Set-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon' AutoAdminLogon 1")
-c.restart()
-check("Companion opens again at the next sign-in", COMPANION, 180)
+shift()
 
 # A new version. There is none before this, so that it can't be mistaken for a
 # screen that was opened again.
@@ -248,5 +268,4 @@ ask("bcdedit /set '{current}' safeboot minimal; shutdown /r /f /t 5")
 for minute in range(2, 6):
     time.sleep(75)
     c.picture(f"safe mode {minute}")
-print("\n".join(["", *(f"FAILED: {what}" for what in failed)]) if failed else "Everything went as it should.")
-sys.exit(bool(failed))
+finish()
