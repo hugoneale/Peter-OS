@@ -115,7 +115,9 @@ impl App {
             return self.show_page(ui);
         }
         let look = self.look;
-        widgets::header(ui, &look, "Watch", "Type what you would like to see. I look in all your services.", |_| ());
+        // The pictures need the room more, once it is known what the box is for.
+        let busy = self.watch.view == View::ForMe && self.watch.shelf.carry_on().next().is_some();
+        widgets::header(ui, &look, "Watch", if busy { "" } else { "Type what you would like to see. I look in all your services." }, |_| ());
         let mut names: Vec<(String, String)> = Vec::new();
         let shelf = &self.watch.shelf;
         for (show, about) in shelf.begun.iter().map(|one| (&one.show, "You began this")).chain(shelf.later.iter().map(|show| (show, "To watch later"))).chain(self.watch.on_today().iter().map(|show| (show, "On television today"))) {
@@ -232,13 +234,12 @@ impl App {
         let (mut go, mut see) = (None, None);
         if !begun.is_empty() {
             widgets::subheading(ui, &look, "Carry on watching");
-            layout::blocks(ui, &look, begun.len(), 300.0, 3, |ui, index, width| {
+            layout::beside(ui, &look, 300.0, begun.len(), |ui, index| {
                 let one = &begun[index];
                 let picture = one.show.picture.as_ref().and_then(|address| self.watch.pictures.get(address, &ctx));
                 let said = if one.is_over() { one.next.as_ref().map_or_else(String::new, |next| format!("Next is {}, episode {}, on {}", season_name(next.season).to_lowercase(), next.number, one.service.name())) } else { one.said() };
                 widgets::panel(ui, &look, |ui| {
                     ui.horizontal_top(|ui| {
-                        ui.set_width(width - 44.0);
                         let (frame, _) = ui.allocate_exact_size(vec2(76.0, 107.0), Sense::hover());
                         draw_picture(ui, &look, frame, picture.as_ref(), 8);
                         ui.vertical(|ui| {
@@ -289,15 +290,27 @@ impl App {
                 (index, if search.is_asking() { TABS[index].to_owned() } else { format!("{} ({})", TABS[index], search.found.len()) })
             })
             .collect();
-        let mut back = false;
-        ui.horizontal_wrapped(|ui| {
-            back = widgets::small_with(ui, &look, Some(Icon::Back), "All of Watch", look.navigation, look.on_dark).clicked();
-            let choices: Vec<(&str, bool)> = names.iter().map(|(index, name)| (name.as_str(), *index == self.watch.tab)).collect();
+        let choices: Vec<(&str, bool)> = names.iter().map(|(index, name)| (name.as_str(), *index == self.watch.tab)).collect();
+        let mut choose = |ui: &mut Ui| {
             if choices.len() > 1 && let Some(index) = widgets::segments(ui, &look, Role::RadioButton, &choices) {
-                self.watch.tab = names[index].0;
-                self.list_page = 0;
+                (self.watch.tab, self.list_page) = (names[index].0, 0);
             }
-        });
+        };
+        let back = |ui: &mut Ui| widgets::small_with(ui, &look, Some(Icon::Back), "All of Watch", look.navigation, look.on_dark).clicked();
+        // The choices go under the way back when there is no room beside it.
+        let beside = widgets::small_width(ui, &look, true, "All of Watch") + widgets::segments_width(ui, &look, &choices) + 60.0 < ui.available_width();
+        let back = if beside {
+            ui.horizontal(|ui| {
+                let back = back(ui);
+                choose(ui);
+                back
+            })
+            .inner
+        } else {
+            let back = back(ui);
+            choose(ui);
+            back
+        };
         if back {
             self.watch.close();
             self.list_page = 0;
@@ -526,7 +539,7 @@ impl App {
             if seasons.len() < 2 {
                 return;
             }
-            let mut step = |ui: &mut Ui, on: bool, words: &str, name: &str| {
+            let step = |ui: &mut Ui, on: bool, words: &str, name: &str| {
                 let shown = ui.add_enabled_ui(on, |ui| widgets::small(ui, &look, words, look.navigation, look.on_dark)).inner;
                 shown.widget_info(|| WidgetInfo::labeled(Role::Button, on, name));
                 shown.clicked()
@@ -773,7 +786,7 @@ pub fn remote(ui: &mut Ui, look: &Look, home: (Icon, &str), hint: &str, remote: 
     let wide = remote.wide.load(Ordering::Relaxed);
     let now = remote.now();
     if !hint.is_empty() && now.is_none() {
-        ui.label(RichText::new(hint).font(look.bold(19.0)).color(look.on_rail));
+        ui.label(RichText::new(hint).font(look.bold(19.0)).color(look.on_dark));
     }
     let mut pressed = false;
     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -797,11 +810,17 @@ pub fn remote(ui: &mut Ui, look: &Look, home: (Icon, &str), hint: &str, remote: 
             if one(ui, None, if now.playing { "Pause" } else { "Play" }, false) {
                 remote.press(if now.playing { Press::Pause } else { Press::Play });
             }
-            if wide && now.can_skip {
-                for (label, seconds) in [("Back a bit", -15.0), ("On a bit", 30.0)] {
-                    if one(ui, None, label, false) {
-                        remote.press(Press::Skip(seconds));
-                    }
+        }
+        // The rest come after it, so that a second press by a shaky hand does nothing else.
+        if one(ui, None, if wide { "Fewer" } else { "More" }, false) {
+            remote.wide.store(!wide, Ordering::Relaxed);
+            // The window is made to fit by the one behind it.
+            ui.ctx().request_repaint_of(ViewportId::ROOT);
+        }
+        if wide && now.is_some_and(|now| now.can_skip) {
+            for (label, seconds) in [("Back a bit", -15.0), ("On a bit", 30.0)] {
+                if one(ui, None, label, false) {
+                    remote.press(Press::Skip(seconds));
                 }
             }
         }
@@ -812,11 +831,6 @@ pub fn remote(ui: &mut Ui, look: &Look, home: (Icon, &str), hint: &str, remote: 
                     ui.ctx().request_repaint_of(ViewportId::ROOT);
                 }
             }
-        }
-        if one(ui, None, if wide { "Fewer" } else { "More" }, false) {
-            remote.wide.store(!wide, Ordering::Relaxed);
-            // The window is made to fit by the one behind it.
-            ui.ctx().request_repaint_of(ViewportId::ROOT);
         }
     });
     pressed

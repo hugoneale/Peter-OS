@@ -141,13 +141,13 @@ pub fn everywhere() -> Vec<Place> {
         app.look_at_show(film(), None, ctx);
     })));
     for (name, sheet) in [("series", Sheet::WatchSeries), ("where", Sheet::WatchWhere), ("picture", Sheet::WatchPicture), ("my-services", Sheet::WatchServices), ("film-key", Sheet::WatchKey(Key::Films)), ("video-key", Sheet::WatchKey(Key::Videos))] {
-        all.push((format!("Watch-sheet-{name}"), Box::new(move |app, ctx| {
+        all.push((format!("Sheet-Watch-{name}"), Box::new(move |app, ctx| {
             look_at_nurse(app, ctx);
             app.watch.picture = 1;
             app.open_sheet(sheet);
         })));
     }
-    all.push(("Watch-sheet-before".into(), Box::new(|app, ctx| {
+    all.push(("Sheet-Watch-before".into(), Box::new(|app, ctx| {
         look_at_nurse(app, ctx);
         app.watch.shelf.known.clear();
         app.watch_episode(episodes()[9].clone(), ctx);
@@ -365,7 +365,7 @@ fn floating(hint: &'static str, now: Option<Showing>, wide: bool, text: f32) -> 
             crate::theme::install_fonts(ui.ctx(), companion_core::settings::Lettering::Clear, companion_core::settings::Theme::Paper);
             return;
         }
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(look.rail).inner_margin(egui::Margin::same(8))).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(look.navigation).inner_margin(egui::Margin::same(8))).show(ui, |ui| {
             if remote(ui, &look, (crate::widgets::Icon::Home, "Home"), hint, &inside) {
                 pressed.store(true, Ordering::Relaxed);
             }
@@ -393,7 +393,10 @@ fn the_buttons_on_top_of_a_programme_all_fit() {
     let (mut h, shared, home) = floating("", PLAYING, false, 1.0);
     h.get_by_label("More").click();
     h.run_steps(2);
+    assert!(shared.wide.load(Ordering::Relaxed) && !home.load(Ordering::Relaxed));
+    let (mut h, shared, home) = floating("", PLAYING, true, 1.0);
     h.get_by_label("Louder").click();
+    h.run_steps(2);
     h.get_by_label("Home").click();
     h.run_steps(2);
     assert_eq!(*shared.sound.lock().unwrap(), [true]);

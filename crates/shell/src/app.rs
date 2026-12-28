@@ -1058,7 +1058,7 @@ impl App {
             .with_inner_size(size)
             .with_position(egui::pos2(16.0, screen.y - size.y - 72.0));
         ctx.show_viewport_deferred(egui::ViewportId::from_hash_of("home button"), builder, move |ui, _| {
-            let frame = Frame::new().fill(if show.is_some() { look.rail } else { fill }).inner_margin(Margin::same(if show.is_some() { 8 } else { 0 }));
+            let frame = Frame::new().fill(if show.is_some() { look.navigation } else { fill }).inner_margin(Margin::same(if show.is_some() { 8 } else { 0 }));
             egui::CentralPanel::default().frame(frame).show(ui, |ui| {
                 let mut look = look;
                 let home = match &show {

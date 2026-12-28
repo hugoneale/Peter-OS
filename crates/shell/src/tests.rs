@@ -1736,7 +1736,7 @@ fn star_everything(app: &mut App) {
 fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
     use crate::{pages::{money::Section, settings::{Group, Part}}, sheets::Sheet};
     use companion_core::intent::Page;
-    let mut all: Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> = Vec::new();
+    let mut all: Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> = watch::everywhere();
     all.push(("Around-networks".into(), Box::new(|app, ctx| {
         some_people(app);
         app.open_settings(Part::Around, ctx);
@@ -2041,7 +2041,6 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
             app.circle.who_open = open;
         })));
     }
-    all.extend(watch::everywhere());
     for sheet in [Sheet::Whose, Sheet::AddKin(companion_core::family::ME), Sheet::Families, Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::TryPaper, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Relate, Sheet::With, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Report, Sheet::Join, Sheet::Addon(companion_core::guides::Guide::Plants), Sheet::Jobs, Sheet::Recipe] {
         all.push((format!("Sheet-{sheet:?}").replace(['(', ')'], ""), Box::new(move |app, ctx| {
             app.go(Page::Settings, ctx);
