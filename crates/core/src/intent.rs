@@ -33,6 +33,8 @@ pub enum Page {
     Games,
     /// Places, journeys and notes about them.
     Map,
+    /// Programmes and films from the services the user has.
+    Watch,
 }
 
 /// What may be asked of whatever is playing.
@@ -92,6 +94,8 @@ pub enum Intent {
     Guide(crate::guides::Guide, String),
     /// Music and films.
     Play(Playing),
+    /// Programmes and films from the services the user has.
+    Watch(crate::watch::Watching),
     /// A puzzle to go on with, or to make.
     Game(crate::games::Kind),
     /// Somewhere to go to, or only to be shown on the map when nobody said how.
@@ -128,6 +132,9 @@ pub fn understand(text: &str, today: NaiveDate) -> Intent {
 
     if words.is_empty() {
         return Intent::Unknown;
+    }
+    if let Some(watching) = crate::watch::understand(&words) {
+        return Intent::Watch(watching);
     }
     if says(&["what was i doing", "where was i", "carry on", "what were we doing"]) {
         return Intent::WhatWasIDoing;
@@ -310,7 +317,7 @@ fn in_a_guide(words: &[String]) -> Option<(crate::guides::Guide, String)> {
         (Guide::Cooking, &["recipe", "recipes", "cook", "bake", "cookbook", "book", "simple", "easy", "make", "cooking"])
     } else if asks && has(&["grow", "prune", "plant", "plants", "gardening"]) || has(&["garden"]) && has(&["jobs"]) {
         (Guide::Plants, &["grow", "prune", "plant", "plants", "gardening", "garden", "jobs", "guide", "when", "after"])
-    } else if (starts(&["watch", "listen"]) || words.len() <= 2) && has(&["tv", "television", "telly", "radio", "iplayer", "itvx", "netflix"]) {
+    } else if (starts(&["watch", "listen"]) || words.len() <= 2) && has(&["tv", "television", "telly", "radio", "iplayer", "itvx", "netflix"]) || starts(&["watch"]) && has(&["youtube", "disney", "facebook", "itv", "bbc", "prime"]) {
         (Guide::Entertainment, &["watch", "listen", "tv", "television", "telly"])
     } else {
         return None;
@@ -508,6 +515,7 @@ mod tests {
         assert_eq!(ask("Find me a recipe for banana bread"), Intent::Guide(Guide::Cooking, "banana bread".into()));
         assert_eq!(ask("How do I grow tomatoes?"), Intent::Guide(Guide::Plants, "tomatoes".into()));
         assert_eq!(ask("Watch television"), Intent::Guide(Guide::Entertainment, String::new()));
+        assert_eq!(ask("Watch YouTube"), Intent::Guide(Guide::Entertainment, "youtube".into()));
         assert!(!matches!(ask("Find the photo of the plant"), Intent::Guide(..)));
         assert_eq!(ask("My Wi-Fi has stopped"), Intent::Network);
         assert!(matches!(ask("Call Anna"), Intent::Call(_)));

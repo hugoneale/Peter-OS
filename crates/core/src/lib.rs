@@ -29,6 +29,7 @@ pub mod shopping;
 pub mod storage;
 pub mod supervise;
 pub mod weather;
+pub mod watch;
 pub mod web;
 pub mod vault;
 pub mod words;

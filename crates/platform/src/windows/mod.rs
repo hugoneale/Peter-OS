@@ -5,6 +5,7 @@ mod portable;
 mod printers;
 mod registry;
 mod setup;
+mod showing;
 mod speech;
 
 pub use around::*;
@@ -12,6 +13,7 @@ pub use devices::*;
 pub use own::*;
 pub use printers::*;
 pub use setup::*;
+pub use showing::{press_show, showing};
 pub use speech::{Listener, Voice};
 
 use crate::{Battery, Film, FilmDisc, Folders, NO_VLC, Power, Result, VLC_FAILED, allow, is_safe_address};

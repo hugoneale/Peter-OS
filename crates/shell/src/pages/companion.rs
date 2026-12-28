@@ -345,7 +345,7 @@ impl App {
             let search = companion_core::files::Search { text: item.name.to_lowercase(), ..Default::default() };
             guesses.push(Guess { icon: super::devices::kind_icon(Some(item.kind)), title: format!("Find “{}”", item.name), about: format!("In {}", item.folder), intent: Intent::Find(search) });
         }
-        for (icon, page) in crate::app::PLACES.iter().chain(&crate::app::MORE).filter(|(_, page)| near(crate::app::page_name(*page)) > 0).take(1) {
+        for (icon, page) in crate::app::PLACES.iter().chain([&crate::app::WATCH]).chain(&crate::app::MORE).filter(|(_, page)| near(crate::app::page_name(*page)) > 0).take(1) {
             guesses.push(Guess { icon: *icon, title: format!("Open {}", crate::app::page_name(*page)), about: String::new(), intent: Intent::Go(*page) });
         }
         guesses.push(Guess { icon: Icon::Globe, title: "Look for it on the internet".into(), about: "On the Internet page".into(), intent: Intent::SearchWeb(heard.to_owned()) });

@@ -45,6 +45,7 @@ pub enum Icon {
     Wireless,
     Wifi,
     Film,
+    Television,
     Music,
     Backup,
     Tick,
@@ -150,6 +151,11 @@ impl Icon {
             Self::Film => {
                 frame(0.06, 0.18, 0.88, 0.64);
                 painter.add(Shape::convex_polygon(vec![at(0.4, 0.34), at(0.4, 0.66), at(0.66, 0.5)], colour, Stroke::NONE));
+            }
+            Self::Television => {
+                frame(0.04, 0.26, 0.92, 0.6);
+                line(&[(0.3, 0.06), (0.5, 0.25), (0.7, 0.06)]);
+                line(&[(0.3, 0.95), (0.7, 0.95)]);
             }
             Self::Music => {
                 dot(0.28, 0.78, 0.13);

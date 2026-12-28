@@ -459,6 +459,11 @@ impl App {
             if words.is_empty() && self.play_disc(ctx) {
                 return;
             }
+            // It may be on one of the services instead.
+            if self.watch.shelf.on && !words.is_empty() {
+                let wanted = companion_core::watch::Wanted { words: sought.to_owned(), ..Default::default() };
+                return self.told_to_watch(companion_core::watch::Watching::Find(wanted), ctx);
+            }
             self.go(Page::Player, ctx);
             let none = !self.files.iter().any(|item| matches!(item.kind, Kind::Film | Kind::Music));
             return self.say(if none { "I found no music or films on this computer yet. A stick or a disc with some on it can be plugged in.".to_owned() } else { format!("I found nothing called “{sought}”. Here is what there is.") });

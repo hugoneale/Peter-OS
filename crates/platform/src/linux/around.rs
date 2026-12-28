@@ -345,6 +345,11 @@ impl Call {
     pub fn is_open(&mut self) -> bool {
         matches!(self.0.try_wait(), Ok(None))
     }
+
+    /// For asking what is playing in it, from another thread.
+    pub fn id(&self) -> u32 {
+        self.0.id()
+    }
 }
 
 impl Drop for Call {

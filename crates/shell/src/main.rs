@@ -41,6 +41,7 @@ mod theme;
 mod tree;
 mod typing;
 mod update;
+mod watch;
 mod weather;
 mod web;
 mod widgets;
@@ -83,6 +84,15 @@ fn main() -> ExitCode {
             match answer {
                 Ok(found) => println!("answers   {service:<20} {found}"),
                 Err(why) => println!("NO ANSWER {service:<20} {why}"),
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
+    if has("--check-watch") {
+        for (question, answer) in companion_feeds::watch::reachable() {
+            match answer {
+                Ok(found) => println!("answers   {question:<20} {found}"),
+                Err(why) => println!("NO ANSWER {question:<20} {why}"),
             }
         }
         return ExitCode::SUCCESS;

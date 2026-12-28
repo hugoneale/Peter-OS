@@ -25,12 +25,13 @@ pub enum Part {
     Privacy,
     Backups,
     Around,
+    Watch,
     Starting,
     Updates,
 }
 
 impl Part {
-    pub const ALL: [(Self, Icon, &str, &str); 11] = [
+    pub const ALL: [(Self, Icon, &str, &str); 12] = [
         (Self::Reading, Icon::Eye, "Size and reading", "Bigger writing, clearer letters, your name"),
         (Self::Looks, Icon::Palette, "Colours and pictures", "Theme, background and menu colours"),
         (Self::Needs, Icon::Help, "Seeing, moving and reading", "Shaky hands, a bigger pointer, hearing what I point at"),
@@ -40,6 +41,7 @@ impl Part {
         (Self::Privacy, Icon::Lock, "Privacy and PIN", "Keep your records to yourself"),
         (Self::Backups, Icon::Backup, "Backups", "A second copy of your files, on a drive"),
         (Self::Around, Icon::Wifi, "Internet, sound and screen", "Wi-Fi, how loud, and how bright"),
+        (Self::Watch, Icon::Television, "Television and films", "Watch iPlayer, YouTube, Disney+ and others from one place"),
         (Self::Starting, Icon::Power, "Starting up", "Open Companion with the computer"),
         (Self::Updates, Icon::Star, "New versions", "Look for one, or go back to the one before"),
     ];
@@ -297,6 +299,7 @@ impl App {
             Part::Privacy => self.pin_section(ui),
             Part::Backups => self.backup_section(ui),
             Part::Around => self.around_section(ui),
+            Part::Watch => self.watch_settings(ui),
             Part::Starting => self.starting_section(ui),
             Part::Updates => self.updates_section(ui),
         }

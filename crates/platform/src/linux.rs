@@ -4,9 +4,11 @@
 mod devices;
 mod around;
 mod printers;
+mod showing;
 pub use around::*;
 pub use devices::*;
 pub use printers::*;
+pub use showing::{press_show, showing};
 
 use crate::{Battery, Film, FilmDisc, Folders, Heard, NO_VLC, Power, Result, VLC_FAILED, allow, is_safe_address};
 use std::{

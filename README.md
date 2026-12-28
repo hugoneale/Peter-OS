@@ -667,6 +667,57 @@ some kinds of film. If one won't play, a helper can follow Fedora's own guide:
 https://docs.fedoraproject.org/en-US/quick-docs/installing-plugins-for-playing-movies-and-music/
 On Windows this is not ready yet, and music and films open in the usual program.
 
+## Watch: television, films and videos
+
+Watch finds a programme in every service somebody has, from one box. It is off until
+it is turned on, in Settings under Television and films, or by asking for something to
+watch. Then it is in the list on the left.
+
+- Services: BBC iPlayer, ITVX, Channel 4, 5, YouTube, Disney+, Netflix, Prime Video and
+  Facebook videos. Press the ones you have.
+- Type a name, or a name with a series and episode, such as "Vera series 3 episode 2".
+  Each programme has its pictures, what it is about, its series and its episodes.
+- **Carry on watching** remembers the programme, the episode and how far it got.
+  **You might like** picks from what is on British television today, going by the sorts
+  of programme watched before. That is worked out on this computer.
+- "Watch Call the Midwife", "carry on watching" and "suggest something to watch" can be
+  typed or said anywhere, and the AI can do the same. What is half watched is first on
+  Home under Carry on with. The AI asks before it is told what somebody watches.
+- While a programme is open, large buttons stay on top of it: Home, Pause and More, which
+  has back, on, quieter and louder. Home closes the programme and keeps its place.
+
+**What it can't do.** These services lock what they show, and none of them lets another
+program play it. So the programme plays in the service's own page, on the whole screen,
+signed in as the user, and Companion's buttons are on top. How close it opens depends on
+the service:
+
+| Service | Opens at |
+| --- | --- |
+| BBC iPlayer | The episode, when iPlayer has it. |
+| YouTube | The video, at the place it was left. |
+| The others | The programme's own page when that is known, or else the service's search. Companion says which series and episode to choose there. |
+
+Subscriptions, accounts and the TV licence are the user's own.
+
+What leaves this computer: the words of a search go to TVmaze, which has the list of
+programmes and most pictures. TVmaze shares its list under
+[CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/). To find an episode, its
+page on iPlayer is opened once. No one is told the user's name. What was watched stays
+in `watch.json`, which is in the backup and is not locked by the PIN.
+
+Two keys are optional, and free. A helper can add them in Settings:
+
+- **The Movie Database** adds films, with their pictures and which service has them. Its
+  free key is for personal use only.
+- **YouTube** shows its videos in Companion's own large pictures. It allows about 100
+  searches a day.
+
+On Linux it needs Firefox or Chromium. `companion-desktop --check-watch` asks TVmaze and
+iPlayer about one well-known programme and says what answers.
+
+**Before this is sold.** The Movie Database must be paid for commercial use, and the
+BBC's own terms for reading its pages must be checked.
+
 ## Map
 
 **Map** is in the list on the left. The map itself is OpenStreetMap, the free map
@@ -802,7 +853,7 @@ Needs Rust 1.95 or newer (`rustc --version`). Use rustup if Fedora's is older.
 | `crates/platform` | The only code that talks to Fedora or Windows. Each function does one named thing; there is no general "run a command". |
 | `crates/voice` | The realistic voice, hearing, and their download. |
 | `crates/ai` | AI services, keys, sign-in, and the complete list of actions an AI may ask for. |
-| `crates/feeds` | The weather forecast, the news headlines, and what the map asks for. |
+| `crates/feeds` | The weather forecast, the news headlines, what the map asks for, and the lists of programmes. |
 | `crates/map` | Reads and draws pieces of the map. No screen or internet. |
 | `crates/picture` | Every change to a picture: light, looks, mending, background, drawing and saving. No screen, internet or system calls. |
 | `crates/browser` | SafeSerf's page engine, a separate program. Linux only so far. |

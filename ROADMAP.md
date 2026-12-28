@@ -162,6 +162,15 @@ What this asks of the code now: each place in the menu is one `Page` with its ow
 file in `crates/shell/src/pages`, and the AI reads only parts listed in
 `context.rs`. An add-on should bring a page and its parts, and get nothing else.
 
+## Watch
+
+Television, films and videos from every service somebody has, found from one box. See
+the README for what it does and what the services do not allow. Still to do:
+
+- Try it with real accounts for each service, on Fedora and on Windows 11.
+- Open the exact episode on more services, if they give each one an address that lasts.
+- Ask The Movie Database for a commercial licence before Companion is sold.
+
 ## Before anybody else relies on it
 
 Test with older people and with a screen reader, on real Fedora computers. Have

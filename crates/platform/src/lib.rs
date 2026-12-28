@@ -436,6 +436,25 @@ pub enum Heard {
     Unavailable(String),
 }
 
+/// What a programme that is open on the whole screen is doing. Times in seconds.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Showing {
+    pub playing: bool,
+    pub at: f64,
+    /// 0 when it is not known, such as for a channel as it goes out.
+    pub length: f64,
+    pub can_skip: bool,
+}
+
+/// What may be asked of it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Press {
+    Play,
+    Pause,
+    /// This many seconds on, or back.
+    Skip(f64),
+}
+
 /// Errors are written to be shown to the user as they are.
 pub type Result<T> = std::result::Result<T, String>;
 

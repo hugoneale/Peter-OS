@@ -33,11 +33,13 @@ const WEATHER: Part = Part { id: "weather", name: "the weather forecast for wher
 const CALENDAR: Part = Part { id: "calendar", name: "the next two weeks of your calendar", about: "Appointments, birthdays and medicine in the next two weeks", private: true };
 const GUIDE: Part = Part { id: "guide", name: "the page of the guide you have open", about: "The recipe, plant or other page of a guide that is open now", private: false };
 const MAP: Part = Part { id: "map", name: "the journey you are planning", about: "The journey on the Map screen: its stops, the way and the notes", private: true };
+const WATCHING: Part = Part { id: "watching", name: "what you have been watching", about: "What the user is part way through, what they kept to watch later, and which services they have", private: true };
 const NEWS: Part = Part { id: "news", name: "the news headlines", about: "The headlines on the News screen", private: false };
 
 const INSTRUCTIONS: &str = "You are Companion, a calm and friendly assistant on a simple desktop for older people. \
 Your answers are read aloud, so use one to three short sentences of plain British English, with no lists, symbols, links or emoji. \
 Never talk down to the user. If you are not sure, say so. You cannot see prices or live news, and you know the weather and headlines only from the parts listed below.\n\
+To find or suggest something to watch, or carry on watching, use watch. \
 For questions about the user's own letters, bills or documents use search_my_files, and for their pictures use show_photos. \
 To do something on this computer, use a tool. Never say you have done something unless a tool did it. \
 Leave payments, passwords, banking and signing in to the user.\n\
@@ -95,6 +97,9 @@ impl App {
         }
         if !self.news.kept.stories.is_empty() {
             parts.push(NEWS);
+        }
+        if self.watch.shelf.on {
+            parts.push(WATCHING);
         }
         if self.guide_entry().is_some() {
             parts.push(GUIDE);
@@ -182,7 +187,7 @@ impl App {
         let text = match id {
             "screens" => "Home: ask for help. Internet: look at websites and search. My Money: write down spending and set a budget. \
                 Documents: write letters, and open documents, spreadsheets and slides. Pictures: see photographs. Email: open email. Contacts: phone numbers, addresses and birthdays of people the user knows. \
-                My Files: find anything saved. Weather: the forecast and a weather journal. News: headlines. Calendar: appointments, birthdays and reminders. Music and films: play music and films from this computer. Games: sudoku, crosswords, word searches, jumbled words and matching pairs. Map: look at a map, plan a drive, a walk or a journey by bus or train, and keep notes about places. Hobbies: guides to plants, cooking, technology and entertainment. Help: short lessons. Settings: writing size, colours, voice, AI, PIN and starting up. \
+                My Files: find anything saved. Weather: the forecast and a weather journal. News: headlines. Calendar: appointments, birthdays and reminders. Music and films: play music and films from this computer. Games: sudoku, crosswords, word searches, jumbled words and matching pairs. Map: look at a map, plan a drive, a walk or a journey by bus or train, and keep notes about places. Watch: find programmes, films and videos on iPlayer, YouTube, Disney+ and other services, and carry on watching them. Hobbies: guides to plants, cooking, technology and entertainment. Help: short lessons. Settings: writing size, colours, voice, AI, PIN and starting up. \
                 Turn off: turns the computer off, after asking. Normal Desktop: leaves this program, after asking."
                 .to_owned(),
             "letter" => self.letter.as_ref()?.text().to_owned(),
@@ -203,6 +208,13 @@ impl App {
             }
             "calendar" => self.days.all.coming(crate::calendar::now(), 14, 40).iter().map(|(date, event)| format!("{}: {}", date.format("%A %-d %B"), event.line())).collect::<Vec<_>>().join("\n"),
             "news" => self.news.kept.stories.iter().take(20).map(|story| format!("{}: {}", story.outlet.name(), story.headline)).collect::<Vec<_>>().join("\n"),
+            "watching" => {
+                let shelf = &self.watch.shelf;
+                let list = |names: Vec<String>| if names.is_empty() { "nothing".to_owned() } else { names.join("; ") };
+                let begun = shelf.begun.iter().take(12).map(|one| format!("{} ({}): {}", one.show.name, one.show.sorts.join(", "), one.said())).collect();
+                let services = shelf.services.iter().map(|one| one.name().to_owned()).collect();
+                format!("Watching now or lately: {}\nKept for later: {}\nTheir services: {}", list(begun), list(shelf.later.iter().take(20).map(|show| show.name.clone()).collect()), list(services))
+            }
             "map" => self.map.atlas.plan.said(),
             "guide" => {
                 let entry = self.guide_entry()?;

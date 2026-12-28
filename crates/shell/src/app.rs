@@ -26,6 +26,7 @@ use companion_core::{
     settings::{Background, Settings, StartMode, Theme},
     storage::{Loaded, Store},
     vault::Vault,
+    watch::{Service, Wanted, Watching},
 };
 use companion_platform::{self as platform, Battery, Folders, Listener, Power, Voice};
 use companion_voice::{Speech, download::Download};
@@ -137,6 +138,8 @@ pub struct App {
     /// Home as a conversation.
     pub chat: crate::chat::Chat,
     pub guides: crate::guides::Guides,
+    /// Television, films and videos from the services the user has.
+    pub watch: crate::watch::Watch,
     /// The internet, sound and brightness.
     pub around: crate::around::Around,
     /// New versions of Companion.
@@ -275,6 +278,7 @@ impl App {
             map: crate::map::Map::new(&store, data.join("map-pieces")),
             circle: crate::people::Circle::new(&store, data.join("calls")),
             guides: crate::guides::Guides::new(&store, data.join("shows")),
+            watch: crate::watch::Watch::new(&store, data.join("programmes"), data.join("shows"), ctx),
             around: crate::around::Around::new(web),
             updates: crate::update::Updates::new(data),
             money: MoneyForm::default(),
@@ -458,7 +462,12 @@ impl App {
             Intent::NewLetter => self.new_letter(ctx),
             Intent::NewWork(sort) => self.ask_for_name(sort, ctx),
             Intent::Call(said) => self.call_somebody(&said, ctx),
+            // With Watch, "watch television" and "watch iPlayer" are for that.
+            Intent::Guide(companion_core::guides::Guide::Entertainment, sought) if self.watch.shelf.on && self.is_for_watch(&sought) => {
+                self.told_to_watch(Watching::Find(Wanted { service: Service::named(&sought), ..Wanted::default() }), ctx);
+            }
             Intent::Guide(guide, sought) => self.look_in_guide(guide, &sought, ctx),
+            Intent::Watch(what) => self.told_to_watch(what, ctx),
             Intent::Sound(sound) => self.change_sound(sound),
             Intent::Play(playing) => self.told_to_play(&playing, ctx),
             Intent::Game(kind) => self.open_game(kind, ctx),
@@ -532,6 +541,7 @@ impl App {
         self.leave_player();
         self.close_game();
         self.leave_map();
+        self.watch.close();
         if page == Page::Player {
             self.player.open = self.player.on.as_ref().is_some_and(|on| !on.ended && on.trouble.is_none());
         }
@@ -948,7 +958,7 @@ impl App {
     pub fn is_quiet(&self) -> bool {
         let writing = self.letter_is_unsaved() || self.letter.is_some() && self.page == Page::Documents || self.desk.work.is_some() || self.touch.is_some() || self.email.writing.is_some() || !self.ask.is_empty();
         let looking = self.reader.is_some() || !self.web.pages.is_empty() || self.web.bank.is_some() || self.web.popup.is_some() || self.dialog.is_some() || !self.sheets.is_empty();
-        let busy = self.player.is_playing() || self.is_talking() || self.is_speaking() || self.printing.is_some() || self.download.is_some() || self.devices.is_busy() || self.devices.copying.is_some() || self.devices.backing.is_some() || self.brain.is_thinking();
+        let busy = self.watch.on.is_some() || self.player.is_playing() || self.is_talking() || self.is_speaking() || self.printing.is_some() || self.download.is_some() || self.devices.is_busy() || self.devices.copying.is_some() || self.devices.backing.is_some() || self.brain.is_thinking();
         // Another app is in front, or a reminder is waiting to be seen.
         let elsewhere = self.behind_since.is_some() || !self.days.ringing.is_empty();
         !(writing || looking || busy || elsewhere)
@@ -969,6 +979,7 @@ impl App {
         self.people_work(ctx);
         self.map_work(ctx);
         self.guides_work();
+        self.watch_work(ctx);
         self.offer_paper();
         self.recall_work();
         self.chat_work(ctx);
@@ -994,6 +1005,8 @@ impl App {
             self.battery_at = Some(Instant::now());
         }
         if self.home_pressed.swap(false, Ordering::Relaxed) {
+            // What was being watched is closed, so that nobody hears it from behind.
+            self.stop_watching();
             self.go(Page::Home, ctx);
             self.stop_film_disc();
             platform::bring_to_front();
@@ -1019,11 +1032,16 @@ impl App {
         }
     }
 
-    /// The way back from any other app: a small window that stays on top.
+    /// The way back from any other app: a small window that stays on top. Over a
+    /// programme it can also stop it, and make it louder.
     fn home_button(&self, ctx: &egui::Context) {
         let look = self.look;
-        let size = egui::vec2(190.0 + 40.0 * (look.scale - 1.0), 68.0 * look.scale.min(1.3));
         let screen = ctx.input(|i| i.viewport().monitor_size).unwrap_or(egui::vec2(1280.0, 760.0));
+        let show = self.watch.on.as_ref().map(|on| (on.hint.clone(), on.remote.clone()));
+        let size = match &show {
+            Some((hint, remote)) => crate::pages::watch::remote_size(&look, screen, hint, remote),
+            None => egui::vec2(190.0 + 40.0 * (look.scale - 1.0), 68.0 * look.scale.min(1.3)),
+        };
         let pressed = self.home_pressed.clone();
         // It also shows that a reminder is waiting.
         let (icon, label, (fill, ink)) = if self.days.ringing.is_empty() { (Icon::Home, "Home", (look.accent, look.on_accent)) } else { (Icon::Calendar, "Reminder", (YELLOW, Color32::BLACK)) };
@@ -1040,11 +1058,18 @@ impl App {
             .with_inner_size(size)
             .with_position(egui::pos2(16.0, screen.y - size.y - 72.0));
         ctx.show_viewport_deferred(egui::ViewportId::from_hash_of("home button"), builder, move |ui, _| {
-            egui::CentralPanel::default().frame(Frame::new().fill(fill)).show(ui, |ui| {
-                let height = ui.available_height();
+            let frame = Frame::new().fill(if show.is_some() { look.rail } else { fill }).inner_margin(Margin::same(if show.is_some() { 8 } else { 0 }));
+            egui::CentralPanel::default().frame(frame).show(ui, |ui| {
                 let mut look = look;
-                (look.rail, look.on_rail) = (fill, ink);
-                if widgets::navigation(ui, &look, icon, label, None, false, height).clicked() {
+                let home = match &show {
+                    Some((hint, remote)) => crate::pages::watch::remote(ui, &look, (icon, label), hint, remote),
+                    None => {
+                        let height = ui.available_height();
+                        (look.rail, look.on_rail) = (fill, ink);
+                        widgets::navigation(ui, &look, icon, label, None, false, height).clicked()
+                    }
+                };
+                if home {
                     pressed.store(true, Ordering::Relaxed);
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
@@ -1233,7 +1258,7 @@ impl App {
             }
             let height = ui.available_height();
             // Each page keeps its own scroll position, starting at the top.
-            let shown = ScrollArea::vertical().id_salt((self.page as u8, self.setup_step, self.settings_part, self.devices.screen as u8, self.photos.place.clone(), self.email_place(), self.money.section, self.scam.place())).auto_shrink(false).show(ui, |ui| {
+            let shown = ScrollArea::vertical().id_salt((self.page as u8, self.setup_step, self.settings_part, self.devices.screen as u8, self.photos.place.clone(), self.email_place(), self.money.section, self.scam.place(), self.watch.place())).auto_shrink(false).show(ui, |ui| {
                 layout::page_starts(ui, height);
                 ui.set_width(ui.available_width() - 24.0);
                 if !self.settings.setup_done {
@@ -1263,6 +1288,7 @@ impl App {
                     Page::Player => self.player_page(ui),
                     Page::Games => self.games_page(ui),
                     Page::Map => self.map_page(ui),
+                    Page::Watch => self.watch_page(ui),
                 }
             });
             #[cfg(test)]
@@ -1357,8 +1383,10 @@ impl App {
             let ctx = ui.ctx().clone();
             self.open_companion(roomy, &ctx);
         }
-        let height = ((ui.available_height() - 24.0) / 13.0 - 4.0).clamp(34.0, 52.0);
-        for (icon, page) in PLACES {
+        let watch = self.watch.shelf.on;
+        let height = ((ui.available_height() - 24.0) / if watch { 14.0 } else { 13.0 } - 4.0).clamp(34.0, 52.0);
+        // It comes last, so that nothing else changes its place.
+        for (icon, page) in PLACES.into_iter().chain(watch.then_some(WATCH)) {
             self.place(ui, icon, page, height);
         }
         // The ways out are kept apart, at the very bottom.
@@ -1836,6 +1864,9 @@ pub const PLACES: [(Icon, Page); 11] = [
     (Icon::Settings, Page::Settings),
 ];
 
+/// In the list on the left once the user has turned it on.
+pub const WATCH: (Icon, Page) = (Icon::Television, Page::Watch);
+
 /// Reached from Home, so that the list on the left stays short.
 pub const MORE: [(Icon, Page); 6] = [(Icon::Weather, Page::Weather), (Icon::News, Page::News), (Icon::Calendar, Page::Calendar), (Icon::Music, Page::Player), (Icon::Dice, Page::Games), (Icon::Leaf, Page::Hobbies)];
 
@@ -1864,6 +1895,7 @@ pub fn page_name(page: Page) -> &'static str {
         Page::Player => "Music and films",
         Page::Games => "Games",
         Page::Map => "Map",
+        Page::Watch => "Watch",
     }
 }
 

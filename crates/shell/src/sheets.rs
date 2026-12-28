@@ -127,6 +127,16 @@ pub enum Sheet {
     MapSteps,
     /// Where the times of buses and trains are.
     MapTimes,
+    /// Every series of the programme that is open.
+    WatchSeries,
+    /// Which service to look in for it.
+    WatchWhere,
+    /// A picture of it, as large as it goes.
+    WatchPicture,
+    /// What to press once the service is open.
+    WatchOpen,
+    WatchServices,
+    WatchKey(crate::watch::Key),
     /// More that can be done to the document that is open.
     Work(crate::pages::office::Tools),
 }
@@ -221,6 +231,13 @@ impl App {
             Sheet::MapJourney => ("Keep this journey".into(), 960.0),
             Sheet::MapSteps => (self.map.atlas.plan.title(), 860.0),
             Sheet::MapTimes => ("Times of buses and trains".into(), 860.0),
+            Sheet::WatchSeries => ("Which series?".into(), 860.0),
+            Sheet::WatchWhere => ("Where shall I look?".into(), 900.0),
+            Sheet::WatchPicture => (self.watch.open.as_ref().map_or_else(String::new, |open| open.show.name.clone()), 1000.0),
+            Sheet::WatchOpen => ("Before it opens".into(), 860.0),
+            Sheet::WatchServices => ("My services".into(), 1000.0),
+            Sheet::WatchKey(crate::watch::Key::Films) => ("Finding films".into(), 860.0),
+            Sheet::WatchKey(crate::watch::Key::Videos) => ("Searching YouTube".into(), 860.0),
             Sheet::NewWork(_) => ("What will you call it?".into(), 700.0),
             Sheet::Work(tools) => (tools.title().into(), 860.0),
             Sheet::EmailFolders => ("All your folders".into(), 900.0),
@@ -356,6 +373,12 @@ impl App {
             Sheet::MapJourney => self.map_journey_sheet(ui),
             Sheet::MapSteps => self.map_steps_sheet(ui),
             Sheet::MapTimes => self.map_times_sheet(ui),
+            Sheet::WatchSeries => self.watch_series_sheet(ui),
+            Sheet::WatchWhere => self.watch_where_sheet(ui),
+            Sheet::WatchPicture => self.watch_picture_sheet(ui),
+            Sheet::WatchOpen => self.watch_open_sheet(ui),
+            Sheet::WatchServices => self.watch_settings(ui),
+            Sheet::WatchKey(key) => self.watch_key_sheet(ui, key),
             Sheet::NewWork(sort) => self.new_work_sheet(ui, sort),
             Sheet::Work(tools) => self.work_sheet(ui, tools),
             Sheet::Reminder(id, date) => self.reminder_sheet(ui, id, date),
@@ -365,9 +388,10 @@ impl App {
     fn places_sheet(&mut self, ui: &mut Ui) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        let tiles: Vec<_> = crate::app::PLACES.iter().chain(&crate::app::MORE).map(|(icon, page)| Tile { icon: Some(*icon), title: crate::app::page_name(*page), about: "", kind: Kind::Open }).collect();
+        let places: Vec<_> = crate::app::PLACES.into_iter().chain(self.watch.shelf.on.then_some(crate::app::WATCH)).chain(crate::app::MORE).collect();
+        let tiles: Vec<_> = places.iter().map(|(icon, page)| Tile { icon: Some(*icon), title: crate::app::page_name(*page), about: "", kind: Kind::Open }).collect();
         if let Some(index) = layout::tiles(ui, &look, 200.0, 3, &tiles) {
-            let page = crate::app::PLACES.iter().chain(&crate::app::MORE).nth(index).map_or(companion_core::intent::Page::Home, |place| place.1);
+            let page = places[index].1;
             self.go(page, &ctx);
             self.say(format!("This is {}.", crate::app::page_name(page)));
         }

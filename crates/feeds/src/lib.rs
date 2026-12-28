@@ -4,6 +4,7 @@
 pub mod maps;
 pub mod news;
 pub mod norway;
+pub mod watch;
 pub mod weather;
 
 use companion_core::log;
