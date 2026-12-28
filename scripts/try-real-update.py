@@ -6,11 +6,15 @@ else can, on a Windows computer that is thrown away afterwards.
 
 The folder holds `from/` and `to/`, each with CompanionDesktop.exe, and `to/` also with
 companion-update.json; `early.exe`, if there was a copy before the first release; and
-`records/`, as the `from` version saved them. The three ways, each for a fresh computer:
+`records/`, as the `from` version saved them. The ways, each for a fresh computer:
 
     works   The update is taken. Later it keeps closing, so the version before returns.
     stops   Damaged and forged updates are left alone, and one that stops is undone.
     power   The electricity fails while the update is being tried.
+
+    held    Something is reading the installed program, so it can't be changed over yet.
+    torn    Something holds both files at the worst moment, so that neither the change
+            nor going back can be made, and no program is left where it is installed.
 
 The programs are not changed at all, so they look on github.com. This computer is told
 that github.com is itself, and to believe a certificate made here. Never run it on a
@@ -18,6 +22,7 @@ computer that somebody uses: it changes whom the computer trusts, and installs C
 What was saved is copied to `<folder>/kept` at each stage, for the test in
 crates/core/tests/saved.rs to compare.
 """
+import ctypes
 import hashlib
 import http.server
 import json
@@ -182,6 +187,85 @@ def keep(stage):
     check(f"nothing was set aside as unreadable ({stage})", not list(DATA.glob("*.damaged.json")))
 
 
+class Hold:
+    """Reads a file as a virus checker might, so that nobody else can move it."""
+
+    READ, OVERLAPPED = 0x8000_0000, 0x4000_0000
+    LOCK, KEEP = 0x0009_0008, 0x0009_0014  # FSCTL_REQUEST_BATCH_OPLOCK, FSCTL_OPLOCK_BREAK_ACK_NO_2
+
+    class Waiting(ctypes.Structure):
+        _fields_ = [("internal", ctypes.c_size_t), ("high", ctypes.c_size_t), ("offset", ctypes.c_uint64), ("event", ctypes.c_void_p)]
+
+    def __init__(self, path, share=1):
+        self.windows = ctypes.WinDLL("kernel32", use_last_error=True)
+        for name in ("CreateFileW", "CreateEventW"):
+            getattr(self.windows, name).restype = ctypes.c_void_p
+        self.handle = self.windows.CreateFileW(str(path), ctypes.c_uint32(self.READ), share, None, 3, ctypes.c_uint32(self.OVERLAPPED), None)
+        if self.handle in (None, ctypes.c_void_p(-1).value):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    def control(self, what):
+        """Returns what to wait for, or nothing if it is already done."""
+        waiting = self.Waiting(event=self.windows.CreateEventW(None, True, False, None))
+        done = self.windows.DeviceIoControl(ctypes.c_void_p(self.handle), what, None, 0, None, 0, ctypes.byref(ctypes.c_uint32()), ctypes.byref(waiting))
+        error = ctypes.get_last_error()
+        if not done and error != 997:
+            raise ctypes.WinError(error)
+        return None if done else waiting
+
+    def be_asked(self):
+        """Windows makes whoever comes for this file wait until we have answered."""
+        self.asking = self.control(self.LOCK)
+
+    def wait_to_be_asked(self, seconds):
+        if self.windows.WaitForSingleObject(ctypes.c_void_p(self.asking.event), int(seconds * 1000)) != 0:
+            fail("nobody came for the file")
+
+    def keep_it(self):
+        self.answer = self.control(self.KEEP)
+
+    def close(self):
+        self.windows.CloseHandle(ctypes.c_void_p(self.handle))
+
+
+def patiently(do, seconds=10):
+    """Something else may be reading the file for a moment."""
+    started = time.time()
+    while True:
+        try:
+            return do()
+        except OSError as error:
+            if time.time() - started > seconds:
+                fail(f"could not hold a file: {error}")
+            time.sleep(0.02)
+
+
+def tear():
+    """Stops the change-over between its two halves, and holds both files."""
+    coming = INSTALLED.with_name("CompanionDesktop.coming.exe")
+
+    def hold(path, share):
+        held = Hold(path, share)
+        try:
+            held.be_asked()
+        except OSError:
+            held.close()
+            raise
+        return held
+
+    # It first clears away an older copy, which is when everything else is ready.
+    BEFORE.write_bytes(b"an older copy")
+    first = patiently(lambda: hold(BEFORE, 7))
+    first.wait_to_be_asked(120)
+    second = patiently(lambda: hold(coming, 1))
+    first.close()
+    second.wait_to_be_asked(30)
+    # Now the installed program has been moved aside, and the new one is wanted.
+    third = Hold(BEFORE)
+    second.keep_it()
+    return second, third
+
+
 def picture(name):
     folder = HERE / "pictures"
     folder.mkdir(exist_ok=True)
@@ -266,8 +350,14 @@ time.sleep(1)
 start()
 wait(f"the real {VERSION} is fetched and believed", lambda: ready() == VERSION, 400)
 before = records()
+held = []
+if WAY == "held":
+    held = [Hold(INSTALLED)]
 restart()
-trial()
+if WAY == "torn":
+    held = tear()
+else:
+    trial()
 if WAY == "stops":
     damage()
     started = time.time()
@@ -290,6 +380,29 @@ if WAY == "power":
     check("it was not kept yet", now() != VERSION and same(INSTALLED, OLD))
     start()
     wait("the records go back once there is power again", lambda: unspoilt(before), 30)
+
+if held:
+    wait("the new version works, but can't be put in place", lambda: "could not be put in place" in logs())
+    time.sleep(3)
+    check("it is used all the same", processes("--trial") and ready() == VERSION)
+    check("every record is as it was", unspoilt(before))
+    picture("not in place")
+if WAY == "held":
+    check("the version before is still installed", same(INSTALLED, OLD) and not BEFORE.exists())
+if WAY == "torn":
+    check("no program is left where it is installed", not INSTALLED.exists() and same(BEFORE, OLD))
+for file in held:
+    file.close()
+if WAY == "torn":
+    if b"Companion was missing from where it is installed" not in NEW.read_bytes():
+        print(f"::warning::{VERSION} can't mend a change-over that was cut short, as it is from before that was added")
+        stop()
+        keep("after")
+        sys.exit(print("Everything went as it should."))
+    wait("the new version puts the one before back", lambda: same(INSTALLED, OLD), 90)
+    check("it is still kept as well", same(BEFORE, OLD))
+if held:
+    restart()
 
 wait("the new version works, and is kept", lambda: now() == VERSION)
 check("it is installed, with the one before beside it", same(INSTALLED, NEW) and same(BEFORE, OLD))

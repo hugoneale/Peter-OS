@@ -21,6 +21,9 @@ on:
     paths:
       - .github/workflows/rehearse.yml
       - scripts/try-real-update.py
+      - crates/update/**
+      - crates/shell/src/keeper.rs
+      - crates/shell/src/update.rs
 
 permissions:
   contents: read
@@ -81,7 +84,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        way: [works, stops, power]
+        way: [works, stops, power, held, torn]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -104,6 +107,59 @@ jobs:
           path: |
             try/kept
             try/pictures
+
+  # A change in the code can't be tried with real files, as only a release is signed. So
+  # 0.18.0 is built again with another key, and takes this very code.
+  code:
+    name: This code, ${{ matrix.way }}
+    if: github.event_name == 'pull_request'
+    needs: fetch
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [held, torn]
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: 1
+      AWS_LC_SYS_PREBUILT_NASM: 1
+      COMPANION_CONTACT: https://github.com/hugoneale/Peter-OS
+      COMPANION_UPDATE_SECRET: "0707070707070707070707070707070707070707070707070707070707070707"
+      COMPANION_TEST_UPDATE_KEY: ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: try
+          path: try
+      - name: Build 0.18.0 again
+        shell: bash
+        run: |
+          git worktree add ../old v0.18.0
+          cd ../old
+          CARGO_TARGET_DIR=$GITHUB_WORKSPACE/target cargo build --locked --release -p companion_shell
+          cp "$GITHUB_WORKSPACE/target/release/CompanionDesktop.exe" "$GITHUB_WORKSPACE/try/from/"
+      - name: Build this code, and sign it
+        shell: bash
+        env:
+          COMPANION_TEST_VERSION: 1000.99.0
+        run: |
+          cargo build --locked --release -p companion_shell -p companion_update
+          cp target/release/CompanionDesktop.exe try/to/
+          echo "A test." > news.txt
+          target/release/companion-sign try/to/CompanionDesktop.exe 1000.99.0 news.txt try/to/companion-update.json
+      - shell: bash
+        env:
+          WAY: ${{ matrix.way }}
+          PYTHONUTF8: 1
+          MSYS_NO_PATHCONV: 1
+        run: python -u scripts/try-real-update.py "$WAY" try
 
   compare:
     name: Compare what was saved
@@ -130,4 +186,4 @@ jobs:
               compared=$((compared + 1))
             done
           done
-          [ "$compared" = 4 ]
+          [ "$compared" = 6 ]

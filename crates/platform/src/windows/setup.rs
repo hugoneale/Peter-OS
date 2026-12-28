@@ -43,6 +43,11 @@ pub fn installed() -> Option<PathBuf> {
     installed_exe().filter(|exe| exe.is_file())
 }
 
+/// Where that copy belongs, if it was installed and never taken off again.
+pub fn installed_place() -> Option<PathBuf> {
+    installed_exe().filter(|_| installed_version().is_some())
+}
+
 pub fn is_installed_copy() -> bool {
     matches!((std::env::current_exe(), installed()), (Ok(current), Some(installed)) if same_file(&current, &installed))
 }

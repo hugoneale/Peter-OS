@@ -4,6 +4,7 @@
 use crate::app::{App, Dialog};
 use crate::widgets::{self, Icon, Style};
 use crate::layout::{self, Kind, Tile};
+use companion_core::log;
 use companion_platform as platform;
 use companion_update::{Folder, State, Version, fetch, own, trial};
 use eframe::egui::{Context, ProgressBar, Ui};
@@ -25,6 +26,35 @@ static LEAVING: AtomicBool = AtomicBool::new(false);
 pub fn is_leaving() -> bool {
     LEAVING.load(Ordering::Relaxed)
 }
+
+/// This version runs from the folder of new versions until it is in place. The watcher
+/// that puts it there is the version before, so if that goes wrong, only this one can
+/// mend it. Without it, nothing would open the next time the computer starts.
+pub fn watch_the_place(data: &std::path::Path) {
+    const EVERY: Duration = Duration::from_secs(10);
+    let folder = Folder::new(data);
+    if !platform::CAN_UPDATE || !std::env::current_exe().is_ok_and(|exe| exe.parent().zip(folder.path.canonicalize().ok()).is_some_and(|(here, there)| here.canonicalize().is_ok_and(|here| here == there))) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let mut missing = 0;
+        loop {
+            std::thread::sleep(EVERY);
+            let gone = platform::installed_place().filter(|place| !place.exists());
+            missing = if gone.is_some() { missing + 1 } else { 0 };
+            // The watcher may be in the middle of it, or trying again.
+            let Some(place) = gone.filter(|_| missing > 3) else { continue };
+            match companion_update::place::mend(&place) {
+                Ok(true) => log::note(MENDED),
+                Ok(false) => {}
+                Err(error) => log::fault("putting Companion back where it is installed", &error),
+            }
+        }
+    });
+}
+
+/// `scripts/try-real-update.py` looks for these words.
+const MENDED: &str = "Companion was missing from where it is installed, so the version before was put back there";
 
 struct Looking {
     /// In thousandths.

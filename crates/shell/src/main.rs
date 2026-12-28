@@ -160,6 +160,7 @@ fn screen(graphics: Graphics, in_window: bool, trial: bool) -> ExitCode {
             let mut app = App::new(&cc.egui_ctx, &platform::data_dir(), platform::folders(), true);
             app.updates.trial = trial;
             report::watch_the_screen();
+            update::watch_the_place(&platform::data_dir());
             // A version on trial is not put in place until it has worked.
             if app.settings.setup_done && !trial {
                 std::thread::spawn(move || {
