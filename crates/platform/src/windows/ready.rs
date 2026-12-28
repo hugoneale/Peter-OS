@@ -105,6 +105,15 @@ pub fn ask_to_close() {
         super::bring_to_front();
     } else {
         stop_open_copies();
+        never_an_empty_screen();
+    }
+}
+
+/// Where Windows starts Companion in place of the desktop, stopping it leaves
+/// nothing at all on the screen, and nobody could go on from there.
+fn never_an_empty_screen() {
+    if super::starts_instead_of_desktop() {
+        let _ = super::show_windows_desktop();
     }
 }
 
@@ -113,6 +122,7 @@ pub fn ask_to_close() {
 pub fn close_without_asking() -> bool {
     if is_open() {
         stop_open_copies();
+        never_an_empty_screen();
     }
     let until = Instant::now() + Duration::from_secs(10);
     while is_open() && Instant::now() < until {
