@@ -17,7 +17,7 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HANDLE, HWND, WAIT_OBJECT_0},
+        Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WPARAM},
         System::StationsAndDesktops::{
             CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, GetUserObjectInformationW, OpenInputDesktop, UOI_NAME,
         },
@@ -30,8 +30,8 @@ use windows::{
                 HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, VK_HOME, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
             },
             WindowsAndMessaging::{
-                FindWindowExW, FindWindowW, GetClassNameW, GetMessageW, GetSystemMetrics, GetWindowThreadProcessId, IDYES, IsHungAppWindow, MB_ICONQUESTION,
-                MB_SETFOREGROUND, MB_SYSTEMMODAL, MB_YESNO, MSG, MessageBoxW, SM_CLEANBOOT, WM_HOTKEY,
+                FindWindowExW, FindWindowW, GetClassNameW, GetMessageW, GetSystemMetrics, GetWindowThreadProcessId, IDYES, IsWindow, MB_ICONQUESTION,
+                MB_SETFOREGROUND, MB_SYSTEMMODAL, MB_YESNO, MSG, MessageBoxW, SM_CLEANBOOT, SMTO_NORMAL, SendMessageTimeoutW, WM_HOTKEY, WM_NULL,
             },
         },
     },
@@ -155,10 +155,15 @@ fn screen_window(in_this_process: bool) -> Option<(HWND, u32)> {
     }
 }
 
-/// Whether this process has a window that Windows says no longer answers.
+/// Whether this process has a window that doesn't answer. It is asked, because
+/// `IsHungAppWindow` says no when it stopped in the middle of waiting for a key.
+/// Never from the thread that has the window. Takes up to ten seconds.
 pub fn screen_is_frozen() -> bool {
-    // SAFETY: the handle may have gone, and then this only says so.
-    screen_window(true).is_some_and(|(window, _)| unsafe { IsHungAppWindow(window) }.as_bool())
+    screen_window(true).is_some_and(|(window, _)| {
+        // SAFETY: an empty message. The handle may have gone, and then this fails
+        // like one that is frozen, so that is looked at too.
+        unsafe { SendMessageTimeoutW(window, WM_NULL, WPARAM(0), LPARAM(0), SMTO_NORMAL, 10_000, None).0 == 0 && IsWindow(Some(window)).as_bool() }
+    })
 }
 
 /// Ends this process as it is. An ordinary exit tidies up first, and would wait
@@ -279,6 +284,36 @@ pub fn listen_for_keys(call: impl Fn(Pressed) + Send + 'static) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc::channel;
+    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, PM_REMOVE, PeekMessageW, WINDOW_EX_STYLE, WS_POPUP};
+
+    #[test]
+    fn a_window_that_stops_answering_is_noticed() {
+        let (ready, is_ready) = channel();
+        let (go, may_go) = channel::<()>();
+        let screen = std::thread::spawn(move || {
+            // SAFETY: an ordinary window that is never shown. It is used and closed
+            // by the thread that made it.
+            unsafe {
+                let window = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("Companion Desktop"), WS_POPUP, 0, 0, 9, 9, None, None, None, None).unwrap();
+                ready.send(()).unwrap();
+                may_go.recv().unwrap();
+                let mut message = MSG::default();
+                while may_go.try_recv().is_err() {
+                    let _ = PeekMessageW(&mut message, None, 0, 0, PM_REMOVE);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                DestroyWindow(window).unwrap();
+            }
+        });
+        is_ready.recv().unwrap();
+        assert!(screen_is_frozen());
+        go.send(()).unwrap();
+        assert!(!screen_is_frozen());
+        go.send(()).unwrap();
+        screen.join().unwrap();
+        assert!(!screen_is_frozen());
+    }
 
     #[test]
     fn the_setting_is_plain_and_known_again() {
