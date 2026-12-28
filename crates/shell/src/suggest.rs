@@ -270,17 +270,18 @@ impl App {
     pub fn typing_section(&mut self, ui: &mut Ui) {
         let look = self.look;
         widgets::words(ui, &look, "These work in every box: letters, email, searches and websites. Passwords and numbers are always left alone.");
-        let Typing { large, words, spelling, searches, live } = self.settings.typing;
+        let Typing { large, words, spelling, searches, live, keys } = self.settings.typing;
         let tiles = [
             Tile { icon: Some(Icon::Eye), title: "Large typing box", about: "Shows a box large, above everything, while you type in it", kind: Kind::Switch(large) },
             Tile { icon: Some(Icon::Keyboard), title: "Offer me words", about: "Press a word, or the Tab key, to put it in", kind: Kind::Switch(words) },
             Tile { icon: Some(Icon::Tick), title: "Check my spelling", about: "Underlines words I don’t know in letters and emails", kind: Kind::Switch(spelling) },
             Tile { icon: Some(Icon::Backup), title: "Remember my searches", about: "Offers what you looked for before. Kept on this computer", kind: Kind::Switch(searches) },
             Tile { icon: Some(Icon::Globe), title: "Ideas from the internet", about: "Sends what you type in the Internet search to DuckDuckGo, as you type it", kind: Kind::Switch(live) },
+            Tile { icon: Some(Icon::Keyboard), title: "Keyboard on the screen", about: "Press the letters with the mouse, a finger or one button", kind: Kind::Switch(keys) },
         ];
         if let Some(index) = layout::tiles(ui, &look, 270.0, 2, &tiles) {
             let typing = &mut self.settings.typing;
-            let choice = [&mut typing.large, &mut typing.words, &mut typing.spelling, &mut typing.searches, &mut typing.live].into_iter().nth(index);
+            let choice = [&mut typing.large, &mut typing.words, &mut typing.spelling, &mut typing.searches, &mut typing.live, &mut typing.keys].into_iter().nth(index);
             if let Some(choice) = choice {
                 *choice = !*choice;
             }

@@ -165,6 +165,12 @@ c.picture("everything stopped at the same moment")
 c.restart()
 check("switching off and on brings Companion back", COMPANION, 180)
 
+# Setup, put on again over a Companion that is open.
+time.sleep(10)
+ask("Copy-Item C:\\try\\old.exe C:\\try\\Companion-Setup.exe -Force; AsUser C:\\try\\Companion-Setup.exe '--setup --quiet'")
+check("Setup brings the normal desktop, and not an empty screen", NORMAL, 60)
+check("and it is still chosen after Setup", INSTEAD + " -and (Test-Path $exe)")
+
 # What else starts with the computer.
 ask(r"""$run = "Registry::HKEY_USERS\$sid\Software\Microsoft\Windows\CurrentVersion"
 Set-ItemProperty "$run\Run" Wanted 'cmd.exe /c echo x > %USERPROFILE%\wanted.txt' -Type ExpandString
@@ -205,11 +211,24 @@ c.picture("the Start menu afterwards")
 # A screen that has frozen.
 c.restart()
 check("Companion opens again at the next sign-in", COMPANION, 180)
-time.sleep(15)
-ask(r"""Add-Type -Name T -Namespace W -MemberDefinition '[DllImport("kernel32")] public static extern IntPtr OpenThread(int a, bool b, int c); [DllImport("kernel32")] public static extern int SuspendThread(IntPtr h);'
+
+
+def freeze():
+    time.sleep(15)
+    ask(r"""Add-Type -Name T -Namespace W -MemberDefinition '[DllImport("kernel32")] public static extern IntPtr OpenThread(int a, bool b, int c); [DllImport("kernel32")] public static extern int SuspendThread(IntPtr h);'
 $script = (Get-Process -Id (Screens)[0].ProcessId); $first = $script.Threads | sort StartTime | select -First 1
 [W.T]::SuspendThread([W.T]::OpenThread(2, $false, $first.Id)); Set-Content C:\try\frozen $script.Id""")
+
+
+freeze()
 check("a frozen screen is opened again", COMPANION + " -and (Screens)[0].ProcessId -ne (Get-Content C:\\try\\frozen)", 200)
+freeze()
+time.sleep(12)
+c.key("ctrl", "alt", "home")
+time.sleep(4)
+c.picture("the helper is asked over a frozen screen")
+c.key("y")
+check("a helper gets the normal desktop from a frozen screen", NORMAL, 40)
 
 shift()
 
@@ -258,9 +277,9 @@ check("but it leaves the normal desktop as it is", "(Desktop) -and -not (Shell)"
 choose()
 
 # Taking it away.
-ask("AsUser $exe --uninstall")
+ask("AsUser $exe '--uninstall --quiet'")
 check("removing Companion brings the normal desktop back for good", "(Desktop) -and -not (Shell) -and (Screens).Count -eq 0", 60)
-ask("Mine | ? { $_.CommandLine -match '--uninstall' } | % { Stop-Process -Id $_.ProcessId -Force }; sleep 2; Remove-Item $exe -Force -ErrorAction SilentlyContinue")
+check("and its program is gone", "-not (Test-Path $exe)", 60)
 choose()
 
 # Safe mode. Nothing can be asked there, so only the picture shows it.

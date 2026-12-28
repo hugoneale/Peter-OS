@@ -7,6 +7,7 @@ use companion_core::{
     calendar::Calendar,
     details::Details,
     favourites::Files,
+    memory::{Card, Jobs, Phrases, Things},
     money::Ledger,
     people::People,
     settings::Settings,
@@ -30,10 +31,12 @@ fn settings(changes: Value) -> Value {
         "speak": true, "speech_rate": -2, "voice": "Alba", "guided": true, "ai_reads_web": true, "ai_sees_web": true,
         "never_save": ["bank.example"], "robot_checks": ["shop.example"], "web_size": 1.25, "signed_in": ["post.example"],
         "reading": { "words": true, "size": 32.0, "tint": "Dark", "spaced": true },
-        "needs": { "steady": "Most", "rest_to_press": 1.5, "pointer": "VeryLarge", "band": true, "point_to_hear": true, "page_colours": "Stronger" },
-        "typing": { "large": true, "words": false, "spelling": false, "searches": false, "live": false },
+        "needs": { "steady": "Most", "rest_to_press": 1.5, "pointer": "VeryLarge", "band": true, "point_to_hear": true, "page_colours": "Stronger", "flash": true, "take_turns": 2.5 },
+        "typing": { "large": true, "words": false, "spelling": false, "searches": false, "live": false, "keys": true },
         "lock_on_leaving": false, "know_files": false, "look_in": ["D:\\Letters"], "not_in": ["D:\\Private"], "know_faces": true,
         "lock_minutes": 7, "pin_offered": true, "seen_paper": true,
+        "hard": { "seeing": true, "blind": true, "hearing": true, "memory": true, "hands": true, "one_button": true, "speaking": true, "reading": true, "new": true },
+        "simple": { "on": true, "places": ["Pictures", "Games"] },
     });
     all.as_object_mut().unwrap().extend(changes.as_object().unwrap().clone());
     all
@@ -53,13 +56,17 @@ fn samples() -> Value {
         ],
         "calendar": {
             "events": [
-                { "id": 1, "sort": "Medicine", "title": "Blood pressure tablet", "date": "2026-12-01", "time": "08:30:00", "repeat": "Daily", "warn": "HalfAnHour", "note": "With food", "done": ["2026-12-02"], "not_on": ["2026-12-25"], "with": [1] },
+                { "id": 1, "sort": "Medicine", "title": "Blood pressure tablet", "date": "2026-12-01", "time": "08:30:00", "repeat": "Daily", "warn": "HalfAnHour", "note": "With food", "done": ["2026-12-02"], "ticked": { "2026-12-02": "08:41:00" }, "not_on": ["2026-12-25"], "with": [1] },
                 { "id": 2, "sort": "Birthday", "title": "Tom's birthday", "date": "2026-07-04", "repeat": "Yearly", "warn": "DayBefore", "birthday_of": 2 },
                 { "id": 3, "sort": "ToDo", "title": "Bins", "date": "2026-12-04", "repeat": "Fortnightly", "warn": "Never" },
             ],
             "reminded": "2026-12-03T09:00:00",
             "later": [[1, "2026-12-03", "2026-12-03T09:10:00"]],
         },
+        "help-card": { "name": "Arthur Example", "born": "3 May 1942", "address": "1 Example Lane, Exampleton", "getting_in": "By the side door", "illnesses": "Asthma", "allergies": "Penicillin", "medicines": "A blue inhaler", "doctor": "Example Surgery", "know": "I am deaf" },
+        "things": [{ "what": "keys", "place": "in the blue bowl", "when": "2026-12-02T18:05:00" }],
+        "everyday": [{ "name": "Feeding the cat", "steps": ["Open a tin", "Put it in the bowl"] }],
+        "phrases": ["Yes", "Please speak slowly"],
         "money": {
             "entries": [entry(1, "Pension", 88_000, "In"), entry(2, "Bread and milk", 435, "Out")],
             "monthly_budget": 60_000,
@@ -117,12 +124,16 @@ fn open(folder: &Path) -> Vault {
     vault
 }
 
-fn kinds() -> [Kind; 9] {
+fn kinds() -> [Kind; 13] {
     [
         plain::<Favourites>("favourites"),
         plain::<Files>("favourite-files"),
         plain::<People>("people"),
         plain::<Calendar>("calendar"),
+        plain::<Card>("help-card"),
+        plain::<Things>("things"),
+        plain::<Jobs>("everyday"),
+        plain::<Phrases>("phrases"),
         private::<Ledger>("money"),
         private::<Details>("details"),
         plain::<Settings>("settings"),

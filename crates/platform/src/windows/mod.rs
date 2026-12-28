@@ -5,6 +5,7 @@ mod own;
 mod devices;
 mod portable;
 mod printers;
+mod ready;
 mod registry;
 mod setup;
 mod speech;
@@ -15,6 +16,7 @@ pub use instead::*;
 pub use others::*;
 pub use own::*;
 pub use printers::*;
+pub use ready::*;
 pub use setup::*;
 pub use speech::{Listener, Voice};
 

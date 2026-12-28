@@ -80,6 +80,7 @@ pub fn install() -> Result<()> {
     registry::set_text(UNINSTALL, "Publisher", "Companion Desktop")?;
     registry::set_text(UNINSTALL, "DisplayIcon", &path.to_string())?;
     registry::set_text(UNINSTALL, "UninstallString", &format!("\"{path}\" --uninstall"))?;
+    registry::set_text(UNINSTALL, "QuietUninstallString", &format!("\"{path}\" --uninstall --quiet"))?;
     registry::set_number(UNINSTALL, "NoModify", 1)?;
     registry::set_number(UNINSTALL, "NoRepair", 1)
 }
@@ -211,11 +212,14 @@ pub fn uninstall() -> Result<()> {
     // It would be in front of the desktop, and its program can't be taken away.
     close_screen();
     if let Some(folder) = installed_exe().and_then(|exe| exe.parent().map(Path::to_owned)) {
-        // A program cannot delete itself, so a short command does it once we close.
+        // A program cannot delete itself, so a short command does it once we
+        // close, which is when whoever is reading the last page has finished. It
+        // stops at once if Companion has been put on the computer again.
         let _ = Command::new(super::system_exe("cmd.exe"))
             .raw_arg(format!(
-                "/d /c \"\"{}\" -n 4 127.0.0.1 >nul & del /q \"{dir}\\CompanionDesktop.*\" & rmdir \"{dir}\"\"",
-                super::system_exe("ping.exe").display(),
+                "/d /c \"for /l %i in (1,1,1800) do @(\"{ping}\" -n 2 127.0.0.1 >nul & (\"{reg}\" query \"HKCU\\{UNINSTALL}\" >nul 2>&1 && exit) & del /q \"{dir}\\CompanionDesktop.*\" >nul 2>&1 & if not exist \"{dir}\\{EXE}\" (rmdir \"{dir}\" & exit))\"",
+                ping = super::system_exe("ping.exe").display(),
+                reg = super::system_exe("reg.exe").display(),
                 dir = folder.display()
             ))
             .creation_flags(CREATE_NO_WINDOW)

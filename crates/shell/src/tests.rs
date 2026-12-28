@@ -4,7 +4,7 @@ use crate::app::App;
 use companion_core::{
     intent::Page,
     money::Direction,
-    settings::{Profile, Settings, Typing},
+    settings::{Need, Settings, Typing},
     storage::Store,
 };
 use companion_platform::Folders;
@@ -20,12 +20,12 @@ const PLACES: [&str; 13] = [
     companion_platform::LEAVE_BUTTON, "Turn off",
 ];
 
-struct Computer {
+pub struct Computer {
     dir: tempfile::TempDir,
 }
 
 impl Computer {
-    fn new(settings: Settings) -> Self {
+    pub fn new(settings: Settings) -> Self {
         #[cfg(windows)]
         {
             static SET: std::sync::Once = std::sync::Once::new();
@@ -50,7 +50,7 @@ impl Computer {
         Self { dir }
     }
 
-    fn open(&self) -> Harness<'static, App> {
+    pub fn open(&self) -> Harness<'static, App> {
         self.open_with_web(false)
     }
 
@@ -58,7 +58,7 @@ impl Computer {
         self.open_at([1280.0, 760.0], web)
     }
 
-    fn open_at(&self, size: [f32; 2], web: bool) -> Harness<'static, App> {
+    pub fn open_at(&self, size: [f32; 2], web: bool) -> Harness<'static, App> {
         let root = self.dir.path().to_owned();
         let folder = |name: &str| Some(root.join(name));
         let folders = Folders { documents: folder("Documents"), pictures: folder("Pictures"), downloads: None, desktop: None, music: folder("Music"), films: folder("Videos"), also: None };
@@ -71,13 +71,13 @@ impl Computer {
         harness
     }
 
-    fn data(&self) -> std::path::PathBuf {
+    pub fn data(&self) -> std::path::PathBuf {
         self.dir.path().join("data")
     }
 }
 
 /// Some work happens on other threads, so a fixed number of frames is used.
-fn settle(harness: &mut Harness<'_, App>) {
+pub fn settle(harness: &mut Harness<'_, App>) {
     for _ in 0..40 {
         harness.run_steps(2);
         if !harness.state().is_looking_for_files() {
@@ -88,36 +88,40 @@ fn settle(harness: &mut Harness<'_, App>) {
     harness.run_steps(3);
 }
 
-fn press(harness: &mut Harness<'_, App>, label: &str) {
+pub fn press(harness: &mut Harness<'_, App>, label: &str) {
     harness.get_by_role_and_label(egui::accesskit::Role::Button, label).scroll_to_me();
     harness.run_steps(3);
     harness.get_by_role_and_label(egui::accesskit::Role::Button, label).click();
     settle(harness);
 }
 
-fn ready() -> Settings {
+pub fn ready() -> Settings {
     Settings { setup_done: true, pin_offered: true, seen_paper: true, typing: Typing { large: false, ..Typing::default() }, ..Settings::default() }
 }
 
 #[test]
 fn navigation_never_moves() {
-    for profile in Profile::ALL {
+    for need in Need::ALL {
         let mut settings = ready();
-        settings.apply_profile(profile);
+        settings.set_need(need, true);
+        // The simpler Home has a shorter list, which has a test of its own.
+        settings.simple.on = false;
+        // Pressing here is done with an ordinary mouse.
+        settings.needs.take_turns = 0.0;
         let computer = Computer::new(settings);
         let mut harness = computer.open();
         let places = |h: &Harness<'_, App>| {
             PLACES.map(|name| h.get_by_role_and_label(egui::accesskit::Role::Button, name).rect())
         };
         let at_first = places(&harness);
-        assert!(at_first.iter().all(|rect| rect.bottom() <= 760.0 && rect.height() >= 36.0), "{profile:?}: {at_first:?}");
-        assert!(at_first.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()), "{profile:?}: {at_first:?}");
+        assert!(at_first.iter().all(|rect| rect.bottom() <= 760.0 && rect.height() >= 36.0), "{need:?}: {at_first:?}");
+        assert!(at_first.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()), "{need:?}: {at_first:?}");
         for name in &PLACES[..11] {
             press(&mut harness, name);
-            assert_eq!(places(&harness), at_first, "{profile:?} on {name}");
+            assert_eq!(places(&harness), at_first, "{need:?} on {name}");
             // The assistant stays along the bottom, and the page keeps its room.
             let bar = harness.get_by_label_contains("Companion:").rect();
-            assert!(bar.width() > 100.0 && bar.top() > 580.0 && bar.bottom() < 760.0, "{profile:?} on {name}: {bar:?}");
+            assert!(bar.width() > 100.0 && bar.top() > 580.0 && bar.bottom() < 760.0, "{need:?} on {name}: {bar:?}");
         }
     }
 }
@@ -545,6 +549,8 @@ fn the_songs_on_a_music_disc_are_shown_and_played_in_order() {
     // Getting it ready to take out puts the song away first.
     h.state_mut().remove_device(&disc, &ctx);
     assert!(h.state().player.on.is_none());
+    // Its answer comes from elsewhere, and is said when it does.
+    wait_for(&mut h, |app| app.devices.busy.is_none());
     h.state_mut().devices_changed(vec![]);
     settle(&mut h);
     h.state_mut().told_to_play(&companion_core::intent::Playing::Some("disc".into()), &ctx);
@@ -816,6 +822,23 @@ fn photographs_go_into_albums_and_can_go_back() {
     assert_eq!(fs::read_dir(&pictures).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "png")).count(), 7);
 }
 
+#[test]
+fn the_welcome_page_has_the_logo_drawn_for_each_look() {
+    use companion_core::settings::Theme;
+    for theme in [Theme::Paper, Theme::Daylight, Theme::Evening, Theme::Strong] {
+        let computer = Computer::new(Settings { theme, ..Settings::default() });
+        let mut harness = computer.open();
+        harness.run_steps(2);
+        harness.get_by_label("Welcome to Companion Desktop");
+        assert!(harness.state().shows_logo_for(theme), "{theme:?}");
+        // Pictures of it need a graphics driver, so they are only made when asked for.
+        if let Ok(out) = std::env::var("SCREENS") {
+            fs::create_dir_all(&out).unwrap();
+            harness.render().unwrap().save(Path::new(&out).join(format!("Welcome-{theme:?}.png"))).unwrap();
+        }
+    }
+}
+
 /// Saves a picture of every screen. Run with:
 /// `SCREENS=folder cargo test -p companion_shell -- --ignored`
 #[test]
@@ -833,10 +856,10 @@ fn pictures_of_every_screen() {
     press(&mut harness, "Next");
     snap(&mut harness, "0-start");
 
-    for profile in Profile::ALL {
+    for need in Need::ALL {
         let mut settings = ready();
         settings.name = "Margaret".into();
-        settings.apply_profile(profile);
+        settings.set_need(need, true);
         let computer = Computer::new(settings);
         let mut harness = computer.open();
         let day = companion_core::intent::today();
@@ -853,23 +876,23 @@ fn pictures_of_every_screen() {
                 std::thread::sleep(Duration::from_millis(10));
                 harness.run_steps(1);
             }
-            snap(&mut harness, &format!("{profile:?}-{name}"));
+            snap(&mut harness, &format!("{need:?}-{name}"));
         }
         press(&mut harness, companion_platform::LEAVE_BUTTON);
-        snap(&mut harness, &format!("{profile:?}-dialog-yellow"));
+        snap(&mut harness, &format!("{need:?}-dialog-yellow"));
         press(&mut harness, "Stay here");
         press(&mut harness, "Turn off");
-        snap(&mut harness, &format!("{profile:?}-dialog-red"));
+        snap(&mut harness, &format!("{need:?}-dialog-red"));
         press(&mut harness, "Stay here");
         press(&mut harness, "Documents");
         press(&mut harness, "Write a letter");
-        snap(&mut harness, &format!("{profile:?}-letter"));
+        snap(&mut harness, &format!("{need:?}-letter"));
         use crate::pages::settings::Part;
         let ctx = harness.ctx.clone();
         for part in [Part::Reading, Part::Looks, Part::Needs, Part::Typing, Part::Voice, Part::Assistant, Part::Privacy, Part::Backups, Part::Around, Part::Starting, Part::Updates] {
             harness.state_mut().open_settings(part, &ctx);
             settle(&mut harness);
-            snap(&mut harness, &format!("{profile:?}-Settings-{part:?}"));
+            snap(&mut harness, &format!("{need:?}-Settings-{part:?}"));
         }
     }
     let computer = Computer::new(ready());
@@ -2066,7 +2089,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
             app.circle.who_open = open;
         })));
     }
-    for sheet in [Sheet::Whose, Sheet::AddKin(companion_core::family::ME), Sheet::Families, Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Quick), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::TryPaper, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Relate, Sheet::With, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Report, Sheet::Join, Sheet::Addon(companion_core::guides::Guide::Plants), Sheet::Jobs, Sheet::Recipe] {
+    for sheet in [Sheet::Whose, Sheet::AddKin(companion_core::family::ME), Sheet::Families, Sheet::Places, Sheet::Choose(Group::Everything), Sheet::Choose(Group::Cookies), Sheet::Name, Sheet::TryPaper, Sheet::ConnectAi, Sheet::EditAi, Sheet::AiModel, Sheet::AiSees, Sheet::AiKnows, Sheet::Links, Sheet::AddLink, Sheet::Choose(Group::Steady), Sheet::Dictionary, Sheet::AddAi, Sheet::Place, Sheet::WeatherKey, Sheet::WeatherDay(companion_core::intent::today() + chrono::Duration::days(2)), Sheet::JournalDay, Sheet::JournalDates, Sheet::Outlets, Sheet::Story, Sheet::Event, Sheet::Reminder(2, companion_core::intent::today()), Sheet::NewWork(companion_core::office::Sort::Words), Sheet::Person, Sheet::Relate, Sheet::With, Sheet::Reach(1), Sheet::AskHelp(1), Sheet::ForHelper, Sheet::Report, Sheet::Join, Sheet::Addon(companion_core::guides::Guide::Plants), Sheet::Jobs, Sheet::Recipe, Sheet::HelpNow, Sheet::HelpCard, Sheet::Beside, Sheet::Large, Sheet::Phrases, Sheet::Things, Sheet::Everyday, Sheet::EverydayStep, Sheet::EverydayForm, Sheet::Keys, Sheet::SimplePlaces] {
         all.push((format!("Sheet-{sheet:?}").replace(['(', ')'], ""), Box::new(move |app, ctx| {
             app.go(Page::Settings, ctx);
             app.open_sheet(sheet);
@@ -2077,7 +2100,7 @@ fn everywhere() -> Vec<(String, Box<dyn Fn(&mut App, &egui::Context)>)> {
 
 /// Window sizes from a small tablet to a very wide screen, with sizes of
 /// everything and of the writing.
-const WINDOWS: [([f32; 2], f32, f32); 9] = [
+pub const WINDOWS: [([f32; 2], f32, f32); 9] = [
     ([1280.0, 760.0], 1.0, 1.0),
     ([1366.0, 768.0], 1.0, 1.3),
     ([1024.0, 600.0], 1.0, 1.0),
@@ -4940,7 +4963,7 @@ fn a_report_says_what_went_wrong_and_nothing_private() {
     let saved: Vec<_> = fs::read_dir(&downloads).unwrap().flatten().map(|file| file.path()).collect();
     assert_eq!(saved.len(), 1);
     let report = fs::read_to_string(&saved[0]).unwrap();
-    for wanted in ["The pages went blank", "Companion 0.", "Screen: 1280 by 760", "page Money", "page Help", "pop-up Report", "said something [crates/shell/src/", "FAILED saving: Custom { kind: StorageFull"] {
+    for wanted in ["The pages went blank", concat!("Companion ", env!("CARGO_PKG_VERSION")), "Screen: 1280 by 760", "page Money", "page Help", "pop-up Report", "said something [crates/shell/src/", "FAILED saving: Custom { kind: StorageFull"] {
         assert!(report.contains(wanted), "{wanted} is not in {report}");
     }
     for private in ["zebedee", "swordfish", "987.65", "98765"] {

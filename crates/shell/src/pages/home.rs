@@ -42,11 +42,15 @@ impl App {
         if self.chat.is_open() {
             return self.companion_page(ui);
         }
+        if self.settings.simple.on {
+            return self.simple_home(ui);
+        }
         let look = self.look;
         let ctx = ui.ctx().clone();
         // With little room everything goes under everything else.
         let wide = ui.available_width() > 800.0 * look.scale;
         self.home_banner(ui, wide);
+        self.helps_strip(ui);
         self.home_search(ui, &ctx);
         if !wide {
             self.home_tiles(ui, &ctx);
@@ -317,6 +321,7 @@ impl App {
             Some((id, false)) => {
                 if let Some(event) = self.days.all.events.iter_mut().find(|event| event.id == id) {
                     event.done.remove(&now);
+                    event.ticked.remove(&now);
                 }
                 self.keep_calendar();
                 self.say("I have put that back.");

@@ -8,7 +8,7 @@ pub use around::*;
 pub use devices::*;
 pub use printers::*;
 
-use crate::{Battery, Film, FilmDisc, Folders, Heard, NO_VLC, Power, Pressed, Result, VLC_FAILED, allow, is_safe_address};
+use crate::{Battery, Computer, Film, FilmDisc, Folders, Heard, NO_VLC, Power, Pressed, Result, VLC_FAILED, allow, is_safe_address};
 use std::{
     env, fs,
     os::unix::net::{UnixListener, UnixStream},
@@ -49,7 +49,6 @@ pub fn starts_instead_of_desktop() -> bool {
 pub const AS_SHELL: &str = "--instead-of-windows";
 pub const GUARDED: &str = "--guarded";
 pub fn open_other_programs() {}
-pub const BEFORE_INSTEAD: &str = "";
 pub fn mend_start() {}
 pub fn is_safe_mode() -> bool {
     false
@@ -68,6 +67,25 @@ pub fn when_asked_to_leave(_: impl Fn() + Send + 'static) {}
 pub fn close_screen() {}
 pub fn listen_for_helper(_: impl Fn() + Send + 'static) {}
 pub fn listen_for_keys(_: impl Fn(Pressed) + Send + 'static) {}
+
+/// The guided setup is for Windows. Here a package or a script installs it.
+pub const CAN_SET_UP: bool = false;
+pub fn this_computer() -> Computer {
+    Computer { new_enough: true, ..Computer::default() }
+}
+pub fn is_open() -> bool {
+    false
+}
+pub fn ask_to_close() {}
+pub fn close_without_asking() -> bool {
+    true
+}
+pub fn open_installed() -> Result<()> {
+    Err("Companion is not on this computer.".into())
+}
+pub fn is_in_place() -> bool {
+    false
+}
 
 const APP: &str = "companion-desktop";
 const ICON: &[u8] = include_bytes!("../../../assets/icon.png");

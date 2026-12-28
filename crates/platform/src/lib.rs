@@ -31,6 +31,22 @@ pub struct Network {
     pub needs_helper: bool,
 }
 
+/// What setup looks at before it puts Companion on a computer.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Computer {
+    /// Whose account Companion would be for.
+    pub account: String,
+    /// Whose desktop it is. Empty when that can't be told.
+    pub signed_in: String,
+    pub new_enough: bool,
+    pub free: Option<u64>,
+    /// The version that is here already.
+    pub installed: Option<String>,
+    /// A screen reader is on, so nothing else should talk.
+    pub screen_reader: bool,
+    pub strong_contrast: bool,
+}
+
 /// How this computer reaches the internet.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Online {
@@ -41,6 +57,9 @@ pub struct Online {
     pub has_wifi: bool,
     pub wifi_on: bool,
 }
+
+/// What a helper has to know before Companion takes the place of the desktop.
+pub const BEFORE_INSTEAD: &str = "For a helper to choose. The normal desktop, Start menu and taskbar will not open, and nor will messages from other apps. Set up the internet, the printer and any other apps first. To get normal Windows back, press Normal Windows, or press Ctrl, Alt and Home together. If Companion ever fails, normal Windows comes back by itself.";
 
 /// A key that changes the sound.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

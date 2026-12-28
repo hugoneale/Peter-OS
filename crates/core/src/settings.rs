@@ -2,8 +2,8 @@ use crate::browse::{Cookies, PageColours};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// Starting points for the accessibility settings. Every setting can still be
-/// changed on its own afterwards.
+/// What versions before 0.19 chose one of. Read so that whoever chose one keeps
+/// it, and still written so that going back a version keeps it too.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Profile {
     #[default]
@@ -15,29 +15,107 @@ pub enum Profile {
     Reading,
 }
 
-impl Profile {
-    pub const ALL: [Self; 6] = [Self::Standard, Self::LowVision, Self::Hearing, Self::Guided, Self::Steady, Self::Reading];
+/// Something that is hard for somebody. More than one can be true at once.
+/// Each only gives a start: every setting can still be changed on its own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Need {
+    Seeing,
+    Blind,
+    Hearing,
+    Memory,
+    Hands,
+    OneButton,
+    Speaking,
+    Reading,
+    New,
+}
+
+impl Need {
+    pub const ALL: [Self; 9] = [Self::Seeing, Self::Blind, Self::Hearing, Self::Memory, Self::Hands, Self::OneButton, Self::Speaking, Self::Reading, Self::New];
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Standard => "Standard",
-            Self::LowVision => "Low vision",
-            Self::Hearing => "Hearing support",
-            Self::Guided => "Guided",
-            Self::Steady => "Shaky hands",
-            Self::Reading => "Help with reading",
+            Self::Seeing => "Seeing small things",
+            Self::Blind => "Seeing the screen at all",
+            Self::Hearing => "Hearing",
+            Self::Memory => "Remembering, or making sense of things",
+            Self::Hands => "Keeping my hands steady",
+            Self::OneButton => "Using a mouse or a keyboard",
+            Self::Speaking => "Speaking",
+            Self::Reading => "Reading",
+            Self::New => "Computers. I am new to them",
         }
     }
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::Standard => "Large, comfortable text",
-            Self::LowVision => "Very large text, high contrast, spoken aloud",
-            Self::Hearing => "Everything is shown in writing, never only spoken",
-            Self::Guided => "Fewer choices, with instructions on every screen",
-            Self::Steady => "Things further apart, and a shake never presses twice",
+            Self::Seeing => "Very large writing in black and white, a bigger pointer, and I read aloud",
+            Self::Blind => "I read everything out, and every place has a key of its own",
+            Self::Hearing => "The screen lights up for reminders, and I can write down what people say",
+            Self::Memory => "A simpler Home that shows the day, what is next, and a few large buttons",
+            Self::Hands => "Things further apart, and a shake never presses twice",
+            Self::OneButton => "Each choice lights up in turn. Press one key when it is the right one",
+            Self::Speaking => "I say aloud what you type or press",
             Self::Reading => "Letters that are easier to tell apart, and a band to follow the line",
+            Self::New => "Instructions on every screen",
         }
+    }
+}
+
+/// Which of those are true. Kept by name, so that a version that does not know
+/// one of them leaves it alone.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(default)]
+pub struct Hard {
+    pub seeing: bool,
+    pub blind: bool,
+    pub hearing: bool,
+    pub memory: bool,
+    pub hands: bool,
+    pub one_button: bool,
+    pub speaking: bool,
+    pub reading: bool,
+    pub new: bool,
+}
+
+impl Hard {
+    pub fn is(self, need: Need) -> bool {
+        let mut all = self;
+        *all.place(need)
+    }
+
+    fn place(&mut self, need: Need) -> &mut bool {
+        match need {
+            Need::Seeing => &mut self.seeing,
+            Need::Blind => &mut self.blind,
+            Need::Hearing => &mut self.hearing,
+            Need::Memory => &mut self.memory,
+            Need::Hands => &mut self.hands,
+            Need::OneButton => &mut self.one_button,
+            Need::Speaking => &mut self.speaking,
+            Need::Reading => &mut self.reading,
+            Need::New => &mut self.new,
+        }
+    }
+}
+
+/// Home with only the day, what is next, and a few large buttons.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[serde(default)]
+pub struct Simple {
+    pub on: bool,
+    /// The names of the places on it, in order. One that is not known is passed over.
+    pub places: Vec<String>,
+}
+
+impl Simple {
+    /// More than this and it is no longer simple.
+    pub const MOST: usize = 6;
+}
+
+impl Default for Simple {
+    fn default() -> Self {
+        Self { on: false, places: ["Contacts", "Pictures", "Music and films", "Calendar"].map(String::from).to_vec() }
     }
 }
 
@@ -139,6 +217,11 @@ pub struct Needs {
     /// Reads out whatever is pointed at or moved to with the keyboard.
     pub point_to_hear: bool,
     pub page_colours: PageColours,
+    /// The edge of the screen lights up when there is a reminder.
+    pub flash: bool,
+    /// Seconds that each choice lights up for, for somebody who can only press
+    /// one button. 0 is never.
+    pub take_turns: f32,
 }
 
 /// Help with typing, which works in every box.
@@ -155,11 +238,13 @@ pub struct Typing {
     /// What is typed in a search of the internet is sent on while it is being
     /// typed, to be given ideas. Only when somebody has asked for that.
     pub live: bool,
+    /// A keyboard is shown under the large box, to press with a mouse or a finger.
+    pub keys: bool,
 }
 
 impl Default for Typing {
     fn default() -> Self {
-        Self { large: true, words: true, spelling: true, searches: true, live: false }
+        Self { large: true, words: true, spelling: true, searches: true, live: false, keys: false }
     }
 }
 
@@ -195,6 +280,9 @@ pub struct Settings {
     pub setup_done: bool,
     pub name: String,
     pub profile: Profile,
+    /// What the user said is hard for them.
+    pub hard: Hard,
+    pub simple: Simple,
     pub text_scale: f32,
     /// The size of everything: writing, buttons and pictures together.
     pub zoom: f32,
@@ -254,6 +342,8 @@ impl Default for Settings {
             setup_done: false,
             name: String::new(),
             profile: Profile::Standard,
+            hard: Hard::default(),
+            simple: Simple::default(),
             text_scale: 1.0,
             zoom: 1.0,
             spacing: Spacing::Normal,
@@ -307,41 +397,77 @@ impl Settings {
         (((size + if bigger { 0.05 } else { -0.05 }) * 20.0).round() / 20.0).clamp(least, most)
     }
 
-    pub fn apply_profile(&mut self, profile: Profile) {
-        self.profile = profile;
-        self.text_scale = 1.0;
-        self.theme = Theme::Paper;
-        self.speak = false;
-        self.guided = false;
-        self.spacing = Spacing::Normal;
-        self.lettering = Lettering::Clear;
-        self.needs = Needs::default();
-        match profile {
+    /// How everything starts for somebody with these needs.
+    fn start_for(hard: Hard) -> Self {
+        let mut all = Self { hard, ..Self::default() };
+        if hard.hearing || hard.memory || hard.hands || hard.reading {
+            all.text_scale = 1.15;
+        }
+        if hard.reading {
+            all.lettering = Lettering::Dyslexia;
+            all.needs.band = true;
+        }
+        if hard.hands || hard.reading {
+            all.spacing = Spacing::Roomy;
+        }
+        if hard.hands {
+            all.needs.steady = Steady::Some;
+            all.needs.pointer = Pointer::Large;
+        }
+        if hard.seeing {
+            all.text_scale = 1.3;
+            all.needs.pointer = Pointer::Large;
+            all.needs.page_colours = PageColours::Stronger;
+        }
+        if hard.seeing || hard.blind {
+            all.theme = Theme::Strong;
+            all.speak = true;
+        }
+        all.needs.point_to_hear = hard.blind;
+        all.needs.flash = hard.hearing;
+        all.guided = hard.memory || hard.new;
+        all.simple.on = hard.memory;
+        if hard.one_button {
+            all.needs.take_turns = 2.0;
+            all.typing.keys = true;
+            all.typing.large = true;
+        }
+        all
+    }
+
+    /// Says that something is hard, or no longer is. Only what belongs to it
+    /// changes, so anything set by hand for another reason stays as it was.
+    pub fn set_need(&mut self, need: Need, on: bool) {
+        let before = Self::start_for(self.hard);
+        *self.hard.place(need) = on;
+        let after = Self::start_for(self.hard);
+        macro_rules! follow {
+            ($($($part:ident).+),+) => { $(if before.$($part).+ != after.$($part).+ { self.$($part).+ = after.$($part).+; })+ };
+        }
+        follow!(text_scale, theme, lettering, spacing, speak, guided, simple.on, needs.steady, needs.pointer, needs.band, needs.point_to_hear, needs.page_colours, needs.flash, needs.take_turns, typing.keys, typing.large);
+        self.profile = match self.hard {
+            Hard { seeing: true, .. } | Hard { blind: true, .. } => Profile::LowVision,
+            Hard { hearing: true, .. } => Profile::Hearing,
+            Hard { memory: true, .. } | Hard { new: true, .. } => Profile::Guided,
+            Hard { hands: true, .. } => Profile::Steady,
+            Hard { reading: true, .. } => Profile::Reading,
+            _ => Profile::Standard,
+        };
+    }
+
+    /// Whoever chose one thing in an older version sees it ticked here. Nothing
+    /// they see or hear is changed by it.
+    fn begin_with_profile(&mut self) {
+        if self.hard != Hard::default() {
+            return;
+        }
+        match self.profile {
             Profile::Standard => {}
-            Profile::LowVision => {
-                self.text_scale = 1.3;
-                self.theme = Theme::Strong;
-                self.speak = true;
-                self.needs.pointer = Pointer::Large;
-                self.needs.page_colours = PageColours::Stronger;
-            }
-            Profile::Hearing => self.text_scale = 1.15,
-            Profile::Guided => {
-                self.text_scale = 1.15;
-                self.guided = true;
-            }
-            Profile::Steady => {
-                self.text_scale = 1.15;
-                self.spacing = Spacing::Roomy;
-                self.needs.steady = Steady::Some;
-                self.needs.pointer = Pointer::Large;
-            }
-            Profile::Reading => {
-                self.text_scale = 1.15;
-                self.lettering = Lettering::Dyslexia;
-                self.spacing = Spacing::Roomy;
-                self.needs.band = true;
-            }
+            Profile::LowVision => self.hard.seeing = true,
+            Profile::Hearing => self.hard.hearing = true,
+            Profile::Guided => self.hard.new = true,
+            Profile::Steady => self.hard.hands = true,
+            Profile::Reading => self.hard.reading = true,
         }
     }
 
@@ -365,7 +491,10 @@ impl Settings {
         self.web_size = if self.web_size.is_finite() { self.web_size.clamp(0.5, 3.0) } else { 1.0 };
         self.reading.size = if self.reading.size.is_finite() { self.reading.size.clamp(18.0, 70.0) } else { 26.0 };
         self.needs.rest_to_press = if self.needs.rest_to_press.is_finite() { self.needs.rest_to_press.clamp(0.0, 10.0) } else { 0.0 };
+        self.needs.take_turns = if self.needs.take_turns.is_finite() { self.needs.take_turns.clamp(0.0, 10.0) } else { 0.0 };
+        self.simple.places.truncate(Simple::MOST);
         self.speech_rate = self.speech_rate.clamp(-10, 10);
+        self.begin_with_profile();
         self
     }
 }
@@ -386,5 +515,34 @@ mod tests {
     fn older_files_still_load() {
         let settings: Settings = serde_json::from_str(r#"{"setup_done":true}"#).unwrap();
         assert!(settings.setup_done && settings.ai_reads_web);
+    }
+
+    #[test]
+    fn needs_add_up_and_leave_what_was_set_by_hand() {
+        let mut settings = Settings { voice: "George".into(), ..Settings::default() };
+        settings.set_need(Need::Hands, true);
+        settings.set_need(Need::Hearing, true);
+        assert!(settings.needs.flash && settings.needs.steady == Steady::Some && settings.spacing == Spacing::Roomy);
+        settings.text_scale = 1.5;
+        settings.set_need(Need::Hearing, false);
+        assert!(!settings.needs.flash && settings.needs.steady == Steady::Some);
+        assert_eq!((settings.text_scale, settings.voice.as_str()), (1.5, "George"));
+        settings.set_need(Need::Seeing, true);
+        settings.set_need(Need::Blind, true);
+        settings.set_need(Need::Seeing, false);
+        assert!(settings.speak && settings.theme == Theme::Strong, "still wanted by the other");
+        for need in Need::ALL {
+            settings.set_need(need, false);
+        }
+        let plain = Settings::default();
+        assert_eq!((settings.needs, settings.typing, settings.simple, settings.theme), (plain.needs, plain.typing, plain.simple, plain.theme));
+    }
+
+    #[test]
+    fn an_older_choice_is_ticked_and_changes_nothing_else() {
+        let old: Settings = serde_json::from_str(r#"{"setup_done":true,"profile":"LowVision","text_scale":1.5,"theme":"Daylight"}"#).unwrap();
+        let now = old.clone().cleaned();
+        assert!(now.hard.is(Need::Seeing));
+        assert_eq!(Settings { hard: old.hard, ..now }, old);
     }
 }
