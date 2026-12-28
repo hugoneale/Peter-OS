@@ -24,6 +24,15 @@ compare, so it must always go up: Release 0.5 is 0.18.0, and Release 1 is 1.0.0.
 Nothing reaches anybody before it is published. A program put in Releases by hand is
 ignored, because it is not signed.
 
+## Before you publish
+
+A draft reaches nobody, so updates can wait there for as long as you like. When a draft is
+made, **Rehearse the real update** starts by itself. The version people have now takes the
+real files of the draft on Windows computers that are thrown away, and everything that was
+saved is compared. It also makes the update go wrong, and sees that the version before comes
+back. Publish only once it is green. It can be run again under **Actions**, and the pictures
+it took are at the bottom of its page. Sending an update at once leaves it out.
+
 ## What the user has kept
 
 No update goes out unless it can open the favourites, contacts, family tree, calendar,

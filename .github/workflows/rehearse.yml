@@ -43,12 +43,12 @@ jobs:
         run: |
           releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100")
           [ -n "$FROM" ] || FROM=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name | ltrimstr("v")')
-          [ -n "$TO" ] || TO=$(jq -r 'map(select(.draft)) | sort_by(.created_at) | last | .tag_name // "" | ltrimstr("v")' <<< "$releases")
+          [ -n "$TO" ] || TO=$(jq -r 'map(select(.draft)) | sort_by(.id) | last | .tag_name // "" | ltrimstr("v")' <<< "$releases")
           [ -n "$TO" ] || { echo "::error::No version is waiting as a draft"; exit 1; }
           echo "From $FROM to $TO" | tee -a "$GITHUB_STEP_SUMMARY"
           mkdir -p try/from try/to
           get() {
-            id=$(jq -r --arg tag "v$1" --arg name "$2" 'map(select(.tag_name == $tag)) | sort_by(.created_at) | last | .assets[] | select(.name == $name) | .id' <<< "$releases")
+            id=$(jq -r --arg tag "v$1" --arg name "$2" 'map(select(.tag_name == $tag)) | sort_by(.id) | last | .assets[] | select(.name == $name) | .id' <<< "$releases")
             gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$3"
           }
           get "$FROM" CompanionDesktop.exe try/from/CompanionDesktop.exe
@@ -58,8 +58,13 @@ jobs:
           if gh api -H "Accept: application/vnd.github.raw" "repos/$GITHUB_REPOSITORY/contents/Companion-Windows.zip?ref=downloads" > early.zip; then
             unzip -p early.zip CompanionDesktop.exe > try/early.exe
           fi
-          [ -d "crates/core/tests/saved/$FROM" ] || { echo "::error::There are no records from $FROM in crates/core/tests/saved"; exit 1; }
-          cp -r "crates/core/tests/saved/$FROM/no pin" try/records
+          # As that version saved them, or the last one before it that saved anything new.
+          saved=
+          for one in $(ls crates/core/tests/saved | sort -V); do
+            if [ "$(printf '%s\n%s\n' "$one" "$FROM" | sort -V | tail -n 1)" = "$FROM" ]; then saved=$one; fi
+          done
+          [ -n "$saved" ] || { echo "::error::There are no records from $FROM in crates/core/tests/saved"; exit 1; }
+          cp -r "crates/core/tests/saved/$saved/no pin" try/records
           rm try/records/inside.json
           ls -lR try
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
