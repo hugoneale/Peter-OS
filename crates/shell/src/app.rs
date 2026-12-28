@@ -121,6 +121,8 @@ pub struct App {
     pub folders: Folders,
     pub lookout: crate::lookout::Lookout,
     background: Option<egui::TextureHandle>,
+    /// Companion's logo, and the look that it was drawn for.
+    logo: Option<(Theme, egui::TextureHandle)>,
     background_of: Option<(Background, Option<PathBuf>, bool)>,
     /// Made the first time the Paper theme is used.
     finish: Option<Finish>,
@@ -174,6 +176,8 @@ pub struct App {
     /// The lesson being shown and the step it has reached.
     pub lesson: Option<(usize, usize)>,
     pub scam: crate::pages::scam::ScamCheck,
+    /// Help for people who find something hard: see `helps`.
+    pub helps: crate::helps::Helps,
     pub report: crate::report::Report,
     pub setup_step: usize,
     pub settings_part: Option<Part>,
@@ -236,6 +240,23 @@ fn fresh_scratch(data: &Path) -> PathBuf {
     folder
 }
 
+/// What the logo stands on, as each has a drawing of its own.
+pub enum LogoOn {
+    Light,
+    Dark,
+    Strong,
+}
+
+pub fn logo_picture(on: LogoOn) -> egui::ColorImage {
+    let bytes: &[u8] = match on {
+        LogoOn::Light => include_bytes!("../../../assets/logo/book.png"),
+        LogoOn::Dark => include_bytes!("../../../assets/logo/book-on-dark.png"),
+        LogoOn::Strong => include_bytes!("../../../assets/logo/book-strong-contrast.png"),
+    };
+    let picture = image::load_from_memory(bytes).expect("the logo is part of the program").into_rgba8();
+    egui::ColorImage::from_rgba_unmultiplied([picture.width() as usize, picture.height() as usize], &picture)
+}
+
 impl App {
     pub fn new(ctx: &egui::Context, data: &Path, folders: Folders, web: bool) -> Self {
         let store = Store::new(data);
@@ -263,6 +284,7 @@ impl App {
             lookout: crate::lookout::Lookout::new(data, &folders, ctx),
             folders,
             background: None,
+            logo: None,
             background_of: None,
             finish: None,
             dialog: None,
@@ -300,6 +322,7 @@ impl App {
             player: crate::player::Player::new(&store, data.join("stills"), web),
             lesson: None,
             scam: Default::default(),
+            helps: crate::helps::Helps::new(&store),
             report: Default::default(),
             setup_step: 0,
             settings_part: None,
@@ -453,7 +476,7 @@ impl App {
                 self.add_event(*event, ctx);
                 self.sheets.retain(|sheet| *sheet != Sheet::Event);
                 self.open_sheet(Sheet::CheckEvent);
-                self.say("Is this right?");
+                self.ask_about_event();
             }
             Intent::NewLetter => self.new_letter(ctx),
             Intent::NewWork(sort) => self.ask_for_name(sort, ctx),
@@ -965,6 +988,7 @@ impl App {
         self.print_work(ctx);
         self.weather_work(ctx);
         self.calendar_work(ctx);
+        self.helps_work(ctx);
         self.around_work(ctx);
         self.people_work(ctx);
         self.map_work(ctx);
@@ -1135,17 +1159,27 @@ impl App {
         self.background_of = Some(wanted);
     }
 
-    /// Fits every screen to the window, and to the size the user likes.
-    fn fit_screen(&self, ctx: &egui::Context) {
-        let Some(native) = ctx.native_pixels_per_point() else { return };
-        let pixels = ctx.content_rect().size() * ctx.pixels_per_point();
-        if pixels.x < 200.0 || pixels.y < 200.0 {
-            return;
+    /// Companion's logo, in the drawing of it that shows up best on this look.
+    pub fn logo(&mut self, ui: &mut Ui, size: f32) {
+        let theme = self.settings.theme;
+        if self.logo.as_ref().is_none_or(|(drawn_for, _)| *drawn_for != theme) {
+            let picture = logo_picture(match theme {
+                Theme::Strong => LogoOn::Strong,
+                Theme::Evening => LogoOn::Dark,
+                _ => LogoOn::Light,
+            });
+            self.logo = Some((theme, ui.ctx().load_texture("logo", picture, egui::TextureOptions::LINEAR)));
         }
-        let fit = crate::layout::pixels_per_point(pixels, native, self.settings.zoom) / native;
-        if (ctx.zoom_factor() - fit).abs() > 0.015 {
-            ctx.set_zoom_factor(fit);
+        if let Some((_, picture)) = &self.logo {
+            // The heading beside it says the name, so it is not read aloud as well.
+            let (area, _) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
+            egui::Image::new(picture).paint_at(ui, area);
         }
+    }
+
+    #[cfg(test)]
+    pub fn shows_logo_for(&self, theme: Theme) -> bool {
+        self.logo.as_ref().is_some_and(|(drawn_for, _)| *drawn_for == theme)
     }
 
     pub fn draw(&mut self, ui: &mut Ui) {
@@ -1158,7 +1192,7 @@ impl App {
 
     fn draw_everything(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        self.fit_screen(&ctx);
+        crate::layout::fit(&ctx, self.settings.zoom);
         self.needs_work(&ctx);
         self.next_part(&ctx);
         self.typing_work(&ctx);
@@ -1239,7 +1273,8 @@ impl App {
                 if !self.settings.setup_done {
                     return self.setup_page(ui);
                 }
-                if self.settings.guided {
+                // The simpler Home needs no instructions.
+                if self.settings.guided && !(self.settings.simple.on && self.page == Page::Home) {
                     self.guide(ui);
                 }
                 match self.page {
@@ -1357,8 +1392,10 @@ impl App {
             let ctx = ui.ctx().clone();
             self.open_companion(roomy, &ctx);
         }
-        let height = ((ui.available_height() - 24.0) / 13.0 - 4.0).clamp(34.0, 52.0);
-        for (icon, page) in PLACES {
+        // With fewer places each has more room.
+        let (count, most) = if self.settings.simple.on { (self.places().len(), 72.0) } else { (PLACES.len(), 52.0) };
+        let height = ((ui.available_height() - 24.0) / (count + 2) as f32 - 4.0).clamp(34.0, most);
+        for (icon, page) in self.places() {
             self.place(ui, icon, page, height);
         }
         // The ways out are kept apart, at the very bottom.
@@ -1378,7 +1415,7 @@ impl App {
     fn place(&mut self, ui: &mut Ui, icon: Icon, page: Page, height: f32) {
         let (look, ctx) = (self.look, ui.ctx().clone());
         // Spreadsheets and slides live inside Documents.
-        let here = self.page == page || page == Page::Documents && matches!(self.page, Page::Spreadsheets | Page::Presentations) || page == Page::Home && (self.page == Page::Scam || MORE.iter().any(|(_, more)| *more == self.page));
+        let here = self.page == page || page == Page::Documents && matches!(self.page, Page::Spreadsheets | Page::Presentations) || page == Page::Home && !self.places().iter().any(|(_, listed)| *listed == self.page) && (self.page == Page::Scam || MORE.iter().any(|(_, more)| *more == self.page));
         let shown = widgets::navigation(ui, &look, icon, page_name(page), look.menu_colour(page), here, height);
         self.parts.0.push(shown.id);
         if shown.clicked() {
@@ -1680,6 +1717,7 @@ impl App {
             _ => &[],
         };
         let modal = egui::Modal::new(egui::Id::unique("question")).frame(frame).backdrop_color(Color32::from_black_alpha(200)).show(ctx, |ui| {
+            Self::is_the_page(ui);
             ui.set_width((if big || face.is_some() { 760.0f32 } else { 620.0 }).min(ctx.content_rect().width() - 90.0));
             if let Some(word) = face {
                 crate::pages::companion::asking(ui, &look, word);

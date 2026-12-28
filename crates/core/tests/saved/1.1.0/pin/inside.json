@@ -1,0 +1,598 @@
+{
+  "calendar": {
+    "events": [
+      {
+        "birthday_of": null,
+        "date": "2026-12-01",
+        "done": [
+          "2026-12-02"
+        ],
+        "id": 1,
+        "not_on": [
+          "2026-12-25"
+        ],
+        "note": "With food",
+        "repeat": "Daily",
+        "sort": "Medicine",
+        "ticked": {
+          "2026-12-02": "08:41:00"
+        },
+        "time": "08:30:00",
+        "title": "Blood pressure tablet",
+        "warn": "HalfAnHour",
+        "with": [
+          1
+        ]
+      },
+      {
+        "birthday_of": 2,
+        "date": "2026-07-04",
+        "done": [],
+        "id": 2,
+        "not_on": [],
+        "note": "",
+        "repeat": "Yearly",
+        "sort": "Birthday",
+        "ticked": {},
+        "time": null,
+        "title": "Tom's birthday",
+        "warn": "DayBefore",
+        "with": []
+      },
+      {
+        "birthday_of": null,
+        "date": "2026-12-04",
+        "done": [],
+        "id": 3,
+        "not_on": [],
+        "note": "",
+        "repeat": "Fortnightly",
+        "sort": "ToDo",
+        "ticked": {},
+        "time": null,
+        "title": "Bins",
+        "warn": "Never",
+        "with": []
+      }
+    ],
+    "later": [
+      [
+        1,
+        "2026-12-03",
+        "2026-12-03T09:10:00"
+      ]
+    ],
+    "reminded": "2026-12-03T09:00:00"
+  },
+  "details": {
+    "born": "3 May 1942",
+    "county": "Exampleshire",
+    "email": "arthur@example.com",
+    "first": "Arthur",
+    "landline": "01632 960001",
+    "last": "Example",
+    "line1": "1 Example Lane",
+    "line2": "Upper End",
+    "mobile": "07700 900002",
+    "postcode": "EX1 1AA",
+    "title": "Mr",
+    "town": "Exampleton"
+  },
+  "everyday": [
+    {
+      "name": "Feeding the cat",
+      "steps": [
+        "Open a tin",
+        "Put it in the bowl"
+      ]
+    }
+  ],
+  "favourite-files": [
+    "C:\\Users\\Arthur\\Documents\\Letter to Jean.docx",
+    "C:\\Users\\Arthur\\Pictures\\Garden.jpg"
+  ],
+  "favourites": [
+    {
+      "address": "https://allotment.example/",
+      "name": "The allotment"
+    },
+    {
+      "address": "https://cricket.example/scores",
+      "name": "Cricket"
+    }
+  ],
+  "help-card": {
+    "address": "1 Example Lane, Exampleton",
+    "allergies": "Penicillin",
+    "born": "3 May 1942",
+    "doctor": "Example Surgery",
+    "getting_in": "By the side door",
+    "illnesses": "Asthma",
+    "know": "I am deaf",
+    "medicines": "A blue inhaler",
+    "name": "Arthur Example"
+  },
+  "money": {
+    "banks": [
+      {
+        "address": "https://bank.example/",
+        "name": "Example Bank"
+      }
+    ],
+    "bills": [
+      {
+        "by_itself": true,
+        "day": 31,
+        "direction": "Out",
+        "every": "Month",
+        "id": 3,
+        "kind": "Home",
+        "next": "2027-01-31",
+        "pence": 1299,
+        "what": "Water"
+      },
+      {
+        "by_itself": true,
+        "day": 31,
+        "direction": "Out",
+        "every": "Week",
+        "id": 4,
+        "kind": "Home",
+        "next": "2027-01-31",
+        "pence": 1299,
+        "what": "Milkman"
+      },
+      {
+        "by_itself": true,
+        "day": 31,
+        "direction": "Out",
+        "every": "FourWeeks",
+        "id": 5,
+        "kind": "Home",
+        "next": "2027-01-31",
+        "pence": 1299,
+        "what": "Telephone"
+      },
+      {
+        "by_itself": true,
+        "day": 31,
+        "direction": "Out",
+        "every": "ThreeMonths",
+        "id": 6,
+        "kind": "Home",
+        "next": "2027-01-31",
+        "pence": 1299,
+        "what": "Gas"
+      },
+      {
+        "by_itself": true,
+        "day": 31,
+        "direction": "Out",
+        "every": "Year",
+        "id": 7,
+        "kind": "Home",
+        "next": "2027-01-31",
+        "pence": 1299,
+        "what": "Television licence"
+      }
+    ],
+    "entries": [
+      {
+        "date": "2026-12-03",
+        "direction": "In",
+        "id": 1,
+        "kind": "Food and drink",
+        "pence": 88000,
+        "what": "Pension"
+      },
+      {
+        "date": "2026-12-03",
+        "direction": "Out",
+        "id": 2,
+        "kind": "Food and drink",
+        "pence": 435,
+        "what": "Bread and milk"
+      }
+    ],
+    "limits": {
+      "Food and drink": 25000
+    },
+    "monthly_budget": 60000,
+    "next_id": 9,
+    "pots": [
+      {
+        "goal": 50000,
+        "id": 8,
+        "name": "Holiday",
+        "saved": 12000
+      }
+    ],
+    "undo": [
+      {
+        "Added": {
+          "date": "2026-12-03",
+          "direction": "Out",
+          "id": 2,
+          "kind": "Food and drink",
+          "pence": 435,
+          "what": "Bread and milk"
+        }
+      },
+      {
+        "Budget": 55000
+      },
+      {
+        "Limit": [
+          "Food and drink",
+          null
+        ]
+      },
+      {
+        "Paid": [
+          1,
+          [
+            {
+              "by_itself": true,
+              "day": 31,
+              "direction": "Out",
+              "every": "Month",
+              "id": 3,
+              "kind": "Home",
+              "next": "2027-01-31",
+              "pence": 1299,
+              "what": "Water"
+            }
+          ]
+        ]
+      }
+    ]
+  },
+  "people": [
+    {
+      "address": "1 Example Lane, Exampleton",
+      "born": {
+        "day": 29,
+        "month": 2,
+        "year": 1944
+      },
+      "born_in": null,
+      "died": null,
+      "email": "jean@example.com",
+      "gone": false,
+      "helper": true,
+      "id": 1,
+      "mobile": "07700 900001",
+      "more_emails": [
+        "jean@example.org"
+      ],
+      "name": "Jean Example",
+      "phone": "01632 960001",
+      "room": "https://zoom.us/j/123456789",
+      "ties": [
+        {
+          "how": "mother",
+          "to": 2
+        }
+      ],
+      "who": "wife"
+    },
+    {
+      "address": "",
+      "born": {
+        "day": 4,
+        "month": 7,
+        "year": null
+      },
+      "born_in": null,
+      "died": null,
+      "email": "",
+      "gone": false,
+      "helper": false,
+      "id": 2,
+      "mobile": "",
+      "more_emails": [],
+      "name": "Tom Example",
+      "phone": "",
+      "room": "",
+      "ties": [
+        {
+          "how": "son",
+          "to": 1
+        },
+        {
+          "how": "grandson",
+          "to": 3
+        }
+      ],
+      "who": "son"
+    },
+    {
+      "address": "",
+      "born": null,
+      "born_in": 1912,
+      "died": 1990,
+      "email": "",
+      "gone": true,
+      "helper": false,
+      "id": 3,
+      "mobile": "",
+      "more_emails": [],
+      "name": "Albert Example",
+      "phone": "",
+      "room": "",
+      "ties": [
+        {
+          "how": "grandfather",
+          "to": 2
+        }
+      ],
+      "who": "father"
+    }
+  ],
+  "phrases": [
+    "Yes",
+    "Please speak slowly"
+  ],
+  "settings": {
+    "ai_reads_web": true,
+    "ai_sees_web": true,
+    "background": "Own",
+    "cookies": "NotChosen",
+    "guided": true,
+    "hard": {
+      "blind": true,
+      "hands": true,
+      "hearing": true,
+      "memory": true,
+      "new": true,
+      "one_button": true,
+      "reading": true,
+      "seeing": true,
+      "speaking": true
+    },
+    "know_faces": true,
+    "know_files": false,
+    "lettering": "Dyslexia",
+    "lock_minutes": 7,
+    "lock_on_leaving": false,
+    "look_in": [
+      "D:\\Letters"
+    ],
+    "menu": "ColourBlind",
+    "name": "Arthur",
+    "needs": {
+      "band": true,
+      "flash": true,
+      "page_colours": "Stronger",
+      "point_to_hear": true,
+      "pointer": "VeryLarge",
+      "rest_to_press": 1.5,
+      "steady": "Most",
+      "take_turns": 2.5
+    },
+    "never_save": [
+      "bank.example"
+    ],
+    "not_in": [
+      "D:\\Private"
+    ],
+    "own_picture": "C:\\Users\\Arthur\\Pictures\\Garden.jpg",
+    "pin_offered": true,
+    "profile": "LowVision",
+    "reading": {
+      "size": 32.0,
+      "spaced": true,
+      "tint": "Dark",
+      "words": true
+    },
+    "robot_checks": [
+      "shop.example"
+    ],
+    "seen_paper": true,
+    "setup_done": true,
+    "signed_in": [
+      "post.example"
+    ],
+    "simple": {
+      "on": true,
+      "places": [
+        "Pictures",
+        "Games"
+      ]
+    },
+    "spacing": "Roomy",
+    "speak": true,
+    "speech_rate": -2,
+    "start_mode": "InsteadOfWindows",
+    "text_scale": 1.25,
+    "theme": "Strong",
+    "typing": {
+      "keys": true,
+      "large": true,
+      "live": false,
+      "searches": false,
+      "spelling": false,
+      "words": false
+    },
+    "voice": "Alba",
+    "web_size": 1.25,
+    "zoom": 1.5
+  },
+  "settings-2": {
+    "ai_reads_web": true,
+    "ai_sees_web": true,
+    "background": "Plain",
+    "cookies": "NotChosen",
+    "guided": true,
+    "hard": {
+      "blind": true,
+      "hands": true,
+      "hearing": true,
+      "memory": true,
+      "new": true,
+      "one_button": true,
+      "reading": true,
+      "seeing": true,
+      "speaking": true
+    },
+    "know_faces": true,
+    "know_files": false,
+    "lettering": "Familiar",
+    "lock_minutes": 7,
+    "lock_on_leaving": false,
+    "look_in": [
+      "D:\\Letters"
+    ],
+    "menu": "Plain",
+    "name": "Arthur",
+    "needs": {
+      "band": true,
+      "flash": true,
+      "page_colours": "Stronger",
+      "point_to_hear": true,
+      "pointer": "VeryLarge",
+      "rest_to_press": 1.5,
+      "steady": "Most",
+      "take_turns": 2.5
+    },
+    "never_save": [
+      "bank.example"
+    ],
+    "not_in": [
+      "D:\\Private"
+    ],
+    "own_picture": "C:\\Users\\Arthur\\Pictures\\Garden.jpg",
+    "pin_offered": true,
+    "profile": "Hearing",
+    "reading": {
+      "size": 32.0,
+      "spaced": true,
+      "tint": "Dark",
+      "words": true
+    },
+    "robot_checks": [
+      "shop.example"
+    ],
+    "seen_paper": true,
+    "setup_done": true,
+    "signed_in": [
+      "post.example"
+    ],
+    "simple": {
+      "on": true,
+      "places": [
+        "Pictures",
+        "Games"
+      ]
+    },
+    "spacing": "Close",
+    "speak": true,
+    "speech_rate": -2,
+    "start_mode": "OverWindows",
+    "text_scale": 1.25,
+    "theme": "Evening",
+    "typing": {
+      "keys": true,
+      "large": true,
+      "live": false,
+      "searches": false,
+      "spelling": false,
+      "words": false
+    },
+    "voice": "Alba",
+    "web_size": 1.25,
+    "zoom": 1.5
+  },
+  "settings-3": {
+    "ai_reads_web": true,
+    "ai_sees_web": true,
+    "background": "Farm",
+    "cookies": "NotChosen",
+    "guided": true,
+    "hard": {
+      "blind": true,
+      "hands": true,
+      "hearing": true,
+      "memory": true,
+      "new": true,
+      "one_button": true,
+      "reading": true,
+      "seeing": true,
+      "speaking": true
+    },
+    "know_faces": true,
+    "know_files": false,
+    "lettering": "Clear",
+    "lock_minutes": 7,
+    "lock_on_leaving": false,
+    "look_in": [
+      "D:\\Letters"
+    ],
+    "menu": "Pastel",
+    "name": "Arthur",
+    "needs": {
+      "band": true,
+      "flash": true,
+      "page_colours": "Stronger",
+      "point_to_hear": true,
+      "pointer": "VeryLarge",
+      "rest_to_press": 1.5,
+      "steady": "Most",
+      "take_turns": 2.5
+    },
+    "never_save": [
+      "bank.example"
+    ],
+    "not_in": [
+      "D:\\Private"
+    ],
+    "own_picture": "C:\\Users\\Arthur\\Pictures\\Garden.jpg",
+    "pin_offered": true,
+    "profile": "Reading",
+    "reading": {
+      "size": 32.0,
+      "spaced": true,
+      "tint": "Dark",
+      "words": true
+    },
+    "robot_checks": [
+      "shop.example"
+    ],
+    "seen_paper": true,
+    "setup_done": true,
+    "signed_in": [
+      "post.example"
+    ],
+    "simple": {
+      "on": true,
+      "places": [
+        "Pictures",
+        "Games"
+      ]
+    },
+    "spacing": "Normal",
+    "speak": true,
+    "speech_rate": -2,
+    "start_mode": "OverWindows",
+    "text_scale": 1.25,
+    "theme": "Daylight",
+    "typing": {
+      "keys": true,
+      "large": true,
+      "live": false,
+      "searches": false,
+      "spelling": false,
+      "words": false
+    },
+    "voice": "Alba",
+    "web_size": 1.25,
+    "zoom": 1.5
+  },
+  "things": [
+    {
+      "place": "in the blue bowl",
+      "what": "keys",
+      "when": "2026-12-02T18:05:00"
+    }
+  ]
+}

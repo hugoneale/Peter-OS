@@ -69,6 +69,7 @@ impl App {
             }
         }
         if !due.is_empty() {
+            self.helps.lit_up = Some(Instant::now());
             self.keep_calendar();
             let said: Vec<String> = due.iter().filter_map(|(id, date)| Some(self.reminder_said(self.days.all.get(*id)?, *date))).collect();
             let said = said.join(" ");
@@ -120,6 +121,9 @@ impl App {
         }
         if done && let Some(event) = self.days.all.events.iter_mut().find(|event| event.id == id) {
             event.done.insert(date);
+            if date == today() {
+                event.ticked.insert(date, now().time());
+            }
         }
         self.keep_calendar();
         if let Some((id, date)) = self.days.ringing.first().copied() {

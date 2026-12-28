@@ -7,14 +7,18 @@ Fedora comes first. Windows 11 is built from the same code.
 
 ## Get it for Windows 11
 
-1. If an older Companion is open, press **Normal Windows** in it first.
-2. Download **[Companion-Windows.zip](https://github.com/hugoneale/Peter-OS/releases/latest/download/Companion-Windows.zip)**.
-3. Open the zip and drag **CompanionDesktop.exe** out, for example onto the Desktop.
-4. Double-click it. Windows may say it "protected your PC", because the program is
-   not signed by a shop certificate yet: press **More info**, then **Run anyway**.
+1. Download **[Companion-Windows.zip](https://github.com/hugoneale/Peter-OS/releases/latest/download/Companion-Windows.zip)** and open it.
+2. Drag **Companion-Setup** out, for example onto the Desktop, and double-click it.
+   Windows may say it "protected your PC", because the program has no shop
+   certificate yet: press **More info**, then **Run anyway**.
+3. Setup takes it from there, one short step at a time. It reads itself aloud, asks
+   who Companion is for, looks at the computer, and says what it will do before it
+   does anything.
 
-It installs itself for you, with no administrator password, and from then on it
-fetches new versions by itself and goes back to the one before if a new one fails.
+The zip also has **Read me first**, a guide in large print for whoever is helping. No
+administrator password is needed. Companion then fetches new versions by itself, and
+goes back to the one before if a new one fails. Opening Setup again can mend it, change
+it to a newer one, or take it off. How it works is in `docs/setup.md`.
 
 Release 1 (version 1.0.0) is the full version. What was checked, and what was not:
 
@@ -38,7 +42,9 @@ unpack it and run `./install.sh` inside it. On Fedora the RPM below is better.
     sudo dnf install ./companion-desktop-0.17.3-1.x86_64.rpm
 
 Then open **Companion Desktop** from the app list. The first screen asks your
-name, then takes you through reading, colours, voice, AI, a PIN and starting up.
+name, then what is hard for you, then takes you through reading, colours, voice, AI,
+a PIN and starting up. It speaks from the start, and whoever can't see the screen can
+press the space bar.
 
 To remove it: `companion-desktop --uninstall`, then `sudo dnf remove companion-desktop`.
 Letters and money records are kept.
@@ -259,6 +265,9 @@ their own website in Internet. Their terms allow this for personal use only.
 Open it from Home. Type what is on in your own words, such as "dentist on Tuesday
 at 2:30" or "bins every Monday", and check what was understood before saving. The
 same works in the box on Home: "Remind me to ring Susan tomorrow at 3".
+
+Companion says what it understood and asks if it is right. While talking, "yes please",
+"no" or "change it" is enough, without any AI.
 
 A reminder is spoken, and stays on the screen until you answer it. Medicine and
 things to do can be ticked off, or put off for ten minutes. If another program is
@@ -578,6 +587,49 @@ such as a calendar or a library. Type the service's MCP address, and a key if it
 needs one. Companion shows exactly what would be sent and asks before every single
 use. Anything that may change something starts switched off. Services that need a
 sign-in page can't be connected yet.
+
+## Help for whatever is hard
+
+Setup asks **What is hard for me**, and more than one can be chosen: seeing small
+things, seeing the screen at all, hearing, remembering or making sense of things,
+keeping my hands steady, using a mouse or a keyboard, speaking, reading, or computers
+themselves. Each turns on the settings that help, and only those. The same list is in
+Settings, where pressing one again takes it back. Nobody else sees anything new on Home.
+
+- **A simpler Home** says the day and the time in words, shows the one thing that is
+  next, and has up to six large buttons that never move. The list on the left holds the
+  same few places. Help, then Settings, brings back everything.
+- **Help now** (Alt and H) shows 999, 111, the people marked as helpers with their
+  numbers in large writing, and what to tell whoever comes: address, allergies,
+  medicines and so on. It can be read aloud, or printed for the wall. **Companion can't
+  ring anybody, can't notice a fall, and tells nobody that this was opened.**
+- **Talk with somebody beside me** writes down what they say in very large letters, and
+  says or shows what is typed. There are ready-made phrases to press. It needs the voice
+  download. It gets words wrong, so ask for anything about medicine or money in writing.
+- **Light for reminders**: the edge of the screen lights up slowly, far below the speed
+  that can bring on a fit.
+- **Where I put things**: "I put my keys in the blue bowl" and "where are my keys?" work
+  on Home. "Did I take my tablets?" answers from what was ticked off, and says when. It
+  only knows what was ticked, and **if it isn't sure it says not to take another one**
+  before asking a pharmacist or 111.
+- **Everyday jobs**, such as going out, are shown one step at a time. A helper can write more.
+- **One button**: every choice lights up in turn, a row first and then the things in it,
+  and the space bar, Enter or a switch that types one of them presses it. It may not
+  reach everything inside a website.
+- **Keyboard on the screen**, in Settings under Typing and words, for pressing letters
+  with the mouse, by resting, or with one button.
+
+| Keys | What they do |
+| --- | --- |
+| F1 | Says where you are. Twice shows all the keys |
+| F6 | Goes round the menu, the page and Companion |
+| F7 | Says the last thing again |
+| F8 | Reads the page, or stops |
+| Alt and H | Help now |
+| Alt and a number | That place in the list on the left. 1 is Home |
+
+These were tried with stand-ins for the microphone and for a person, and not yet by
+somebody who is blind, deaf or uses a switch.
 
 ## Seeing, moving and reading
 

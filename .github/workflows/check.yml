@@ -70,3 +70,11 @@ jobs:
           cp target/release/CompanionDesktop.exe try/new.exe
       - name: Update it, break it, and see that it comes back
         run: python scripts/try-updates.py try/old.exe try/new.exe try/companion-sign.exe
+      - name: Go through Setup as a person would
+        if: ${{ !cancelled() && hashFiles('try/new.exe') != '' }}
+        run: python scripts/try-setup.py try/old.exe try/new.exe pictures
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-of-setup
+          path: pictures/

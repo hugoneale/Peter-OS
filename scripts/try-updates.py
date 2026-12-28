@@ -39,6 +39,15 @@ SITE = pathlib.Path(tempfile.mkdtemp())
 PEOPLE = json.dumps({"marker": "Grandpa's own words"})
 
 
+# The program's own icon, without which Windows shows a plain white page. Its smallest
+# picture is looked for as it stands in the file.
+icon = (pathlib.Path(__file__).resolve().parent.parent / "assets/icon.ico").read_bytes()
+length, start = (int.from_bytes(icon[at : at + 4], "little") for at in (14, 18))
+for program in (OLD, NEW):
+    if icon[start : start + length] not in program.read_bytes():
+        sys.exit(f"{program.name} does not have Companion's icon in it")
+
+
 class Site(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *_):
         pass
