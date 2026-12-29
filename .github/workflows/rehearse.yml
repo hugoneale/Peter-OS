@@ -151,9 +151,9 @@ jobs:
           cp "$GITHUB_WORKSPACE/target/release/CompanionDesktop.exe" "$GITHUB_WORKSPACE/try/from/"
       - name: Build this code, and sign it
         shell: bash
-        env:
-          COMPANION_TEST_VERSION: 1000.99.0
         run: |
+          sed -i '0,/^version = ".*"/s//version = "1000.99.0"/' Cargo.toml
+          cargo update --workspace
           cargo build --locked --release -p companion_shell -p companion_update
           cp target/release/CompanionDesktop.exe try/to/
           echo "A test." > news.txt
