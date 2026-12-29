@@ -3,6 +3,16 @@
 Companion is a free program that runs on your own computer. It has no server of its
 own, no adverts and no tracking.
 
+## What you write down for yourself
+
+The Help now card, where you put things, your everyday jobs and your phrases stay on
+this computer, and in your own backups if you make them. They are not locked by the PIN
+or encrypted, so that whoever comes to help can read them. Leave out the number of a key
+safe and where money is kept. None of it is sent anywhere.
+
+What Companion writes down when somebody speaks beside you is worked out on this
+computer. No sound is kept, and the words go when you close it.
+
 ## If you sign in with Google
 
 - You type your password on Google's own page. Companion never sees it.

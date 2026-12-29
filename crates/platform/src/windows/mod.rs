@@ -1,16 +1,22 @@
 mod around;
+mod instead;
+mod others;
 mod own;
 mod devices;
 mod portable;
 mod printers;
+mod ready;
 mod registry;
 mod setup;
 mod speech;
 
 pub use around::*;
 pub use devices::*;
+pub use instead::*;
+pub use others::*;
 pub use own::*;
 pub use printers::*;
+pub use ready::*;
 pub use setup::*;
 pub use speech::{Listener, Voice};
 
@@ -21,11 +27,16 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
+        Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE},
+        Security::{
+            AdjustTokenPrivileges, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, SE_SHUTDOWN_NAME, TOKEN_ADJUST_PRIVILEGES,
+            TOKEN_PRIVILEGES, TOKEN_QUERY,
+        },
         System::{
             Com::CoTaskMemFree,
             Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
-            Threading::CreateMutexW,
+            Shutdown::{InitiateShutdownW, SHTDN_REASON_FLAG_PLANNED, SHUTDOWN_INSTALL_UPDATES, SHUTDOWN_POWEROFF, SHUTDOWN_RESTART},
+            Threading::{CreateMutexW, GetCurrentProcess, OpenProcessToken},
         },
         UI::{
             Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT},
@@ -211,7 +222,38 @@ pub fn open_web(address: &str) -> Result<()> {
     }
 }
 
+/// Whether Windows has updates that only go in when it restarts.
+fn updates_are_waiting() -> bool {
+    registry::machine_key_exists("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired")
+}
+
+/// Turning off from the Start menu puts updates in, and `shutdown.exe` does not.
+/// Somebody who never sees the Start menu would never get them.
+fn power_with_updates(action: Power) -> bool {
+    let flag = match action {
+        Power::TurnOff => SHUTDOWN_POWEROFF,
+        Power::Restart => SHUTDOWN_RESTART,
+    };
+    // SAFETY: the token is opened, used and closed here, and the privilege is one
+    // that every user of the computer has.
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token).is_err() {
+            return false;
+        }
+        let mut wanted = TOKEN_PRIVILEGES { PrivilegeCount: 1, ..Default::default() };
+        wanted.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+        let allowed = LookupPrivilegeValueW(None, SE_SHUTDOWN_NAME, &mut wanted.Privileges[0].Luid)
+            .and_then(|()| AdjustTokenPrivileges(token, false, Some(&wanted), 0, None, None));
+        let _ = CloseHandle(token);
+        allowed.is_ok() && InitiateShutdownW(None, None, 0, flag | SHUTDOWN_INSTALL_UPDATES, SHTDN_REASON_FLAG_PLANNED) == 0
+    }
+}
+
 pub fn power(action: Power) -> Result<()> {
+    if updates_are_waiting() && power_with_updates(action) {
+        return Ok(());
+    }
     let flag = match action {
         Power::TurnOff => "/s",
         Power::Restart => "/r",

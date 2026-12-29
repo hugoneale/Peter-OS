@@ -90,6 +90,10 @@ pub struct Typist {
     typing: Option<Id>,
     /// Where the words are, so that pressing one does not leave the writing.
     strip: Option<Rect>,
+    /// The next letter on the keyboard on the screen is a capital.
+    capital: bool,
+    /// Where that keyboard is, when it is under a page of writing.
+    board: Option<Rect>,
     /// The writing that was looked at, and what may be wrong in it.
     checked: Option<(u64, Arc<Vec<Range<usize>>>)>,
     offered: Option<(u64, Arc<Vec<String>>)>,
@@ -319,6 +323,7 @@ fn large(ctx: &Context, look: &Look, line: &Line, id: Id, text: &mut String) -> 
     close |= pressed(ctx, Key::Escape);
 
     let mut changed = false;
+    let mut struck = None;
     let frame = Frame::new().fill(look.background).stroke(Stroke::new(4.0, look.warning)).corner_radius(18).inner_margin(Margin::same(pad as i8));
     let area = egui::Modal::default_area(Id::unique("large typing box")).anchor(Align2::CENTER_TOP, vec2(0.0, 16.0));
     // For a moment after it opens the box may not have the keyboard yet.
@@ -363,6 +368,9 @@ fn large(ctx: &Context, look: &Look, line: &Line, id: Id, text: &mut String) -> 
                 typist(ctx, |typist| typist.forgotten.push((line.label.to_owned(), found.text.clone())));
             }
         }
+        if choices.keys {
+            struck = keyboard(ui, look, false);
+        }
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             let full = !text.is_empty();
@@ -405,6 +413,13 @@ fn large(ctx: &Context, look: &Look, line: &Line, id: Id, text: &mut String) -> 
             changed = true;
         }
     }
+    if let Some(struck) = &struck {
+        let end = strike(text, at, struck);
+        select(ctx, id, text, end..end);
+        typist(ctx, |typist| (typist.quiet, typist.chosen) = (false, None));
+        chosen = None;
+        changed = true;
+    }
     if let Some(index) = word {
         let end = at.min(text.len());
         let start = words::beginning(&text[..end]);
@@ -437,6 +452,84 @@ fn large(ctx: &Context, look: &Look, line: &Line, id: Id, text: &mut String) -> 
     }
     ctx.request_repaint_after(std::time::Duration::from_millis(400));
     response
+}
+
+/// What was pressed on the keyboard on the screen.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Struck {
+    Text(String),
+    Back,
+    Line,
+}
+
+/// Four rows of large keys and a space bar, in the places everybody knows.
+fn keyboard(ui: &mut Ui, look: &Look, lines: bool) -> Option<Struck> {
+    let ctx = ui.ctx().clone();
+    let capital = typist(&ctx, |typist| typist.capital);
+    let gap = 6.0;
+    let width = ui.available_width();
+    let one = ((width - gap * 9.0) / 10.0).floor();
+    let height = (one * 0.62).clamp(38.0, 54.0);
+    let mut struck = None;
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = vec2(gap, gap);
+        for (row, keys) in ["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm,.?"].iter().enumerate() {
+            ui.horizontal(|ui| {
+                for key in keys.chars() {
+                    let key = if capital && row > 0 { key.to_uppercase().collect::<String>() } else { key.to_string() };
+                    if widgets::key(ui, look, &key, vec2(one, height), false).clicked() {
+                        struck = Some(Struck::Text(key));
+                    }
+                }
+            });
+        }
+        ui.horizontal(|ui| {
+            let wide = |count: f32| one * count + gap * (count - 1.0);
+            if widgets::key(ui, look, "Capital", vec2(wide(2.0), height), capital).clicked() {
+                typist(&ctx, |typist| typist.capital = !capital);
+            }
+            for (sign, count) in [("@", 1.0), ("-", 1.0)] {
+                if widgets::key(ui, look, sign, vec2(wide(count), height), false).clicked() {
+                    struck = Some(Struck::Text(sign.into()));
+                }
+            }
+            if widgets::key(ui, look, "Space", vec2(wide(if lines { 2.0 } else { 4.0 }), height), false).clicked() {
+                struck = Some(Struck::Text(" ".into()));
+            }
+            if lines && widgets::key(ui, look, "New line", vec2(wide(2.0), height), false).clicked() {
+                struck = Some(Struck::Line);
+            }
+            if widgets::key(ui, look, "Rub out", vec2(wide(2.0), height), false).clicked() {
+                struck = Some(Struck::Back);
+            }
+        });
+    });
+    if matches!(struck, Some(Struck::Text(_))) {
+        typist(&ctx, |typist| typist.capital = false);
+    }
+    struck
+}
+
+/// Does what the key says at this place, and returns where the cursor belongs.
+fn strike(text: &mut String, at: usize, struck: &Struck) -> usize {
+    let at = byte(text, text[..at.min(text.len())].chars().count());
+    match struck {
+        Struck::Text(letters) => {
+            text.insert_str(at, letters);
+            at + letters.len()
+        }
+        Struck::Line => {
+            text.insert(at, '\n');
+            at + 1
+        }
+        Struck::Back => match text[..at].char_indices().next_back() {
+            Some((before, _)) => {
+                text.replace_range(before..at, "");
+                before
+            }
+            None => at,
+        },
+    }
 }
 
 /// Words to press. The first is the one that Tab puts in.
@@ -564,7 +657,8 @@ pub fn page(ui: &mut Ui, look: &Look, page: &Page, text: &mut String) -> Respons
         job.wrap.max_width = width;
         ui.fonts_mut(|fonts| fonts.layout_job(job))
     };
-    let over = strip.is_some_and(|strip| ctx.pointer_latest_pos().is_some_and(|at| strip.expand(8.0).contains(at)));
+    let board = typist(&ctx, |typist| typist.board).filter(|_| choices.keys);
+    let over = strip.into_iter().chain(board).any(|strip| ctx.pointer_latest_pos().is_some_and(|at| strip.expand(8.0).contains(at)));
     let edit = TextEdit::multiline(text)
         .id(id)
         .font(look.text(page.size))
@@ -647,6 +741,26 @@ pub fn page(ui: &mut Ui, look: &Look, page: &Page, text: &mut String) -> Respons
         }
     } else if response.has_focus() {
         typist(&ctx, |typist| typist.strip = None);
+    }
+    if choices.keys && focused {
+        let width = (820.0 * look.scale.sqrt()).min(ctx.content_rect().width() - 40.0);
+        let frame = Frame::new().fill(look.background).stroke(Stroke::new(3.0, look.accent_words)).corner_radius(14).inner_margin(Margin::same(10));
+        let shown = Area::new(Id::unique("keyboard on the screen")).order(Order::Foreground).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -8.0)).show(&ctx, |ui| {
+            frame.show(ui, |ui| {
+                ui.set_width(width);
+                keyboard(ui, look, true)
+            }).inner
+        });
+        typist(&ctx, |typist| typist.board = Some(shown.response.rect));
+        if let Some(struck) = shown.inner {
+            let end = strike(text, at, &struck);
+            select(&ctx, id, text, end..end);
+            ctx.memory_mut(|memory| memory.request_focus(id));
+            typist(&ctx, |typist| typist.typing = Some(id));
+            response.mark_changed();
+            ctx.request_repaint();
+            return response;
+        }
     }
     if word.is_some() {
         offer = words.to_vec();

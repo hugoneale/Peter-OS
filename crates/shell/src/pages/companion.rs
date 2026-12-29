@@ -10,8 +10,8 @@ use crate::{
     widgets::{self, Icon, Style},
 };
 use companion_core::{
-    calendar::{Repeat, clock},
-    intent::{Intent, Page, today},
+    calendar::{Repeat, clock, day_said},
+    intent::{self, Answer, Intent, Page, today},
 };
 use eframe::egui::{self, Align, Context, CornerRadius, Frame, Id, Layout, Margin, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2, vec2};
 
@@ -481,18 +481,45 @@ impl App {
                 }
             }
         });
-        match pressed {
-            1 => self.save_event(),
-            2 => {
+        if pressed > 0 {
+            self.event_answered([Answer::Yes, Answer::Change, Answer::No][pressed - 1]);
+        }
+    }
+
+    /// Says what was understood, for whoever can't read it, and asks.
+    pub fn ask_about_event(&mut self) {
+        let event = &self.days.form.event;
+        let time = event.time.map_or_else(String::new, |time| format!(" at {}", clock(time)));
+        let often = if event.repeat == Repeat::Never { String::new() } else { format!(", {}", event.repeat.name().to_lowercase()) };
+        let how = if self.talk.is_some() { " You can say yes, no, or change it." } else { "" };
+        self.say(format!("{}, {}{time}{often}. Is this right?{how}", event.title, day_said(event.date, today())));
+    }
+
+    /// The same whether a button was pressed or it was said.
+    fn event_answered(&mut self, answer: Answer) {
+        match answer {
+            Answer::Yes => self.save_event(),
+            Answer::Change => {
                 self.sheets.retain(|sheet| *sheet != Sheet::CheckEvent);
                 self.open_sheet(Sheet::Event);
+                self.say("Change what is wrong, and press Save.");
             }
-            3 => {
+            Answer::No => {
                 self.sheets.retain(|sheet| *sheet != Sheet::CheckEvent);
                 self.say("I have not added it.");
             }
-            _ => {}
+            Answer::Unsure => self.say("I have not added it yet. Say yes if it is right, no to leave it out, or change it."),
         }
+    }
+
+    /// An answer in words to the question that is on the screen, without any AI.
+    pub fn answers_event(&mut self, text: &str) -> bool {
+        if self.dialog.is_some() || self.sheets.last() != Some(&Sheet::CheckEvent) {
+            return false;
+        }
+        let Some(answer) = intent::answer(text) else { return false };
+        self.event_answered(answer);
+        true
     }
 
     /// Everything said since this conversation began, the newest page first.
