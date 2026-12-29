@@ -178,7 +178,11 @@ jobs:
           TITLE: ${{ inputs.title }}
         run: |
           title="Companion $VERSION"
-          [ -z "$TITLE" ] || title="$TITLE (version $VERSION)"
+          case "$TITLE" in
+            "") ;;
+            *"$VERSION"*) title="$TITLE" ;;
+            *) title="$TITLE (version $VERSION)" ;;
+          esac
           # Every file is there before anybody can see it.
           gh release create "v$VERSION" made/* --draft --target "$COMMIT" --title "$title" --notes-file news.txt
           if [ "$NOW" = true ]; then
@@ -187,3 +191,13 @@ jobs:
           else
             echo "Ready, but not sent. Open [Releases](https://github.com/$GITHUB_REPOSITORY/releases), press the pencil beside $title, then **Publish release**." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  # The version people have now takes this very draft, before anybody can.
+  rehearse:
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' && !inputs.now }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/rehearse.yml
+    with:
+      to: ${{ inputs.version }}

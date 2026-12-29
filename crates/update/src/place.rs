@@ -1,6 +1,9 @@
 //! Putting a version where Companion is installed, and keeping the one before.
 
-use crate::{Notice, fetch::is_whole};
+use crate::{
+    Notice,
+    fetch::{is_whole, sum},
+};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -74,6 +77,25 @@ pub fn put_back(installed: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Changing versions is two renames. If the second could not be done, and the first
+/// could not be undone, there is no program where the computer looks for one. The copy
+/// before is put back there, and still kept as well, so the change can be made again.
+/// Returns whether anything had to be mended.
+pub fn mend(installed: &Path) -> io::Result<bool> {
+    let before = before(installed);
+    if installed.exists() || !before.is_file() {
+        return Ok(false);
+    }
+    let coming = beside(installed, "mending");
+    fs::copy(&before, &coming)?;
+    fs::File::options().write(true).open(&coming)?.sync_all()?;
+    if sum(&coming)? != sum(&before)? {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    rename(&coming, installed)?;
+    Ok(true)
+}
+
 /// Takes away what could not be removed while it was running.
 pub fn tidy(installed: &Path) {
     let name = format!("{}.", installed.file_stem().unwrap_or_default().to_string_lossy());
@@ -89,7 +111,22 @@ pub fn tidy(installed: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Version, fetch::sum};
+    use crate::Version;
+
+    #[test]
+    fn a_change_that_was_cut_short_is_mended() {
+        let dir = tempfile::tempdir().unwrap();
+        let (installed, new) = (dir.path().join("CompanionDesktop.exe"), dir.path().join("new"));
+        assert!(!mend(&installed).unwrap(), "there is nothing to mend it with");
+        fs::write(before(&installed), "one").unwrap();
+        assert!(mend(&installed).unwrap() && !mend(&installed).unwrap());
+        assert_eq!(fs::read_to_string(&installed).unwrap(), "one");
+        // The change can then be made as if nothing had happened.
+        fs::write(&new, "two").unwrap();
+        let notice = Notice { version: Version(9, 0, 0), size: 3, sha256: sum(&new).unwrap(), news: String::new() };
+        put_in_place(&new, &notice, &installed).unwrap();
+        assert_eq!((fs::read_to_string(&installed).unwrap(), fs::read_to_string(before(&installed)).unwrap()), ("two".into(), "one".into()));
+    }
 
     /// As a virus checker does.
     #[cfg(windows)]
