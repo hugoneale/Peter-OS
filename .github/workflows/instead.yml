@@ -6,8 +6,8 @@ name: Try instead of Windows
 on:
   workflow_dispatch:
   push:
-    branches: [windows, claude/project-thread-cnidv6]
-    paths: [crates/platform/src/windows/instead.rs, crates/shell/src/keeper.rs, crates/shell/src/guard.rs, scripts/computer/**, .github/workflows/instead.yml]
+    branches: [windows]
+    paths: [crates/platform/src/windows/instead.rs, crates/shell/src/keeper.rs, crates/shell/src/guard.rs, scripts/computer/**]
 
 permissions:
   contents: read
