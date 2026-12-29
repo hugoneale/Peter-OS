@@ -191,7 +191,9 @@ class Hold:
     """Reads a file as a virus checker might, so that nobody else can move it."""
 
     READ, OVERLAPPED = 0x8000_0000, 0x4000_0000
-    LOCK, KEEP = 0x0009_0008, 0x0009_0014  # FSCTL_REQUEST_BATCH_OPLOCK, FSCTL_OPLOCK_BREAK_ACK_NO_2
+    LOCK = 0x0009_0240  # FSCTL_REQUEST_OPLOCK
+    # Version 1, 12 bytes: to be told before anybody opens it in a way we don't share.
+    WANTED = (1).to_bytes(2, "little") + (12).to_bytes(2, "little") + (3).to_bytes(4, "little") + (1).to_bytes(4, "little")
 
     class Waiting(ctypes.Structure):
         _fields_ = [("internal", ctypes.c_size_t), ("high", ctypes.c_size_t), ("offset", ctypes.c_uint64), ("event", ctypes.c_void_p)]
@@ -204,25 +206,17 @@ class Hold:
         if self.handle in (None, ctypes.c_void_p(-1).value):
             raise ctypes.WinError(ctypes.get_last_error())
 
-    def control(self, what):
-        """Returns what to wait for, or nothing if it is already done."""
-        waiting = self.Waiting(event=self.windows.CreateEventW(None, True, False, None))
-        done = self.windows.DeviceIoControl(ctypes.c_void_p(self.handle), what, None, 0, None, 0, ctypes.byref(ctypes.c_uint32()), ctypes.byref(waiting))
-        error = ctypes.get_last_error()
-        if not done and error != 997:
-            raise ctypes.WinError(error)
-        return None if done else waiting
-
     def be_asked(self):
-        """Windows makes whoever comes for this file wait until we have answered."""
-        self.asking = self.control(self.LOCK)
+        """Windows makes whoever comes to move this file wait until we close it."""
+        self.asking = self.Waiting(event=self.windows.CreateEventW(None, True, False, None))
+        self.answer = ctypes.create_string_buffer(32)
+        self.windows.DeviceIoControl(ctypes.c_void_p(self.handle), self.LOCK, self.WANTED, len(self.WANTED), self.answer, len(self.answer), ctypes.byref(ctypes.c_uint32()), ctypes.byref(self.asking))
+        if ctypes.get_last_error() != 997:
+            raise ctypes.WinError(ctypes.get_last_error())
 
     def wait_to_be_asked(self, seconds):
         if self.windows.WaitForSingleObject(ctypes.c_void_p(self.asking.event), int(seconds * 1000)) != 0:
             fail("nobody came for the file")
-
-    def keep_it(self):
-        self.answer = self.control(self.KEEP)
 
     def close(self):
         self.windows.CloseHandle(ctypes.c_void_p(self.handle))
@@ -242,10 +236,9 @@ def patiently(do, seconds=10):
 
 def tear():
     """Stops the change-over between its two halves, and holds both files."""
-    coming = INSTALLED.with_name("CompanionDesktop.coming.exe")
 
-    def hold(path, share):
-        held = Hold(path, share)
+    def gate(path):
+        held = Hold(path)
         try:
             held.be_asked()
         except OSError:
@@ -255,15 +248,17 @@ def tear():
 
     # It first clears away an older copy, which is when everything else is ready.
     BEFORE.write_bytes(b"an older copy")
-    first = patiently(lambda: hold(BEFORE, 7))
+    first = patiently(lambda: gate(BEFORE))
     first.wait_to_be_asked(120)
-    second = patiently(lambda: hold(coming, 1))
+    coming = INSTALLED.with_name("CompanionDesktop.coming.exe")
+    new = patiently(lambda: Hold(coming))
+    second = patiently(lambda: gate(coming))
     first.close()
     second.wait_to_be_asked(30)
     # Now the installed program has been moved aside, and the new one is wanted.
-    third = Hold(BEFORE)
-    second.keep_it()
-    return second, third
+    old = patiently(lambda: Hold(BEFORE))
+    second.close()
+    return new, old
 
 
 def picture(name):
