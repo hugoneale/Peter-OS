@@ -36,6 +36,9 @@ pub const CAN_UPDATE: bool = false;
 pub fn installed() -> Option<PathBuf> {
     None
 }
+pub fn installed_place() -> Option<PathBuf> {
+    None
+}
 pub fn is_installed_copy() -> bool {
     false
 }

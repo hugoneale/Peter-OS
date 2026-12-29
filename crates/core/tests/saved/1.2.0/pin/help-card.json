@@ -1,0 +1,11 @@
+{
+  "name": "Arthur Example",
+  "born": "3 May 1942",
+  "address": "1 Example Lane, Exampleton",
+  "getting_in": "By the side door",
+  "illnesses": "Asthma",
+  "allergies": "Penicillin",
+  "medicines": "A blue inhaler",
+  "doctor": "Example Surgery",
+  "know": "I am deaf"
+}

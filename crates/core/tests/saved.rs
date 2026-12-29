@@ -13,6 +13,7 @@ use companion_core::{
     settings::Settings,
     storage::{Loaded, Store},
     vault::{Unlock, Vault},
+    watch::Shelf,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
@@ -67,6 +68,24 @@ fn samples() -> Value {
         "things": [{ "what": "keys", "place": "in the blue bowl", "when": "2026-12-02T18:05:00" }],
         "everyday": [{ "name": "Feeding the cat", "steps": ["Open a tin", "Put it in the bowl"] }],
         "phrases": ["Yes", "Please speak slowly"],
+        "watch": {
+            "on": true,
+            "services": ["Iplayer", "Itvx", "Channel4", "Five", "YouTube", "Disney", "Netflix", "Prime", "Facebook"],
+            "begun": [
+                {
+                    "show": { "source": "Programmes", "id": "101", "name": "The Harbour Nurse", "year": 2012, "about": "A nurse by the sea.", "sorts": ["Drama"], "channel": "BBC One", "picture": "https://pictures.example/small.jpg", "large": "https://pictures.example/large.jpg", "page": ["Iplayer", "https://www.bbc.co.uk/iplayer/episodes/p0118t80"], "on": ["Iplayer"] },
+                    "service": "Iplayer", "address": "https://www.bbc.co.uk/iplayer/episode/m001h2x4",
+                    "episode": { "season": 2, "number": 1, "name": "The first letter", "about": "A letter comes.", "shown": "2023-03-06", "picture": "https://pictures.example/letter.jpg" },
+                    "next": { "season": 2, "number": 2, "name": "The second letter", "about": "Another comes.", "shown": "2023-03-13", "picture": null },
+                    "at": 1500.5, "length": 3600.0, "exact": true, "when": "2026-12-02T20:15:00Z"
+                },
+                { "show": { "source": "Video", "id": "abcdefghijk", "name": "How to knit a tea cosy" }, "service": "YouTube", "address": "https://www.youtube.com/watch?v=abcdefghijk", "at": 40.0, "length": 600.0, "exact": true, "when": "2026-12-01T10:00:00Z" },
+            ],
+            "later": [{ "source": "Films", "id": "202", "name": "The Long Walk Home", "year": 1955, "on": ["Netflix"] }],
+            "known": ["Iplayer", "YouTube"],
+            "film_key": true,
+            "video_key": true,
+        },
         "money": {
             "entries": [entry(1, "Pension", 88_000, "In"), entry(2, "Bread and milk", 435, "Out")],
             "monthly_budget": 60_000,
@@ -124,7 +143,7 @@ fn open(folder: &Path) -> Vault {
     vault
 }
 
-fn kinds() -> [Kind; 13] {
+fn kinds() -> [Kind; 14] {
     [
         plain::<Favourites>("favourites"),
         plain::<Files>("favourite-files"),
@@ -134,6 +153,7 @@ fn kinds() -> [Kind; 13] {
         plain::<Things>("things"),
         plain::<Jobs>("everyday"),
         plain::<Phrases>("phrases"),
+        plain::<Shelf>("watch"),
         private::<Ledger>("money"),
         private::<Details>("details"),
         plain::<Settings>("settings"),
@@ -244,4 +264,29 @@ fn write_the_records_of_this_version() {
     assert!(!folder.exists(), "{} is already there", folder.display());
     write(&folder.join("no pin"), false);
     write(&folder.join("pin"), true);
+}
+
+/// For `scripts/try-real-update.py`: what a real computer had saved before an
+/// update, and has now.
+#[test]
+#[ignore = "compares two folders from a real computer"]
+fn two_folders_hold_the_same() {
+    let folder = |name: &str| PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name} is the folder")));
+    let (before, after) = (folder("COMPANION_BEFORE"), folder("COMPANION_AFTER"));
+    // The version before may not have kept every kind yet, and then there is nothing
+    // of it to lose. Private records have more after their name.
+    let files: Vec<String> = fs::read_dir(&before).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+    let was_there = |name: &str| files.iter().any(|file| file.strip_prefix(name).is_some_and(|rest| rest == ".json" || rest.starts_with("-locked")));
+    let kinds: Vec<Kind> = kinds().into_iter().filter(|kind| was_there(kind.name)).collect();
+    assert!(kinds.len() >= 9, "only {} kinds of record were there before", kinds.len());
+    let mut found = Vec::new();
+    for kind in kinds {
+        let mut had = (kind.load)(&before, kind.name);
+        if let Some(calendar) = had.as_object_mut().filter(|_| kind.name == "calendar") {
+            // Which reminders have been given goes on changing by itself.
+            calendar.retain(|name, _| name == "events");
+        }
+        lost(&had, &(kind.load)(&after, kind.name), kind.name, &mut found);
+    }
+    assert!(found.is_empty(), "This was lost:\n{}", found.join("\n"));
 }

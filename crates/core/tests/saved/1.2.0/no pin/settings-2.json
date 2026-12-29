@@ -1,0 +1,85 @@
+{
+  "setup_done": true,
+  "name": "Arthur",
+  "profile": "Hearing",
+  "hard": {
+    "seeing": true,
+    "blind": true,
+    "hearing": true,
+    "memory": true,
+    "hands": true,
+    "one_button": true,
+    "speaking": true,
+    "reading": true,
+    "new": true
+  },
+  "simple": {
+    "on": true,
+    "places": [
+      "Pictures",
+      "Games"
+    ]
+  },
+  "text_scale": 1.25,
+  "zoom": 1.5,
+  "spacing": "Close",
+  "theme": "Evening",
+  "background": "Plain",
+  "own_picture": "C:\\Users\\Arthur\\Pictures\\Garden.jpg",
+  "lettering": "Familiar",
+  "menu": "Plain",
+  "speak": true,
+  "speech_rate": -2,
+  "voice": "Alba",
+  "guided": true,
+  "ai_reads_web": true,
+  "ai_sees_web": true,
+  "never_save": [
+    "bank.example"
+  ],
+  "robot_checks": [
+    "shop.example"
+  ],
+  "cookies": "NotChosen",
+  "web_size": 1.25,
+  "signed_in": [
+    "post.example"
+  ],
+  "start_mode": "OverWindows",
+  "reading": {
+    "words": true,
+    "size": 32.0,
+    "tint": "Dark",
+    "spaced": true
+  },
+  "needs": {
+    "steady": "Most",
+    "rest_to_press": 1.5,
+    "pointer": "VeryLarge",
+    "band": true,
+    "point_to_hear": true,
+    "page_colours": "Stronger",
+    "flash": true,
+    "take_turns": 2.5
+  },
+  "typing": {
+    "large": true,
+    "words": false,
+    "spelling": false,
+    "searches": false,
+    "live": false,
+    "keys": true
+  },
+  "lock_on_leaving": false,
+  "know_files": false,
+  "look_in": [
+    "D:\\Letters"
+  ],
+  "not_in": [
+    "D:\\Private"
+  ],
+  "know_faces": true,
+  "lock_minutes": 7,
+  "pin_offered": true,
+  "seen_paper": true
+}
