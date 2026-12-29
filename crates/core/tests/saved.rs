@@ -234,3 +234,22 @@ fn write_the_records_of_this_version() {
     write(&folder.join("no pin"), false);
     write(&folder.join("pin"), true);
 }
+
+/// For `scripts/try-real-update.py`: what a real computer had saved before an
+/// update, and has now.
+#[test]
+#[ignore = "compares two folders from a real computer"]
+fn two_folders_hold_the_same() {
+    let folder = |name: &str| PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name} is the folder")));
+    let (before, after) = (folder("COMPANION_BEFORE"), folder("COMPANION_AFTER"));
+    let mut found = Vec::new();
+    for kind in kinds() {
+        let mut had = (kind.load)(&before, kind.name);
+        if let Some(calendar) = had.as_object_mut().filter(|_| kind.name == "calendar") {
+            // Which reminders have been given goes on changing by itself.
+            calendar.retain(|name, _| name == "events");
+        }
+        lost(&had, &(kind.load)(&after, kind.name), kind.name, &mut found);
+    }
+    assert!(found.is_empty(), "This was lost:\n{}", found.join("\n"));
+}

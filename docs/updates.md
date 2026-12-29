@@ -24,6 +24,15 @@ compare, so it must always go up: Release 0.5 is 0.18.0, and Release 1 is 1.0.0.
 Nothing reaches anybody before it is published. A program put in Releases by hand is
 ignored, because it is not signed.
 
+## Before you publish
+
+A draft reaches nobody, so updates can wait there for as long as you like. When a draft is
+made, **Rehearse the real update** starts by itself. The version people have now takes the
+real files of the draft on Windows computers that are thrown away, and everything that was
+saved is compared. It also makes the update go wrong, and sees that the version before comes
+back. Publish only once it is green. It can be run again under **Actions**, and the pictures
+it took are at the bottom of its page. Sending an update at once leaves it out.
+
 ## What the user has kept
 
 No update goes out unless it can open the favourites, contacts, family tree, calendar,
@@ -50,6 +59,11 @@ don't exist. When a new version keeps something new, the test says how to add to
 - **It opens, but something in it does not work.** No program can notice that by itself.
   Use **Go back to version …** in Settings, New versions, or send a higher version that
   mends it.
+- **Something is reading Companion's file, such as a virus checker.** The new version is
+  used from where it was fetched, and put in place at the next start. If both files were
+  held at the worst moment, so that nothing is left where Companion is installed, the new
+  version puts the one before back within a minute. Only a power cut in the instant between
+  the two needs a person: open a download of Companion, and it installs itself again.
 - **You published one that is wrong.** Delete it in Releases, and computers that have not
   taken it yet will not. Those that have need a higher version. A lower one is never taken.
 - **Nothing opens at all.** The normal desktop shows, and Companion goes on looking every
