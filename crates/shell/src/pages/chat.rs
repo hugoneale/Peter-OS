@@ -306,6 +306,9 @@ impl App {
             small(Icon::Mail, "Look in my email", "email");
             small(Icon::Money, "Look in my money", "money");
             small(Icon::Globe, "Search the internet", "web");
+            if self.watch.shelf.on {
+                small(Icon::Television, "Look for it in Watch", "watch");
+            }
             if self.brain.is_connected() {
                 small(Icon::Assistant, &format!("Ask {}", self.brain.name()), "ai");
             }
@@ -315,6 +318,7 @@ impl App {
             "email" => self.may_look(Private::Email, sought, None, ctx),
             "money" => self.may_look(Private::Money, sought, None, ctx),
             "web" => self.carry_out(Intent::SearchWeb(sought), ctx),
+            "watch" => self.told_to_watch(companion_core::watch::Watching::Find(companion_core::watch::Wanted { words: sought, ..Default::default() }), ctx),
             "ai" => self.ask_ai(&sought, ctx),
             _ => {}
         }

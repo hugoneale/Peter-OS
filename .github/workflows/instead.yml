@@ -1,0 +1,91 @@
+name: Try instead of Windows
+
+# Switches on whole pretend computers, with Windows 11 Home, 11 Pro and 10 Pro, where
+# Companion takes the place of the desktop. It takes about two hours, so it runs
+# only when it is asked for, or when these files change.
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows]
+    paths: [crates/platform/src/windows/instead.rs, crates/shell/src/keeper.rs, crates/shell/src/guard.rs, scripts/computer/**]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: instead-${{ github.sha }}
+
+env:
+  CARGO_TERM_COLOR: never
+  AWS_LC_SYS_PREBUILT_NASM: 1
+  COMPANION_CONTACT: https://github.com/hugoneale/Peter-OS
+
+jobs:
+  build:
+    name: Build two versions
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: 1
+      # The same pair as in check.yml, made only for tests.
+      COMPANION_UPDATE_SECRET: "0707070707070707070707070707070707070707070707070707070707070707"
+      COMPANION_TEST_UPDATE_KEY: ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c
+      COMPANION_TEST_UPDATE_ADDRESS: http://127.0.0.1:8765
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: cargo test --locked -p companion_platform instead
+      - name: Build the old version
+        shell: bash
+        run: |
+          cargo build --locked --release -p companion_shell -p companion_update
+          mkdir try && cp target/release/CompanionDesktop.exe try/old.exe && cp target/release/companion-sign.exe .
+      - name: Build the new version, and publish it for the test
+        shell: bash
+        env:
+          COMPANION_TEST_VERSION: 1000.99.0
+        run: |
+          cargo build --locked --release -p companion_shell
+          cp target/release/CompanionDesktop.exe try/new.exe
+          mkdir -p try/site/latest/download try/site/download/v1000.99.0
+          cp try/new.exe try/site/download/v1000.99.0/CompanionDesktop.exe
+          echo "A test." > news.txt
+          ./companion-sign.exe try/new.exe 1000.99.0 news.txt try/site/latest/download/companion-update.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: programs
+          path: try
+          retention-days: 2
+
+  computer:
+    name: Without the desktop (${{ matrix.edition }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [home, pro, ten]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: programs
+          path: try
+      - name: Make room, and let this user start a computer inside this one
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo apt-get install -y -q python3-pil
+          sudo chmod a+rw /dev/kvm
+      - run: /usr/bin/python3 -u scripts/computer/try-instead.py ${{ matrix.edition }} "$RUNNER_TEMP/computer" try
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pictures-${{ matrix.edition }}
+          path: ${{ runner.temp }}/computer/pictures
+          retention-days: 7

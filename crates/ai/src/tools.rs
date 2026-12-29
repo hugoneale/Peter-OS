@@ -4,6 +4,7 @@
 use companion_core::{
     files::{Kind, Search},
     intent::{Intent, Page, Playing},
+    watch::{Service, Wanted, Watching},
 };
 use serde_json::{Value, json};
 
@@ -23,7 +24,7 @@ pub enum Action {
     LookIn { email: bool, words: String },
 }
 
-const PAGES: [(&str, Page); 16] = [
+const PAGES: [(&str, Page); 17] = [
     ("home", Page::Home),
     ("internet", Page::Internet),
     ("money", Page::Money),
@@ -40,6 +41,7 @@ const PAGES: [(&str, Page); 16] = [
     ("music_and_films", Page::Player),
     ("games", Page::Games),
     ("map", Page::Map),
+    ("watch", Page::Watch),
 ];
 
 const KINDS: [(&str, Kind); 6] = [
@@ -70,6 +72,8 @@ pub(crate) fn list() -> Value {
             json!({"words": {"type": "string", "description": "Such as: of my children, or by year"}}), &["words"]),
         tool("play", "Play music or a film from this computer, or control what is playing.",
             json!({"what": {"type": "string", "enum": ["something", "pause", "go_on", "next", "previous", "stop"]}, "words": {"type": "string", "description": "For something: words from its name, or nothing for any music"}}), &["what"]),
+        tool("watch", "Find a television programme, film or online video on the user's streaming services and show it, go on with what they were watching, or show what is on today.",
+            json!({"what": {"type": "string", "enum": ["find", "carry_on", "suggest"]}, "words": {"type": "string", "description": "For find: only the name of the programme or film"}, "season": {"type": "integer"}, "episode": {"type": "integer"}, "service": {"type": "string", "description": "Only if the user named one, such as iPlayer"}}), &["what"]),
         tool("look_in_email", "Look for emails about something. The user is asked first.", json!({"words": {"type": "string", "description": "One or two words likely to be in the email"}}), &["words"]),
         tool("look_in_money", "Add up what the user wrote down spending on something. The user is asked first.", json!({"words": {"type": "string", "description": "Such as: food"}}), &["words"]),
         tool("write_letter", "Start a new letter for the user to fill in.", json!({}), &[]),
@@ -126,6 +130,16 @@ pub fn action(call: &crate::Call) -> Option<Action> {
             "stop" => Playing::Stop,
             _ => Playing::Some(text("words").unwrap_or_default()),
         }),
+        "watch" => Intent::Watch(match text("what")?.as_str() {
+            "carry_on" => Watching::CarryOn,
+            "suggest" => Watching::Suggest,
+            // It goes to a list of programmes on the internet, so it is only ever a name.
+            _ => {
+                let number = |name: &str| call.arguments[name].as_u64().and_then(|number| u32::try_from(number).ok()).filter(|number| *number < 3000);
+                let words = text("words")?.chars().take(80).collect();
+                Watching::Find(Wanted { words, season: number("season"), episode: number("episode"), service: text("service").and_then(|name| Service::named(&name)) })
+            }
+        }),
         "look_in_email" => return Some(Action::LookIn { email: true, words: text("words")? }),
         "look_in_money" => return Some(Action::LookIn { email: false, words: text("words")? }),
         "look_closer" => return Some(Action::LookCloser(text("part")?)),
@@ -148,6 +162,8 @@ mod tests {
         assert_eq!(act("run_command", json!({"command": "rm"})), None);
         assert_eq!(act("find_files", Value::Null), None);
         assert_eq!(act("add_money", json!({"what": "Tea", "pounds": 1.15, "direction": "spent"})), Some(Action::AddMoney { what: "Tea".into(), pence: 115, money_in: false }));
+        assert_eq!(act("watch", json!({"what": "find", "words": "Vera", "season": 3, "service": "ITVX"})), Some(Action::Do(Intent::Watch(Watching::Find(Wanted { words: "Vera".into(), season: Some(3), episode: None, service: Some(Service::Itvx) })))));
+        assert_eq!(act("watch", json!({"what": "find"})), None);
         assert_eq!(act("add_money", json!({"what": "Tea", "pounds": -3, "direction": "spent"})), None);
     }
 

@@ -129,6 +129,17 @@ impl App {
         self.around.trying = Some(away(move || platform::join_network(&network, &password), ctx));
     }
 
+    /// A volume key. The keys go up and down in small steps, as they do in Windows.
+    pub fn sound_key(&mut self, pressed: platform::Pressed) {
+        companion_core::log::note("a volume key was pressed");
+        let Some((loud, off)) = platform::volume() else { return };
+        match pressed {
+            platform::Pressed::Louder => self.set_sound(loud.saturating_add(4).min(100), false),
+            platform::Pressed::Quieter => self.set_sound(loud.saturating_sub(4), off),
+            platform::Pressed::Mute => self.set_sound(loud, !off),
+        }
+    }
+
     pub fn change_sound(&mut self, sound: Sound) {
         let Some((loud, off)) = self.around.now.as_ref().and_then(|now| now.volume).or_else(|| self.around.possible.then(platform::volume).flatten()) else {
             return self.say("I can't find any speakers or headphones to change.");

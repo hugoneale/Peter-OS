@@ -24,6 +24,15 @@ compare, so it must always go up: Release 0.5 is 0.18.0, and Release 1 is 1.0.0.
 Nothing reaches anybody before it is published. A program put in Releases by hand is
 ignored, because it is not signed.
 
+## Before you publish
+
+A draft reaches nobody, so updates can wait there for as long as you like. When a draft is
+made, **Rehearse the real update** starts by itself. The version people have now takes the
+real files of the draft on Windows computers that are thrown away, and everything that was
+saved is compared. It also makes the update go wrong, and sees that the version before comes
+back. Publish only once it is green. It can be run again under **Actions**, and the pictures
+it took are at the bottom of its page. Sending an update at once leaves it out.
+
 ## What the user has kept
 
 No update goes out unless it can open the favourites, contacts, family tree, calendar,
@@ -50,6 +59,11 @@ don't exist. When a new version keeps something new, the test says how to add to
 - **It opens, but something in it does not work.** No program can notice that by itself.
   Use **Go back to version …** in Settings, New versions, or send a higher version that
   mends it.
+- **Something is reading Companion's file, such as a virus checker.** The new version is
+  used from where it was fetched, and put in place at the next start. If both files were
+  held at the worst moment, so that nothing is left where Companion is installed, the new
+  version puts the one before back within a minute. Only a power cut in the instant between
+  the two needs a person: open a download of Companion, and it installs itself again.
 - **You published one that is wrong.** Delete it in Releases, and computers that have not
   taken it yet will not. Those that have need a higher version. A lower one is never taken.
 - **Nothing opens at all.** The normal desktop shows, and Companion goes on looking every
@@ -81,10 +95,11 @@ must never be in the code, a chat or an email.
 
 ## Before the first computer
 
-- Companion installs itself the first time it is opened after its first questions are
-  answered. Until then it can't take new versions.
-- **Over an early copy, without this in it:** press **Normal Windows** in the old one, then
-  open the new download. It uses the same settings and records, and replaces the old copy.
+- **Companion-Setup** in the download puts it on the computer. See [setup.md](setup.md).
+  CompanionDesktop opened by its own name still installs itself the first time it is
+  opened after its first questions are answered. Until then it can't take new versions.
+- **Over an early copy, without this in it:** open Companion-Setup and it asks for the old
+  one to be closed. It uses the same settings and records, and replaces the old copy.
   If it was opened from the Desktop, delete that old file so that it isn't opened by mistake.
 - Look in Windows Security, App and browser control, **Smart App Control**. When it is on,
   Windows blocks programs that it does not know and that have no certificate, and each new
@@ -96,4 +111,5 @@ must never be in the code, a chat or an email.
 
 `scripts/try-updates.py` installs an old version on a computer that is thrown away, and
 sends it a version that stops, a file that is not a program, one that works, and then
-faults. GitHub runs it for every pull request.
+faults. `scripts/try-setup.py` goes through Setup by the names of its buttons. GitHub
+runs both for every pull request.

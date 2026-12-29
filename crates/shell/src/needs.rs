@@ -10,6 +10,7 @@ use eframe::egui::{
     accesskit::{Action, ActionRequest, Node, NodeId, Role, TreeId, TreeUpdate},
     emath::OrderedFloat,
 };
+use crate::turns::Turns;
 use std::collections::{HashMap, HashSet};
 
 /// Something on the screen that can be read out.
@@ -24,6 +25,8 @@ pub struct Line {
     pub again: bool,
     /// The main heading of a website.
     pub title: bool,
+    /// It can be pressed, or typed in.
+    pub press: bool,
 }
 
 #[derive(Default)]
@@ -36,7 +39,11 @@ pub struct Helper {
     pub lines: Vec<Line>,
     /// What the keyboard is on.
     pub focus: Option<NodeId>,
+    /// A question or a pop-up is open, and what is behind it can't be used.
+    pub only_page: bool,
+    pub turns: Turns,
     show: Option<NodeId>,
+    click: Option<NodeId>,
     pressed: Option<f64>,
     skipping: bool,
     down: HashSet<Key>,
@@ -99,6 +106,44 @@ impl Helper {
         });
     }
 
+    /// The one button of somebody who has only one. Most of these send a space,
+    /// Enter or a click. While somebody else is moving the mouse or typing, those
+    /// do what they always do.
+    fn one_button(&mut self, events: &mut Vec<Event>, now: f64) {
+        let seconds = self.needs.take_turns;
+        if seconds <= 0.0 {
+            return;
+        }
+        for event in events.iter() {
+            match event {
+                Event::PointerMoved(_) | Event::MouseWheel { .. } => self.turns.other = Some(now),
+                Event::Key { key, pressed: true, .. } if !matches!(key, Key::Space | Key::Enter) => self.turns.other = Some(now),
+                _ => {}
+            }
+        }
+        if self.turns.somebody_else(now) {
+            return;
+        }
+        let mut pressed = false;
+        events.retain(|event| match event {
+            Event::Key { key: Key::Space | Key::Enter, pressed: down, repeat, .. } => {
+                pressed |= *down && !*repeat;
+                false
+            }
+            Event::PointerButton { button: PointerButton::Primary, pressed: down, .. } => {
+                pressed |= *down;
+                false
+            }
+            Event::Text(text) => text != " ",
+            _ => true,
+        });
+        if pressed {
+            self.click = self.turns.press(now);
+        } else if let Some(show) = self.turns.go_on(seconds, now) {
+            self.show = Some(show);
+        }
+    }
+
     /// Presses for somebody who can move the pointer but not press.
     fn rest(&mut self, input: &mut RawInput, now: f64) {
         if self.needs.rest_to_press <= 0.0 {
@@ -140,15 +185,22 @@ impl egui::Plugin for Helper {
         let now = input.time.unwrap_or_else(|| ctx.input(|i| i.time));
         self.steady(&mut input.events, now);
         self.rest(input, now);
+        self.one_button(&mut input.events, now);
+        if let Some(target_node) = self.click.take() {
+            input.events.push(Event::AccessKitActionRequest(ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node, data: None }));
+        }
         if let Some(target_node) = self.show.take() {
             input.events.push(Event::AccessKitActionRequest(ActionRequest { action: Action::ScrollIntoView, target_tree: TreeId::ROOT, target_node, data: None }));
         }
     }
 
-    fn output_hook(&mut self, _: &Context, output: &mut egui::FullOutput) {
+    fn output_hook(&mut self, ctx: &Context, output: &mut egui::FullOutput) {
         if let Some(update) = output.platform_output.accesskit_update.as_ref().filter(|update| self.wanted && update.tree.is_some()) {
             self.focus = Some(update.focus);
             self.lines = lines(update, self.page);
+            if self.needs.take_turns > 0.0 {
+                self.turns.see(&self.lines, self.only_page, ctx.input(|i| i.time));
+            }
         }
     }
 }
@@ -170,9 +222,14 @@ fn lines(update: &TreeUpdate, page: Option<NodeId>) -> Vec<Line> {
         if found.iter().rev().take(4).any(|line| line.words.contains(&words) && line.place.expand(4.0).contains_rect(place)) {
             continue;
         }
-        found.push(Line { id, words, place, in_page: inside, again: node.description() == Some(crate::web::INSIDE), title: node.role() == Role::Heading && node.level() == Some(0) });
+        found.push(Line { id, words, place, in_page: inside, again: node.description() == Some(crate::web::INSIDE), title: node.role() == Role::Heading && node.level() == Some(0), press: can_press(node) });
     }
     found
+}
+
+fn can_press(node: &Node) -> bool {
+    let kind = matches!(node.role(), Role::Button | Role::Link | Role::CheckBox | Role::RadioButton | Role::Switch | Role::Tab | Role::TextInput | Role::MultilineTextInput | Role::SearchInput | Role::PasswordInput);
+    kind && !node.is_disabled() && node.supports_action(Action::Click)
 }
 
 /// How a thing is read out. Nothing for things with no words of their own.
@@ -227,6 +284,15 @@ pub fn draw(ctx: &Context, needs: &Needs, look: &crate::theme::Look) {
         for y in [at.y - half, at.y + half] {
             painter.hline(screen.x_range(), y, egui::Stroke::new(3.0, look.warning));
         }
+    }
+    if needs.take_turns > 0.0 {
+        let lit = ctx.with_plugin(|helper: &mut Helper| helper.turns.place()).flatten();
+        if let Some(place) = lit.map(|place| place.expand(6.0).intersect(screen.shrink(4.0))).filter(|place| place.is_positive()) {
+            // A dark edge as well as a light one, so that it shows on anything.
+            painter.rect_stroke(place, 10.0, egui::Stroke::new(10.0, egui::Color32::BLACK), egui::StrokeKind::Middle);
+            painter.rect_stroke(place, 10.0, egui::Stroke::new(6.0, egui::Color32::from_rgb(255, 214, 0)), egui::StrokeKind::Middle);
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
     let now = ctx.input(|i| i.time);
     if let Some((at, part)) = ctx.with_plugin(|helper: &mut Helper| helper.resting(now)).flatten() {

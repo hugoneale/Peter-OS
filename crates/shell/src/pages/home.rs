@@ -42,11 +42,15 @@ impl App {
         if self.chat.is_open() {
             return self.companion_page(ui);
         }
+        if self.settings.simple.on {
+            return self.simple_home(ui);
+        }
         let look = self.look;
         let ctx = ui.ctx().clone();
         // With little room everything goes under everything else.
         let wide = ui.available_width() > 800.0 * look.scale;
         self.home_banner(ui, wide);
+        self.helps_strip(ui);
         self.home_search(ui, &ctx);
         if !wide {
             self.home_tiles(ui, &ctx);
@@ -194,26 +198,43 @@ impl App {
     /// The newest files, to go back to with one press.
     fn carry_on_with(&mut self, ui: &mut Ui, ctx: &eframe::egui::Context, most: usize) {
         let look = self.look;
-        let items: Vec<Item> = self.files.iter().take(most).cloned().collect();
-        let (mut open, mut all) = (None, false);
+        // A programme that is half watched comes before the files, or an idea for one.
+        let begun = self.watch.shelf.carry_on().next().filter(|_| self.watch.shelf.on).cloned();
+        let idea = if begun.is_none() && self.watch.shelf.on { self.watch.ideas().into_iter().next() } else { None };
+        let watch = begun.as_ref().map(|one| (one.show.name.clone(), one.place())).or_else(|| idea.as_ref().map(|show| (show.name.clone(), "You might like this".to_owned())));
+        let first = usize::from(watch.is_some());
+        let items: Vec<Item> = self.files.iter().take(most - first).cloned().collect();
+        let (mut open, mut all, mut go) = (None, false, false);
         widgets::panel(ui, &look, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             all = widgets::title_and_link(ui, &look, "Carry on with", "See all my files");
-            if items.is_empty() {
+            if items.is_empty() && watch.is_none() {
                 let text = if self.is_looking_for_files() { "Looking through your files…" } else { "Your letters, documents and pictures will show here." };
                 widgets::ink(ui, &look, text, 19.0, false);
             }
-            layout::blocks(ui, &look, items.len(), 170.0, most, |ui, index, width| {
-                let item = &items[index];
+            layout::blocks(ui, &look, items.len() + first, 170.0, most, |ui, index, width| {
                 ui.vertical(|ui| {
                     ui.set_width(width);
+                    if let Some((name, about)) = watch.as_ref().filter(|_| index == 0) {
+                        let about = if about.is_empty() { "Carry on watching" } else { about };
+                        let shown = widgets::row_with(ui, &look, Icon::Television, name, about, "Watch", false);
+                        go = shown.clicked();
+                        return;
+                    }
+                    let item = &items[index - first];
                     if widgets::row_with(ui, &look, kind_icon(Some(item.kind)), &item.name, &day(item.changed), "Open", false).clicked() {
                         open = Some(item.clone());
                     }
                 });
             });
         });
-        if let Some(item) = open {
+        if go {
+            match (begun, idea) {
+                (Some(watched), _) => self.go_on_watching(watched, ctx),
+                (_, Some(show)) => self.look_at_show(show, None, ctx),
+                _ => {}
+            }
+        } else if let Some(item) = open {
             self.open_item(&item, ctx);
         } else if all {
             self.go(Page::Files, ctx);
@@ -317,6 +338,7 @@ impl App {
             Some((id, false)) => {
                 if let Some(event) = self.days.all.events.iter_mut().find(|event| event.id == id) {
                     event.done.remove(&now);
+                    event.ticked.remove(&now);
                 }
                 self.keep_calendar();
                 self.say("I have put that back.");

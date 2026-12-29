@@ -3,7 +3,7 @@
 use crate::people::People;
 use chrono::{Datelike, Days, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Sort {
@@ -110,6 +110,9 @@ pub struct Event {
     /// The days it was ticked off.
     #[serde(default)]
     pub done: BTreeSet<NaiveDate>,
+    /// When on that day it was ticked off.
+    #[serde(default)]
+    pub ticked: BTreeMap<NaiveDate, NaiveTime>,
     /// Days it was taken out of, when only that one was removed.
     #[serde(default)]
     pub not_on: BTreeSet<NaiveDate>,
@@ -126,7 +129,7 @@ const MORNING: NaiveTime = NaiveTime::from_hms_opt(9, 0, 0).unwrap();
 
 impl Event {
     pub fn new(date: NaiveDate) -> Self {
-        Self { id: 0, sort: Sort::default(), title: String::new(), date, time: None, repeat: Repeat::Never, warn: Warn::default(), note: String::new(), done: BTreeSet::new(), not_on: BTreeSet::new(), birthday_of: None, with: Vec::new() }
+        Self { id: 0, sort: Sort::default(), title: String::new(), date, time: None, repeat: Repeat::Never, warn: Warn::default(), note: String::new(), done: BTreeSet::new(), ticked: BTreeMap::new(), not_on: BTreeSet::new(), birthday_of: None, with: Vec::new() }
     }
 
     pub fn is_on(&self, date: NaiveDate) -> bool {

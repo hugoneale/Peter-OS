@@ -161,6 +161,8 @@ impl App {
         }
         self.stop_speaking();
         self.end_show();
+        // Both use the folder where the user is signed in.
+        self.stop_watching();
         match platform::open_show(&entry.web, &self.guides.folder) {
             Ok(show) => {
                 self.guides.show = Some((show, entry.name.clone()));

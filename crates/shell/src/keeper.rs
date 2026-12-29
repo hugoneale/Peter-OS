@@ -16,6 +16,7 @@ use companion_update::{
 use std::{
     path::{Path, PathBuf},
     process::{Child, Command, ExitCode},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -25,6 +26,14 @@ const BETWEEN_LOOKS: Duration = Duration::from_secs(30 * 60);
 /// While Companion cannot open at all, and is waiting to be mended.
 const WHILE_BROKEN: Duration = Duration::from_secs(10 * 60);
 
+/// How long Shift still brings the normal desktop once Companion is opening, and
+/// how long it has to be held, so that a capital letter doesn't do it.
+const SHIFT_COUNTS: Duration = Duration::from_secs(40);
+const SHIFT_HELD: Duration = Duration::from_secs(2);
+
+/// A helper has asked for the normal desktop with the keyboard.
+static HELPER: AtomicBool = AtomicBool::new(false);
+
 struct Keeper {
     in_window: bool,
     supervisor: Supervisor,
@@ -33,8 +42,11 @@ struct Keeper {
     folder: Folder,
 }
 
-pub fn watch(in_window: bool) -> ExitCode {
-    if platform::rescue_key_held() {
+/// `guarded` is whether this is in place of the normal desktop. Then anything but
+/// success makes the guard open Companion again, or the desktop.
+pub fn watch(in_window: bool, guarded: bool) -> ExitCode {
+    // Safe mode is for mending the computer, so the normal desktop is wanted.
+    if platform::rescue_key_held() || platform::is_safe_mode() {
         return show_windows();
     }
     if hand_over(in_window) {
@@ -53,12 +65,50 @@ pub fn watch(in_window: bool) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     log::start(&report::folder(), "start");
+    platform::mend_start();
+    if guarded {
+        log::note("opened in place of the normal desktop");
+        // The watcher before this one stopped, and its screen is still there.
+        platform::close_screen();
+        std::thread::spawn(look_for_shift);
+    }
+    platform::listen_for_helper(|| {
+        log::note("a helper asked for the normal desktop");
+        leave_for_helper();
+    });
     let program = std::env::current_exe().unwrap_or_else(|_| "CompanionDesktop.exe".into());
     let mut keeper = Keeper { in_window, supervisor: Supervisor::default(), program, folder: Folder::new(&platform::data_dir()) };
     if platform::CAN_UPDATE {
         keeper.settle();
     }
     keeper.keep()
+}
+
+/// Windows may forget that a key is held when the sign-in screen goes, and only
+/// hear of it again a little later, when Companion is already opening.
+fn look_for_shift() {
+    let (start, mut since) = (Instant::now(), None);
+    while start.elapsed() < SHIFT_COUNTS {
+        if !platform::rescue_key_held() {
+            since = None;
+        } else if since.get_or_insert_with(Instant::now).elapsed() >= SHIFT_HELD {
+            log::note("Shift was held, so the normal desktop is shown");
+            return leave_for_helper();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn leave_for_helper() {
+    HELPER.store(true, Ordering::Relaxed);
+    // The screen may still be opening, with no window yet to close.
+    for _ in 0..30 {
+        platform::close_screen();
+        std::thread::sleep(Duration::from_secs(1));
+        if !HELPER.load(Ordering::Relaxed) {
+            return;
+        }
+    }
 }
 
 /// Whether there is a place to put new versions. The first time Companion is
@@ -133,6 +183,9 @@ impl Keeper {
                 Some(Outcome::Failed(_)) => continue,
                 None => self.screen(&self.program, false).and_then(|mut child| child.wait()).ok().and_then(|status| status.code()),
             };
+            if HELPER.swap(false, Ordering::Relaxed) {
+                return show_windows();
+            }
             if code == Some(EXIT_TO_UPDATE) {
                 if self.folder.state().go_back {
                     self.go_back("You asked to go back.");
@@ -155,7 +208,8 @@ impl Keeper {
                     if self.go_back("It kept stopping.") {
                         log::note("the version before is opened instead");
                     } else if !self.give_up() {
-                        return ExitCode::FAILURE;
+                        // The desktop is there, so nothing more has to be opened.
+                        return if platform::is_desktop_showing() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
                     }
                     self.supervisor = Supervisor::default();
                 }
@@ -168,7 +222,7 @@ impl Keeper {
     fn give_up(&self) -> bool {
         log::note("the normal desktop is shown instead");
         let report = report::save_without_screen().map(|path| format!("\n\nA report for whoever is helping is saved here:\n{}", path.display())).unwrap_or_default();
-        let (starts, instead) = (platform::starts_with_computer(), platform::starts_instead_of_desktop());
+        let starts = platform::starts_with_computer();
         // Also stops Companion starting next time, so a fault cannot repeat.
         let _ = platform::set_starts_with_computer(false, false);
         let _ = platform::show_windows_desktop();
@@ -186,7 +240,9 @@ impl Keeper {
         loop {
             if look(&self.folder) {
                 if starts {
-                    let _ = platform::set_starts_with_computer(true, instead);
+                    // On top of the desktop, even if it was in place of it before.
+                    // That is for somebody to choose, and not for a new version.
+                    let _ = platform::set_starts_with_computer(true, false);
                 }
                 return true;
             }

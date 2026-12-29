@@ -28,6 +28,7 @@ Small releases, each usable on its own.
 | 0.15.2 (done) | A full regression test of the whole app with a real mouse and keyboard, and the faults it found put right. What it covered, and what still needs a real computer, is in `docs/regression-test.md` |
 | 0.16 (done) | A weather forecast that is free and needs no key or account. A Met Office key is a choice, and one that does not work no longer means no forecast. SafeSerf tells websites its true window size, and helps when a check for robots keeps coming back |
 | 0.17 (done) | A map for planning drives, walks and journeys by bus or train, with notes and printing. Contacts. Shopping, with the user's own details filled in after a yes. Favourites for emails, pictures and documents. Search that works without an AI. The Paper look, in the style of the 1940s, offered once to people already here. The same budget amounts everywhere. Web pages scroll evenly and rest when nobody sees them. SafeSerf is called Internet on the screen |
+| Next, after Release 1 | Help for whatever is hard: a choice at the start, a simpler Home, Help now, talking with somebody beside you, where things were put, everyday jobs, one button for everything, a keyboard on the screen, and more short lessons |
 | Next | Companion's own editors for letters, spreadsheets and slides, with nothing else to install. Made to be used with the keyboard alone, and to say what they do |
 | Next | The full picture editor, simple at first with the rest behind "More tools", and a viewer that fills the screen. Built in, the same on Linux and Windows |
 
@@ -161,6 +162,15 @@ content can still be reached free through SafeSerf.
 What this asks of the code now: each place in the menu is one `Page` with its own
 file in `crates/shell/src/pages`, and the AI reads only parts listed in
 `context.rs`. An add-on should bring a page and its parts, and get nothing else.
+
+## Watch
+
+Television, films and videos from every service somebody has, found from one box. See
+the README for what it does and what the services do not allow. Still to do:
+
+- Try it with real accounts for each service, on Fedora and on Windows 11.
+- Open the exact episode on more services, if they give each one an address that lasts.
+- Ask The Movie Database for a commercial licence before Companion is sold.
 
 ## Before anybody else relies on it
 

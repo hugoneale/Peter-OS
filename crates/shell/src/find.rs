@@ -5,7 +5,7 @@
 //! offered, and looked in after a yes.
 
 use crate::{
-    app::{App, MORE, PLACES, page_name},
+    app::{App, MORE, PLACES, WATCH, page_name},
     calendar::now,
     chat::{Shown, best_line},
     devices,
@@ -47,6 +47,8 @@ pub enum To {
     Game(games::Kind),
     Journal(NaiveDate),
     Web(String),
+    /// A programme or a film, on one of the user's services.
+    Show(Box<companion_core::watch::Show>),
 }
 
 #[derive(Clone)]
@@ -102,12 +104,14 @@ fn page_words(page: Page) -> &'static str {
         Page::Player => "songs videos",
         Page::Games => "puzzles",
         Page::Hobbies => "guides plants recipes",
+        Page::Watch => "television tv telly iplayer youtube disney netflix facebook films programmes series",
         Page::Home => "",
     }
 }
 
 fn part_words(part: Part) -> &'static str {
     match part {
+        Part::Hard => "deaf blind memory dementia disabled disability stroke accessibility profile simple",
         Part::Reading => "font text large",
         Part::Looks => "wallpaper dark light contrast",
         Part::Needs => "mouse arthritis tremor magnify",
@@ -118,6 +122,7 @@ fn part_words(part: Part) -> &'static str {
         Part::Backups => "drive stick copy",
         Part::Around => "wifi broadband network volume loudness brightness",
         Part::Starting => "startup login",
+        Part::Watch => "television tv iplayer youtube disney netflix facebook streaming",
         Part::Updates => "update upgrade latest newest",
     }
 }
@@ -256,6 +261,16 @@ impl App {
             let score = wanted.suits(&favourite.name, "favourite website");
             add(Icon::Globe, &favourite.name, "One of your favourite websites".into(), score, To::Web(favourite.address.clone()));
         }
+        if self.watch.shelf.on {
+            let shelf = &self.watch.shelf;
+            let mut told: Vec<&str> = Vec::new();
+            for (show, about) in shelf.begun.iter().map(|one| (&one.show, format!("In Watch. {}", one.said()))).chain(shelf.later.iter().map(|show| (show, "In Watch, kept for later".to_owned()))).chain(self.watch.on_today().iter().map(|show| (show, "In Watch, on television today".to_owned()))) {
+                if !told.contains(&show.name.as_str()) {
+                    told.push(&show.name);
+                    add(Icon::Television, &show.name, about, wanted.suits(&show.name, "watch television programme show"), To::Show(Box::new(show.clone())));
+                }
+            }
+        }
     }
 
     /// Companion's own screens, settings, lessons, puzzles and the guides that were added.
@@ -266,7 +281,7 @@ impl App {
             }
         };
         const MORE_PLACES: [(Icon, Page); 3] = [(Icon::Grid, Page::Spreadsheets), (Icon::Slides, Page::Presentations), (Icon::Shield, Page::Scam)];
-        for (icon, page) in PLACES.iter().chain(&MORE).chain(&MORE_PLACES).filter(|(_, page)| *page != Page::Home) {
+        for (icon, page) in PLACES.iter().chain([&WATCH]).chain(&MORE).chain(&MORE_PLACES).filter(|(_, page)| *page != Page::Home) {
             add(*icon, page_name(*page), "A part of Companion", wanted.suits(page_name(*page), page_words(*page)), To::Page(*page));
         }
         for (part, icon, title, about) in Part::ALL {
@@ -357,6 +372,7 @@ impl App {
                     self.open_entry(date);
                 }
             }
+            To::Show(show) => self.look_at_show(*show, None, ctx),
             To::Web(address) => {
                 if self.go(Page::Internet, ctx) {
                     self.search_or_open(&address, ctx);
@@ -383,6 +399,7 @@ impl App {
         }
         let people = self.circle.people.0.iter().map(|person| (Icon::People, person.name.clone(), person.who.clone()));
         let days = self.days.all.events.iter().map(|event| (sort_icon(event.sort), event.title.clone(), "In your calendar".to_owned()));
-        people.chain(days).collect()
+        let begun = self.watch.shelf.begun.iter().filter(|_| self.watch.shelf.on).map(|one| (Icon::Television, format!("Watch {}", one.show.name), "Carry on watching".to_owned()));
+        people.chain(days).chain(begun).collect()
     }
 }

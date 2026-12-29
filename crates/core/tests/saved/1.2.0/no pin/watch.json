@@ -1,0 +1,106 @@
+{
+  "on": true,
+  "services": [
+    "Iplayer",
+    "Itvx",
+    "Channel4",
+    "Five",
+    "YouTube",
+    "Disney",
+    "Netflix",
+    "Prime",
+    "Facebook"
+  ],
+  "begun": [
+    {
+      "show": {
+        "source": "Programmes",
+        "id": "101",
+        "name": "The Harbour Nurse",
+        "year": 2012,
+        "about": "A nurse by the sea.",
+        "sorts": [
+          "Drama"
+        ],
+        "channel": "BBC One",
+        "picture": "https://pictures.example/small.jpg",
+        "large": "https://pictures.example/large.jpg",
+        "page": [
+          "Iplayer",
+          "https://www.bbc.co.uk/iplayer/episodes/p0118t80"
+        ],
+        "on": [
+          "Iplayer"
+        ]
+      },
+      "service": "Iplayer",
+      "address": "https://www.bbc.co.uk/iplayer/episode/m001h2x4",
+      "episode": {
+        "season": 2,
+        "number": 1,
+        "name": "The first letter",
+        "about": "A letter comes.",
+        "shown": "2023-03-06",
+        "picture": "https://pictures.example/letter.jpg"
+      },
+      "next": {
+        "season": 2,
+        "number": 2,
+        "name": "The second letter",
+        "about": "Another comes.",
+        "shown": "2023-03-13",
+        "picture": null
+      },
+      "at": 1500.5,
+      "length": 3600.0,
+      "exact": true,
+      "when": "2026-12-02T20:15:00Z"
+    },
+    {
+      "show": {
+        "source": "Video",
+        "id": "abcdefghijk",
+        "name": "How to knit a tea cosy",
+        "year": null,
+        "about": "",
+        "sorts": [],
+        "channel": "",
+        "picture": null,
+        "large": null,
+        "page": null,
+        "on": []
+      },
+      "service": "YouTube",
+      "address": "https://www.youtube.com/watch?v=abcdefghijk",
+      "episode": null,
+      "next": null,
+      "at": 40.0,
+      "length": 600.0,
+      "exact": true,
+      "when": "2026-12-01T10:00:00Z"
+    }
+  ],
+  "later": [
+    {
+      "source": "Films",
+      "id": "202",
+      "name": "The Long Walk Home",
+      "year": 1955,
+      "about": "",
+      "sorts": [],
+      "channel": "",
+      "picture": null,
+      "large": null,
+      "page": null,
+      "on": [
+        "Netflix"
+      ]
+    }
+  ],
+  "known": [
+    "Iplayer",
+    "YouTube"
+  ],
+  "film_key": true,
+  "video_key": true
+}

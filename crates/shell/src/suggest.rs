@@ -119,7 +119,7 @@ pub fn for_files(typed: &str, files: &[Item], before: &Before) -> Vec<Hint> {
 }
 
 /// What can be asked for at Home, in the words that are understood.
-const REQUESTS: [&str; 8] = ["Write a letter", "What was I doing?", "How much have I spent this month?", "Make the writing bigger", "Make the writing smaller", "What time is it?", "Turn off the computer", "Go to the normal desktop"];
+const REQUESTS: [&str; 10] = ["Carry on watching", "Suggest something to watch", "Write a letter", "What was I doing?", "How much have I spent this month?", "Make the writing bigger", "Make the writing smaller", "What time is it?", "Turn off the computer", "Go to the normal desktop"];
 
 /// `names` are of people and of what is in the calendar, each with a few words about it.
 pub fn for_home(typed: &str, files: &[Item], before: &Before, names: &[(Icon, String, String)]) -> Vec<Hint> {
@@ -131,7 +131,7 @@ pub fn for_home(typed: &str, files: &[Item], before: &Before, names: &[(Icon, St
     if typed.trim().is_empty() {
         return list;
     }
-    for (icon, page) in PLACES.iter().chain(&MORE).filter(|(_, page)| fits(page_name(*page), typed) || fits(&format!("Open {}", page_name(*page)), typed)).take(2) {
+    for (icon, page) in PLACES.iter().chain([&crate::app::WATCH]).chain(&MORE).filter(|(_, page)| fits(page_name(*page), typed) || fits(&format!("Open {}", page_name(*page)), typed)).take(2) {
         put(&mut list, Hint::new(*icon, format!("Open {}", page_name(*page)), ""));
     }
     for (icon, name, about) in names.iter().filter(|(_, name, _)| fits(name, typed)).take(2) {
@@ -270,17 +270,18 @@ impl App {
     pub fn typing_section(&mut self, ui: &mut Ui) {
         let look = self.look;
         widgets::words(ui, &look, "These work in every box: letters, email, searches and websites. Passwords and numbers are always left alone.");
-        let Typing { large, words, spelling, searches, live } = self.settings.typing;
+        let Typing { large, words, spelling, searches, live, keys } = self.settings.typing;
         let tiles = [
             Tile { icon: Some(Icon::Eye), title: "Large typing box", about: "Shows a box large, above everything, while you type in it", kind: Kind::Switch(large) },
             Tile { icon: Some(Icon::Keyboard), title: "Offer me words", about: "Press a word, or the Tab key, to put it in", kind: Kind::Switch(words) },
             Tile { icon: Some(Icon::Tick), title: "Check my spelling", about: "Underlines words I don’t know in letters and emails", kind: Kind::Switch(spelling) },
             Tile { icon: Some(Icon::Backup), title: "Remember my searches", about: "Offers what you looked for before. Kept on this computer", kind: Kind::Switch(searches) },
             Tile { icon: Some(Icon::Globe), title: "Ideas from the internet", about: "Sends what you type in the Internet search to DuckDuckGo, as you type it", kind: Kind::Switch(live) },
+            Tile { icon: Some(Icon::Keyboard), title: "Keyboard on the screen", about: "Press the letters with the mouse, a finger or one button", kind: Kind::Switch(keys) },
         ];
         if let Some(index) = layout::tiles(ui, &look, 270.0, 2, &tiles) {
             let typing = &mut self.settings.typing;
-            let choice = [&mut typing.large, &mut typing.words, &mut typing.spelling, &mut typing.searches, &mut typing.live].into_iter().nth(index);
+            let choice = [&mut typing.large, &mut typing.words, &mut typing.spelling, &mut typing.searches, &mut typing.live, &mut typing.keys].into_iter().nth(index);
             if let Some(choice) = choice {
                 *choice = !*choice;
             }

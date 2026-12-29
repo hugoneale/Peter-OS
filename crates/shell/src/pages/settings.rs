@@ -8,7 +8,7 @@ use crate::{
 use companion_core::{
     browse::{Cookies, PageColours},
     intent::Page,
-    settings::{Background, Lettering, MenuColours, Pointer, Profile, Settings, Spacing, StartMode, Steady, Theme},
+    settings::{Background, Lettering, MenuColours, Pointer, Settings, Spacing, StartMode, Steady, Theme},
 };
 use companion_platform as platform;
 use companion_voice::{Speech, VOICES, download};
@@ -16,6 +16,7 @@ use eframe::egui::{Context, ProgressBar, Ui};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Part {
+    Hard,
     Reading,
     Looks,
     Needs,
@@ -25,12 +26,14 @@ pub enum Part {
     Privacy,
     Backups,
     Around,
+    Watch,
     Starting,
     Updates,
 }
 
 impl Part {
-    pub const ALL: [(Self, Icon, &str, &str); 11] = [
+    pub const ALL: [(Self, Icon, &str, &str); 13] = [
+        (Self::Hard, Icon::People, "What is hard for me", "Seeing, hearing, remembering, moving or speaking"),
         (Self::Reading, Icon::Eye, "Size and reading", "Bigger writing, clearer letters, your name"),
         (Self::Looks, Icon::Palette, "Colours and pictures", "Theme, background and menu colours"),
         (Self::Needs, Icon::Help, "Seeing, moving and reading", "Shaky hands, a bigger pointer, hearing what I point at"),
@@ -40,6 +43,7 @@ impl Part {
         (Self::Privacy, Icon::Lock, "Privacy and PIN", "Keep your records to yourself"),
         (Self::Backups, Icon::Backup, "Backups", "A second copy of your files, on a drive"),
         (Self::Around, Icon::Wifi, "Internet, sound and screen", "Wi-Fi, how loud, and how bright"),
+        (Self::Watch, Icon::Television, "Television and films", "Watch iPlayer, YouTube, Disney+ and others from one place"),
         (Self::Starting, Icon::Power, "Starting up", "Open Companion with the computer"),
         (Self::Updates, Icon::Star, "New versions", "Look for one, or go back to the one before"),
     ];
@@ -53,7 +57,6 @@ impl Part {
 /// and the others in a pop-up. Setup shows them all at once.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Group {
-    Quick,
     Everything,
     Writing,
     Letters,
@@ -69,6 +72,7 @@ pub enum Group {
     Resting,
     Pointer,
     PageColours,
+    Turns,
 }
 
 pub struct Choices {
@@ -110,7 +114,7 @@ const SPACINGS: [(&str, &str, Spacing); 3] = [
 ];
 const BACKGROUNDS: [(&str, &str, Background); 3] =
     [("The farm", "Fields and trees", Background::Farm), ("Plain", "One calm colour", Background::Plain), ("My own picture", "The one you chose in Pictures", Background::Own)];
-const SPEEDS: [(&str, &str, i32); 3] = [("Slow", "", -5), ("Steady", "", -2), ("Normal", "", 0)];
+const SPEEDS: [(&str, &str, i32); 5] = [("Slow", "", -5), ("Steady", "", -2), ("Normal", "", 0), ("Quick", "", 4), ("Very quick", "", 9)];
 const QUIET: [(&str, &str, u32); 4] = [("1 minute", "", 1), ("2 minutes", "", 2), ("5 minutes", "", 5), ("10 minutes", "", 10)];
 const COOKIES: [(&str, &str, Cookies); 3] = [
     ("Allow essential cookies only", "The best choice for most people. Advertisers can't use them to follow you", Cookies::Essential),
@@ -125,6 +129,7 @@ const STEADY: [(&str, &str, Steady); 3] = [
 ];
 const RESTING: [(&str, &str, f32); 4] =
     [("Off", "Only pressing a button presses", 0.0), ("After 1 second", "", 1.0), ("After 2 seconds", "", 2.0), ("After 3 seconds", "", 3.0)];
+const TURNS: [(&str, &str, f32); 5] = [("Off", "", 0.0), ("1 second each", "", 1.0), ("2 seconds each", "", 2.0), ("3 seconds each", "", 3.0), ("5 seconds each", "", 5.0)];
 const POINTERS: [(&str, &str, Pointer); 3] = [("Normal", "", Pointer::Normal), ("Large", "", Pointer::Large), ("Very large", "", Pointer::VeryLarge)];
 const PAGE_COLOURS: [(&str, &str, PageColours); 3] = [
     ("As they were made", "Each website's own colours", PageColours::AsMade),
@@ -145,10 +150,6 @@ impl App {
         let settings = &self.settings;
         let percent = |size: f32| format!("Set by hand, {:.0}%", size * 100.0);
         let (title, icon, about, options, by_hand) = match group {
-            Group::Quick => {
-                let list = Profile::ALL.map(|profile| (profile.name(), profile.description(), profile));
-                ("Quick choice", Icon::Tick, "Changes several things at once.", options(&list, &settings.profile), String::new())
-            }
             Group::Everything => ("Size of everything", Icon::Eye, "Writing, buttons and pictures together.", sizes(&Settings::ZOOMS, settings.zoom), percent(settings.zoom)),
             Group::Writing => ("Size of the writing", Icon::Document, "Only the words.", sizes(&Settings::TEXT_SIZES, settings.text_scale), percent(settings.text_scale)),
             Group::Letters => ("Shape of the letters", Icon::Document, "", options(&LETTERS, &settings.lettering), String::new()),
@@ -172,6 +173,7 @@ impl App {
             Group::Steady => ("Steady my presses", Icon::Lock, "For hands that shake. It also stops a letter being typed again and again when a key is held.", options(&STEADY, &settings.needs.steady), String::new()),
             Group::Resting => ("Press by resting", Icon::Tick, "Hold the pointer still over something and it is pressed for you. A ring shows when.", options(&RESTING, &settings.needs.rest_to_press), format!("After {} seconds", settings.needs.rest_to_press)),
             Group::Pointer => ("Size of the pointer", Icon::Eye, "", options(&POINTERS, &settings.needs.pointer), String::new()),
+            Group::Turns => ("One button", Icon::Keyboard, "Each choice lights up in turn. Press the space bar, Enter, or your own button when it is the right one. It may not reach everything inside a website.", options(&TURNS, &settings.needs.take_turns), format!("{} seconds each", settings.needs.take_turns)),
             Group::PageColours => ("Colours of websites", Icon::Globe, "Banks and other websites.", options(&PAGE_COLOURS, &settings.needs.page_colours), String::new()),
         };
         Choices { title, icon, about, options, by_hand }
@@ -180,7 +182,6 @@ impl App {
     fn choose(&mut self, group: Group, index: usize) {
         let settings = &mut self.settings;
         match group {
-            Group::Quick => settings.apply_profile(Profile::ALL[index]),
             Group::Everything => settings.zoom = Settings::ZOOMS[index].1,
             Group::Writing => settings.text_scale = Settings::TEXT_SIZES[index].1,
             Group::Letters => settings.lettering = LETTERS[index].2,
@@ -195,6 +196,7 @@ impl App {
             Group::Steady => settings.needs.steady = STEADY[index].2,
             Group::Resting => settings.needs.rest_to_press = RESTING[index].2,
             Group::Pointer => settings.needs.pointer = POINTERS[index].2,
+            Group::Turns => settings.needs.take_turns = TURNS[index].2,
             Group::PageColours => settings.needs.page_colours = PAGE_COLOURS[index].2,
         }
     }
@@ -288,6 +290,7 @@ impl App {
         let ctx = ui.ctx().clone();
         let before = self.settings.clone();
         match part {
+            Part::Hard => self.hard_section(ui),
             Part::Reading => self.reading_section(ui),
             Part::Looks => self.groups(ui, &[Group::Theme, Group::Background, Group::Menu]),
             Part::Needs => self.needs_section(ui),
@@ -297,6 +300,7 @@ impl App {
             Part::Privacy => self.pin_section(ui),
             Part::Backups => self.backup_section(ui),
             Part::Around => self.around_section(ui),
+            Part::Watch => self.watch_settings(ui),
             Part::Starting => self.starting_section(ui),
             Part::Updates => self.updates_section(ui),
         }
@@ -331,10 +335,10 @@ impl App {
         let look = self.look;
         if !self.settings.setup_done {
             widgets::words(ui, &look, "Press a choice to try it. It changes straight away.");
-            return self.groups(ui, &[Group::Quick, Group::Writing, Group::Letters]);
+            return self.groups(ui, &[Group::Writing, Group::Letters]);
         }
         widgets::words(ui, &look, "Press a block to change it.");
-        self.groups(ui, &[Group::Quick, Group::Everything, Group::Writing, Group::Letters, Group::Spacing]);
+        self.groups(ui, &[Group::Everything, Group::Writing, Group::Letters, Group::Spacing]);
         let name = self.settings.name.trim().to_owned();
         let tiles = [
             Tile { icon: Some(Icon::Help), title: "Instructions on every screen", about: "Tells you where you are and what to do next", kind: Kind::Switch(self.settings.guided) },
@@ -354,13 +358,15 @@ impl App {
         let tiles = [
             Tile { icon: Some(Icon::Speaker), title: "Read out what I point at", about: "Rest the pointer on something, or move to it with the Tab key, and I say what it is", kind: Kind::Switch(needs.point_to_hear) },
             Tile { icon: Some(Icon::Document), title: "Reading band", about: "Makes everything darker except the lines around the pointer", kind: Kind::Switch(needs.band) },
+            Tile { icon: Some(Icon::Calendar), title: "Light for reminders", about: "The edge of the screen slowly lights up when there is a reminder", kind: Kind::Switch(needs.flash) },
         ];
-        match layout::tiles(ui, &look, 270.0, 2, &tiles) {
+        match layout::tiles(ui, &look, 250.0, 3, &tiles) {
             Some(0) => self.settings.needs.point_to_hear = !needs.point_to_hear,
-            Some(_) => self.settings.needs.band = !needs.band,
+            Some(1) => self.settings.needs.band = !needs.band,
+            Some(_) => self.settings.needs.flash = !needs.flash,
             None => {}
         }
-        self.groups(ui, &[Group::Steady, Group::Resting, Group::Pointer, Group::PageColours]);
+        self.groups(ui, &[Group::Steady, Group::Resting, Group::Pointer, Group::PageColours, Group::Turns]);
     }
 
     fn voice_section(&mut self, ui: &mut Ui) {
@@ -398,7 +404,7 @@ impl App {
     pub fn replace_desktop_choice(&mut self, ui: &mut Ui, starts: bool) {
         let look = self.look;
         let ctx = ui.ctx().clone();
-        let instead = starts && self.settings.start_mode == StartMode::InsteadOfWindows;
+        let instead = starts && platform::starts_instead_of_desktop();
         let about = "For a helper to choose. The normal desktop does not load at all";
         if widgets::choice(ui, &look, "Start instead of Windows", about, instead, false).clicked() {
             if instead {

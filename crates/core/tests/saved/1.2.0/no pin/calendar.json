@@ -1,0 +1,65 @@
+{
+  "events": [
+    {
+      "id": 1,
+      "sort": "Medicine",
+      "title": "Blood pressure tablet",
+      "date": "2026-12-01",
+      "time": "08:30:00",
+      "repeat": "Daily",
+      "warn": "HalfAnHour",
+      "note": "With food",
+      "done": [
+        "2026-12-02"
+      ],
+      "ticked": {
+        "2026-12-02": "08:41:00"
+      },
+      "not_on": [
+        "2026-12-25"
+      ],
+      "birthday_of": null,
+      "with": [
+        1
+      ]
+    },
+    {
+      "id": 2,
+      "sort": "Birthday",
+      "title": "Tom's birthday",
+      "date": "2026-07-04",
+      "time": null,
+      "repeat": "Yearly",
+      "warn": "DayBefore",
+      "note": "",
+      "done": [],
+      "ticked": {},
+      "not_on": [],
+      "birthday_of": 2,
+      "with": []
+    },
+    {
+      "id": 3,
+      "sort": "ToDo",
+      "title": "Bins",
+      "date": "2026-12-04",
+      "time": null,
+      "repeat": "Fortnightly",
+      "warn": "Never",
+      "note": "",
+      "done": [],
+      "ticked": {},
+      "not_on": [],
+      "birthday_of": null,
+      "with": []
+    }
+  ],
+  "reminded": "2026-12-03T09:00:00",
+  "later": [
+    [
+      1,
+      "2026-12-03",
+      "2026-12-03T09:10:00"
+    ]
+  ]
+}

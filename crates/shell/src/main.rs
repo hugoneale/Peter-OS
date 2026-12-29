@@ -18,8 +18,11 @@ mod email;
 mod finish;
 mod find;
 mod games;
+mod guard;
 mod guides;
+mod installer;
 mod layout;
+mod helps;
 mod keeper;
 mod links;
 mod lookout;
@@ -39,14 +42,18 @@ mod sheets;
 mod suggest;
 mod theme;
 mod tree;
+mod turns;
 mod typing;
 mod update;
+mod watch;
 mod weather;
 mod web;
 mod widgets;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod helps_tests;
 
 use app::App;
 use companion_core::{log, supervise::Graphics};
@@ -60,12 +67,32 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let has = |name: &str| args.iter().any(|arg| arg == name);
+    if has(installer::SCREEN) {
+        return installer::screen(graphics(has("--alternative-graphics")), has(installer::REMOVE));
+    }
     if has("--uninstall") {
-        return uninstall();
+        return match (platform::CAN_SET_UP, has("--quiet")) {
+            (true, true) => installer::remove_quietly(),
+            (true, false) => installer::run(true),
+            (false, _) => uninstall(),
+        };
     }
     // For a helper who needs to stop Companion opening by itself.
     if has("--stop-starting") {
-        return match platform::set_starts_with_computer(false, false) {
+        let done = platform::set_starts_with_computer(false, false);
+        if has("--say") {
+            let words = match &done {
+                Ok(()) => "Companion no longer opens by itself. This computer starts with normal Windows from now on.\n\nTo change it back, open Companion, then Settings, then Starting up.",
+                Err(why) => why,
+            };
+            platform::show_message("Companion Desktop", words);
+        }
+        return if done.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+    }
+    // For a helper setting up many computers: the same choice as in Settings,
+    // under Starting up. It changes only the account that it is run in.
+    if has("--start-instead") {
+        return match platform::set_starts_with_computer(true, true) {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         };
@@ -87,6 +114,15 @@ fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
+    if has("--check-watch") {
+        for (question, answer) in companion_feeds::watch::reachable() {
+            match answer {
+                Ok(found) => println!("answers   {question:<20} {found}"),
+                Err(why) => println!("NO ANSWER {question:<20} {why}"),
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
     // For a helper, when Companion will not open: the same report as in Help.
     if has("--save-report") {
         return match report::save_without_screen() {
@@ -98,10 +134,27 @@ fn main() -> ExitCode {
         };
     }
     if has("--screen") {
-        let graphics = if has("--alternative-graphics") { Graphics::Alternative } else { Graphics::OpenGl };
-        return screen(graphics, has("--window"), has("--trial"));
+        return screen(graphics(has("--alternative-graphics")), has("--window"), has("--trial"));
     }
-    keeper::watch(has("--window"))
+    if platform::CAN_SET_UP && (has("--setup") || std::env::current_exe().is_ok_and(|program| installer::is_named_so(&program))) {
+        return if has("--quiet") { installer::install_quietly(has("--with-computer")) } else { installer::run(false) };
+    }
+    if has(platform::AS_SHELL) {
+        return guard::guard();
+    }
+    keeper::watch(has("--window"), has(platform::GUARDED))
+}
+
+fn graphics(alternative: bool) -> Graphics {
+    if alternative { Graphics::Alternative } else { Graphics::OpenGl }
+}
+
+/// The sign on the taskbar and in the corner of the window.
+fn window_icon() -> IconData {
+    let Ok(icon) = image::load_from_memory(include_bytes!("../../../assets/icon.png")) else { return IconData::default() };
+    let icon = icon.into_rgba8();
+    let (width, height) = icon.dimensions();
+    IconData { rgba: icon.into_raw(), width, height }
 }
 
 fn show_windows() -> ExitCode {
@@ -133,12 +186,8 @@ fn screen(graphics: Graphics, in_window: bool, trial: bool) -> ExitCode {
     let mut viewport = ViewportBuilder::default()
         .with_title("Companion Desktop")
         .with_app_id("CompanionDesktop")
+        .with_icon(window_icon())
         .with_active(true);
-    if let Ok(icon) = image::load_from_memory(include_bytes!("../../../assets/icon.png")) {
-        let icon = icon.into_rgba8();
-        let (width, height) = icon.dimensions();
-        viewport = viewport.with_icon(IconData { rgba: icon.into_raw(), width, height });
-    }
     // Windows would shrink the full screen to this size if both were asked for.
     viewport = if in_window {
         viewport.with_inner_size([1280.0, 760.0])
@@ -159,7 +208,9 @@ fn screen(graphics: Graphics, in_window: bool, trial: bool) -> ExitCode {
         Box::new(|cc| {
             let mut app = App::new(&cc.egui_ctx, &platform::data_dir(), platform::folders(), true);
             app.updates.trial = trial;
+            app.listen_to_computer(&cc.egui_ctx);
             report::watch_the_screen();
+            update::watch_the_place(&platform::data_dir());
             // A version on trial is not put in place until it has worked.
             if app.settings.setup_done && !trial {
                 std::thread::spawn(move || {

@@ -33,6 +33,8 @@ pub enum Page {
     Games,
     /// Places, journeys and notes about them.
     Map,
+    /// Programmes and films from the services the user has.
+    Watch,
 }
 
 /// What may be asked of whatever is playing.
@@ -92,6 +94,8 @@ pub enum Intent {
     Guide(crate::guides::Guide, String),
     /// Music and films.
     Play(Playing),
+    /// Programmes and films from the services the user has.
+    Watch(crate::watch::Watching),
     /// A puzzle to go on with, or to make.
     Game(crate::games::Kind),
     /// Somewhere to go to, or only to be shown on the map when nobody said how.
@@ -112,6 +116,52 @@ pub fn ends_talk(text: &str) -> bool {
     farewell && left.is_empty() || ["stop", "stop listening", "stop talking", "that's all", "that is all", "good night", "finish"].contains(&left.as_str())
 }
 
+/// What somebody says to a question with a yes, a no and a change.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Answer {
+    Yes,
+    Change,
+    No,
+    /// It began as an answer, and then said something else as well.
+    Unsure,
+}
+
+/// The whole of it has to be an answer, because a yes that was only part of
+/// something else would agree to what nobody meant.
+pub fn answer(text: &str) -> Option<Answer> {
+    const YES: [&str; 6] = ["yes", "yeah", "yep", "yup", "aye", "yes yes"];
+    const NO: [&str; 4] = ["no", "nope", "nah", "no no"];
+    const AFTER_YES: [&str; 17] = [
+        "", "it is", "do", "you can", "remind me", "do remind me", "that's right", "that is right", "it's right", "it is right", "that's correct", "that is correct", "correct", "right", "go ahead", "add it", "save it",
+    ];
+    const AFTER_NO: [&str; 12] = ["", "don't", "do not", "don't remind me", "do not remind me", "don't add it", "do not add it", "cancel", "cancel it", "cancel that", "never mind", "forget it"];
+    const WRONG: [&str; 17] = [
+        "change it", "change that", "change", "wrong", "that's wrong", "that is wrong", "it's wrong", "it is wrong", "not right", "that's not right", "that is not right", "that isn't right", "it's not right", "it isn't right", "it's not", "it isn't", "not quite",
+    ];
+    let said = words(&text.to_lowercase().replace('’', "'").replace("thank you", "thanks"));
+    let said: Vec<_> = said.into_iter().filter(|word| !["please", "thanks", "companion", "oh", "er", "um", "ah", "well", "ok", "okay"].contains(&word.as_str())).collect();
+    let whole = said.join(" ");
+    let after = |firsts: &[&str]| firsts.iter().filter_map(|first| whole.strip_prefix(first)).filter(|rest| rest.is_empty() || rest.starts_with(' ')).map(|rest| rest.trim().to_owned()).min_by_key(String::len);
+    if let Some(rest) = after(&NO) {
+        return Some(if AFTER_NO.contains(&rest.as_str()) { Answer::No } else if WRONG.contains(&rest.as_str()) { Answer::Change } else { Answer::Unsure });
+    }
+    if let Some(rest) = after(&YES) {
+        return Some(if AFTER_YES.contains(&rest.as_str()) { Answer::Yes } else { Answer::Unsure });
+    }
+    if whole.is_empty() {
+        // "Okay" by itself agrees, and "thank you" by itself does not.
+        return words(text).iter().any(|word| word == "ok" || word == "okay").then_some(Answer::Yes);
+    }
+    let whole = whole.as_str();
+    if WRONG.contains(&whole) {
+        Some(Answer::Change)
+    } else if AFTER_NO.contains(&whole) {
+        Some(Answer::No)
+    } else {
+        (AFTER_YES.contains(&whole) && !["it is", "do", "you can"].contains(&whole)).then_some(Answer::Yes)
+    }
+}
+
 pub fn words(text: &str) -> Vec<String> {
     text.to_lowercase()
         .split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’')
@@ -128,6 +178,9 @@ pub fn understand(text: &str, today: NaiveDate) -> Intent {
 
     if words.is_empty() {
         return Intent::Unknown;
+    }
+    if let Some(watching) = crate::watch::understand(&words) {
+        return Intent::Watch(watching);
     }
     if says(&["what was i doing", "where was i", "carry on", "what were we doing"]) {
         return Intent::WhatWasIDoing;
@@ -310,7 +363,7 @@ fn in_a_guide(words: &[String]) -> Option<(crate::guides::Guide, String)> {
         (Guide::Cooking, &["recipe", "recipes", "cook", "bake", "cookbook", "book", "simple", "easy", "make", "cooking"])
     } else if asks && has(&["grow", "prune", "plant", "plants", "gardening"]) || has(&["garden"]) && has(&["jobs"]) {
         (Guide::Plants, &["grow", "prune", "plant", "plants", "gardening", "garden", "jobs", "guide", "when", "after"])
-    } else if (starts(&["watch", "listen"]) || words.len() <= 2) && has(&["tv", "television", "telly", "radio", "iplayer", "itvx", "netflix"]) {
+    } else if (starts(&["watch", "listen"]) || words.len() <= 2) && has(&["tv", "television", "telly", "radio", "iplayer", "itvx", "netflix"]) || starts(&["watch"]) && has(&["youtube", "disney", "facebook", "itv", "bbc", "prime"]) {
         (Guide::Entertainment, &["watch", "listen", "tv", "television", "telly"])
     } else {
         return None;
@@ -482,6 +535,25 @@ mod tests {
     }
 
     #[test]
+    fn a_yes_is_only_a_yes_when_that_is_all_that_was_said() {
+        for yes in ["Yes please.", "yes", "Yeah, that's right", "Yes, thank you", "Okay.", "That’s right", "yes yes", "Remind me, please", "Yes, you can"] {
+            assert_eq!(answer(yes), Some(Answer::Yes), "{yes}");
+        }
+        for no in ["No thank you", "no", "No, don't", "Never mind", "cancel that"] {
+            assert_eq!(answer(no), Some(Answer::No), "{no}");
+        }
+        for change in ["Change it", "No, that's wrong", "that isn’t right"] {
+            assert_eq!(answer(change), Some(Answer::Change), "{change}");
+        }
+        for unsure in ["yes but at nine", "No, on Tuesday"] {
+            assert_eq!(answer(unsure), Some(Answer::Unsure), "{unsure}");
+        }
+        for other in ["thank you", "remind me to ring Susan at 3", "note this down", "yesterday", "what is the weather", "it is", ""] {
+            assert_eq!(answer(other), None, "{other}");
+        }
+    }
+
+    #[test]
     fn journeys_and_places_on_the_map() {
         let go = |how, to: &str| Intent::Journey(how, to.into());
         assert_eq!(ask("Directions to York Hospital, please"), go(Some(How::Drive), "york hospital"));
@@ -508,6 +580,7 @@ mod tests {
         assert_eq!(ask("Find me a recipe for banana bread"), Intent::Guide(Guide::Cooking, "banana bread".into()));
         assert_eq!(ask("How do I grow tomatoes?"), Intent::Guide(Guide::Plants, "tomatoes".into()));
         assert_eq!(ask("Watch television"), Intent::Guide(Guide::Entertainment, String::new()));
+        assert_eq!(ask("Watch YouTube"), Intent::Guide(Guide::Entertainment, "youtube".into()));
         assert!(!matches!(ask("Find the photo of the plant"), Intent::Guide(..)));
         assert_eq!(ask("My Wi-Fi has stopped"), Intent::Network);
         assert!(matches!(ask("Call Anna"), Intent::Call(_)));
