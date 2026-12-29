@@ -253,8 +253,14 @@ fn write_the_records_of_this_version() {
 fn two_folders_hold_the_same() {
     let folder = |name: &str| PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name} is the folder")));
     let (before, after) = (folder("COMPANION_BEFORE"), folder("COMPANION_AFTER"));
+    // The version before may not have kept every kind yet, and then there is nothing
+    // of it to lose. Private records have more after their name.
+    let files: Vec<String> = fs::read_dir(&before).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+    let was_there = |name: &str| files.iter().any(|file| file.strip_prefix(name).is_some_and(|rest| rest == ".json" || rest.starts_with("-locked")));
+    let kinds: Vec<Kind> = kinds().into_iter().filter(|kind| was_there(kind.name)).collect();
+    assert!(kinds.len() >= 9, "only {} kinds of record were there before", kinds.len());
     let mut found = Vec::new();
-    for kind in kinds() {
+    for kind in kinds {
         let mut had = (kind.load)(&before, kind.name);
         if let Some(calendar) = had.as_object_mut().filter(|_| kind.name == "calendar") {
             // Which reminders have been given goes on changing by itself.
